@@ -2,6 +2,19 @@ import { RagClientContentBase } from './rag-client-content';
 import { WORKSPACE_PREVIEW_TIMEOUT_MS } from './rag-client.constants';
 
 export abstract class RagClientWorkflowBase extends RagClientContentBase {
+  getProductionGitProviders() {
+    return this.getJson<Record<string, unknown>[]>(
+      '/rag/admin/agent-ops/git/providers',
+    );
+  }
+
+  getProductionGitRepositories(provider: string) {
+    return this.getJson<Record<string, unknown>[]>(
+      `/rag/admin/agent-ops/git/repositories${this.toQueryString({ provider })}`,
+      30_000,
+    );
+  }
+
   startProductionWorkflow(ownerUserId: string, body: unknown) {
     return this.postJson<Record<string, unknown>>(
       `/rag/admin/agent-ops/workflows${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
@@ -254,6 +267,24 @@ export abstract class RagClientWorkflowBase extends RagClientContentBase {
   ) {
     return this.request<Record<string, unknown>>(
       `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/workspace/start${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId), tenantId })}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      true,
+      180_000,
+    );
+  }
+
+  pushProductionWorkflowWorkspaceBranch(
+    threadId: string,
+    ownerUserId: string,
+    tenantId: string | undefined,
+    body: unknown,
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/workspace/push${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId), tenantId })}`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

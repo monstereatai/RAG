@@ -10,16 +10,28 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import type { ProductionGitRepository } from './production-git-provider.service';
 
 export class StartProductionProjectWorkspaceDto {
+  @IsOptional()
   @IsString()
   @MinLength(1)
   @MaxLength(64)
-  artifactId!: string;
+  artifactId?: string;
 
   @IsOptional()
   @IsIn(['frontend', 'backend', 'qa'])
   role?: 'frontend' | 'backend' | 'qa';
+
+  @IsOptional()
+  @IsIn(['github', 'gitee', 'gitlab'])
+  provider?: 'github' | 'gitee' | 'gitlab';
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  repositoryId?: string;
 }
 
 export class RunProductionProjectWorkspaceCommandDto {
@@ -57,6 +69,11 @@ export class CreateProductionProjectWorkspacePreviewTicketDto {
 export class DestroyProductionProjectWorkspaceDto {
   @Equals(true)
   confirmDiscard!: true;
+}
+
+export class PushProductionProjectWorkspaceDto {
+  @Equals(true)
+  confirmPush!: true;
 }
 
 export class RunProductionProjectWorkspaceAgentDto {
@@ -126,7 +143,11 @@ export interface WorkspaceStatus {
   active: boolean;
   expired?: boolean;
   artifactId?: string;
+  role?: 'frontend' | 'backend' | 'qa';
   createdAt?: string;
+  repository?: Pick<ProductionGitRepository, 'id' | 'provider' | 'name' | 'fullName' | 'webUrl' | 'defaultBranch'> & {
+    branch: string;
+  };
   devServer?: {
     port: number;
     commandId: string;

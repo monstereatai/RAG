@@ -85,6 +85,14 @@ export function renderWorkflowArtifacts(
     workspaceStatus,
     workspaceStatusLoading,
     workspaceStatusLoadFailed,
+    gitProviders,
+    gitProvider,
+    setGitProvider,
+    gitRepositories,
+    gitRepositoriesLoading,
+    gitRepositoriesError,
+    gitRepositoryId,
+    setGitRepositoryId,
     workspaceArtifactId,
     setWorkspaceArtifactId,
     workspaceRole,
@@ -93,6 +101,7 @@ export function renderWorkflowArtifacts(
     workspaceBusy,
     workspaceInstruction,
     setWorkspaceInstruction,
+    pushWorkspaceBranch,
     workspaceCodingTask,
     workspaceCodingTaskActive,
     workspaceCodingTaskPollingError,
@@ -149,21 +158,60 @@ export function renderWorkflowArtifacts(
   const workspaceArtifactVersions = artifactVersions.filter((artifact) => {
     if (artifact.kind !== 'code') return false;
     const target = artifact.metadata?.target;
+    if (target === 'git-repository') {
+      const repositoryRoles = Array.isArray(artifact.metadata?.roles)
+        ? artifact.metadata.roles.filter(
+            (role): role is 'frontend' | 'backend' =>
+              role === 'frontend' || role === 'backend',
+          )
+        : artifact.metadata?.role === 'frontend' ||
+            artifact.metadata?.role === 'backend'
+          ? [artifact.metadata.role]
+          : [];
+      return workspaceRole === 'qa'
+        ? repositoryRoles.length > 0 || artifact.metadata?.role === 'qa'
+        : repositoryRoles.includes(workspaceRole);
+    }
     if (workspaceRole === 'backend') return target === 'nestjs-api';
     if (workspaceRole === 'frontend') {
       return frontendArtifactTargets.includes(String(target));
     }
     return frontendArtifactTargets.includes(String(target)) || target === 'nestjs-api';
   });
-  const workspaceBoundTarget = artifactVersions.find(
+  const workspaceBoundMetadata = artifactVersions.find(
     (artifact) => artifact.id === workspaceStatus?.artifactId,
-  )?.metadata?.target;
-  const workspaceRoleOptions =
+  )?.metadata;
+  const workspaceBoundTarget = workspaceBoundMetadata?.target;
+  const workspaceBoundRole = workspaceBoundMetadata?.role;
+  const workspaceBoundRoles = Array.isArray(workspaceBoundMetadata?.roles)
+    ? workspaceBoundMetadata.roles.filter(
+        (role): role is 'frontend' | 'backend' =>
+          role === 'frontend' || role === 'backend',
+      )
+    : workspaceBoundRole === 'frontend' || workspaceBoundRole === 'backend'
+      ? [workspaceBoundRole]
+      : [];
+  const selectedWorkflowRoles = new Set<string>(workflow?.selectedRoles ?? []);
+  const workspaceRoleOptions = (
     workspaceStatus?.artifactId && workspaceBoundTarget === 'nestjs-api'
       ? [
           { value: 'backend', label: '后端 Coding' },
           { value: 'qa', label: 'QA 验证' },
         ]
+      : workspaceStatus?.artifactId &&
+          workspaceBoundTarget === 'git-repository' &&
+          workspaceBoundRoles.length > 0
+        ? [
+            ...workspaceBoundRoles.map((role) => ({
+              value: role,
+              label: role === 'backend' ? '后端 Coding' : '前端 Coding',
+            })),
+            { value: 'qa', label: 'QA 验证' },
+          ]
+      : workspaceStatus?.artifactId &&
+          workspaceBoundTarget === 'git-repository' &&
+          workspaceBoundRole === 'qa'
+        ? [{ value: 'qa', label: 'QA 验证' }]
       : workspaceStatus?.artifactId &&
           frontendArtifactTargets.includes(String(workspaceBoundTarget))
         ? [
@@ -174,7 +222,10 @@ export function renderWorkflowArtifacts(
             { value: 'frontend', label: '前端 Coding' },
             { value: 'backend', label: '后端 Coding' },
             { value: 'qa', label: 'QA 验证' },
-          ];
+          ]
+  ).filter(
+    ({ value }) => selectedWorkflowRoles.has(value),
+  );
   const qaReport =
     workspaceCodingTask?.taskType === 'verify' &&
     workspaceCodingTask.verification &&
@@ -568,6 +619,10 @@ export function renderWorkflowArtifacts(
           在 OpenSandbox 隔离工作区里按岗位运行 Coding Agent 或受控 QA
           验证。QA 只能运行固定的 lint/test/build 检查，不会修改代码；所有结果保留人工审阅状态。
         </p>
+        <p>
+          可选择本工作流生成的代码 ZIP，也可以直接选择 GitHub、Gitee 或已启用的 GitLab
+          项目。仓库模式会创建基线 ZIP，并在默认分支上创建本地 codex 分支；首次提交并推送后，该分支会出现在远端。
+        </p>
         <div
           style={{
             display: 'flex',
@@ -576,6 +631,13 @@ export function renderWorkflowArtifacts(
             gap: 8,
           }}
         >
+          {workspaceRoleOptions.length === 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              title="当前工作流没有可用的 Coding / QA 岗位"
+            />
+          ) : null}
           <Select
             value={workspaceRole}
             style={{ width: 150 }}
@@ -583,6 +645,7 @@ export function renderWorkflowArtifacts(
               workspaceStatusLoading ||
               workspaceStatusLoadFailed ||
               workspaceCodingTaskActive ||
+              !workspaceRoleOptions.some(({ value }) => value === workspaceRole) ||
               workspaceBusy
             }
             options={workspaceRoleOptions}
@@ -606,7 +669,7 @@ export function renderWorkflowArtifacts(
           <Select
             value={workspaceArtifactId || undefined}
             style={{ minWidth: 360, flex: '1 1 360px' }}
-            placeholder="选择与岗位匹配的代码 ZIP"
+            placeholder={gitProvider ? '代码 ZIP 可选' : '选择与岗位匹配的代码 ZIP'}
             disabled={
               workspaceStatusLoading ||
               workspaceStatusLoadFailed ||
@@ -623,11 +686,57 @@ export function renderWorkflowArtifacts(
               setWorkspacePreviewUrl('');
             }}
           />
+          <Select
+            value={gitProvider}
+            style={{ width: 190 }}
+            placeholder="可选：代码仓库来源"
+            disabled={
+              workspaceStatusLoading ||
+              workspaceStatusLoadFailed ||
+              Boolean(workspaceStatus?.artifactId) ||
+              workspaceCodingTaskActive ||
+              workspaceBusy
+            }
+            options={[
+              { value: '', label: '仅使用代码 ZIP' },
+              ...gitProviders
+                .filter((provider) => provider.enabled)
+                .map((provider) => ({
+                  value: provider.provider,
+                  label: provider.label,
+                })),
+            ]}
+            onChange={(value) => {
+              setGitProvider((value || '') as typeof gitProvider);
+              setGitRepositoryId('');
+            }}
+          />
+          {gitProvider && (
+            <Select
+              value={gitRepositoryId || undefined}
+              style={{ minWidth: 300, flex: '1 1 300px' }}
+              placeholder={gitRepositoriesLoading ? '正在读取仓库' : '选择代码仓库'}
+              loading={gitRepositoriesLoading}
+              disabled={
+                workspaceStatusLoading ||
+                workspaceStatusLoadFailed ||
+                Boolean(workspaceStatus?.artifactId) ||
+                workspaceCodingTaskActive ||
+                workspaceBusy
+              }
+              showSearch={{ optionFilterProp: 'label' }}
+              options={gitRepositories.map((repository) => ({
+                value: repository.id,
+                label: `${repository.fullName} · ${repository.defaultBranch}${repository.private ? ' · 私有' : ''}`,
+              }))}
+              onChange={setGitRepositoryId}
+            />
+          )}
           <Button
             type="primary"
             loading={workspaceBusy}
             disabled={
-              !workspaceArtifactId ||
+              (!workspaceArtifactId && !(gitProvider && gitRepositoryId)) ||
               workspaceStatusLoading ||
               workspaceStatusLoadFailed ||
               !workspaceStatus ||
@@ -638,9 +747,22 @@ export function renderWorkflowArtifacts(
           >
             启动 / 恢复工作区
           </Button>
+          {workspaceStatus?.repository ? (
+            <Button
+              disabled={
+                !workspaceStatus.ready ||
+                workspaceCodingTaskActive ||
+                workspaceBusy
+              }
+              loading={workspaceBusy}
+              onClick={() => pushWorkspaceBranch()}
+            >
+              提交并推送到远端分支
+            </Button>
+          ) : null}
           <Tag color={workspaceStatus?.ready ? 'green' : 'default'}>
             {workspaceStatus?.ready
-              ? `工作区已就绪${workspaceStatus.projectRoot ? ` · ${workspaceStatus.projectRoot}` : ''}`
+              ? `工作区已就绪${workspaceStatus.projectRoot ? ` · ${workspaceStatus.projectRoot}` : ''}${workspaceStatus.repository ? ` · ${workspaceStatus.repository.fullName} · ${workspaceStatus.repository.branch}` : ''}`
               : workspaceStatus?.artifactId
                 ? '工作区记录已存在但当前不可用'
                 : '工作区未启动'}
@@ -668,8 +790,21 @@ export function renderWorkflowArtifacts(
           />
         ) : workspaceStatus?.artifactId ? (
           <div style={{ marginTop: 8, color: '#667085' }}>
-            当前工作区绑定代码版本 {workspaceArtifactId}。切换版本前请先导出当前工作区 ZIP，再销毁工作区。
+            当前工作区绑定代码版本 {workspaceArtifactId}
+            {workspaceStatus.repository ? (
+              <>，仓库 <a href={workspaceStatus.repository.webUrl} target="_blank" rel="noreferrer">{workspaceStatus.repository.fullName}</a> 已检出到 <code>{workspaceStatus.repository.branch}</code> 分支（基于 <code>{workspaceStatus.repository.defaultBranch}</code>）。</>
+            ) : null}
+            。切换版本或仓库前请先导出当前工作区 ZIP，再销毁工作区。
           </div>
+        ) : null}
+        {gitRepositoriesError ? (
+          <Alert
+            type="warning"
+            showIcon
+            title="代码仓库读取失败"
+            description={gitRepositoriesError}
+            style={{ marginTop: 8 }}
+          />
         ) : null}
 
         <section

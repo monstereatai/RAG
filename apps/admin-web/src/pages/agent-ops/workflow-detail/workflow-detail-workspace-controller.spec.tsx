@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   cancelProductionWorkspaceCodingTask: vi.fn(),
   resumeProductionWorkspaceCodingTask: vi.fn(),
   reviewProductionWorkspaceCodingTask: vi.fn(),
+  getProductionGitProviders: vi.fn(),
+  getProductionGitRepositories: vi.fn(),
 }));
 
 vi.mock('antd', () => ({
@@ -49,6 +51,8 @@ vi.mock('../workspace-service', () => ({
     mocks.reviewProductionWorkspaceCodingTask,
   submitProductionWorkspaceCodingTask:
     mocks.submitProductionWorkspaceCodingTask,
+  getProductionGitProviders: mocks.getProductionGitProviders,
+  getProductionGitRepositories: mocks.getProductionGitRepositories,
 }));
 
 import { useWorkflowWorkspaceController } from './workflow-detail-workspace-controller';
@@ -62,6 +66,10 @@ describe('workflow workspace coding task controller', () => {
       projectRoot: null,
       artifactId: 'artifact-1',
     });
+    mocks.getProductionGitProviders.mockResolvedValue([
+      { provider: 'github', label: 'GitHub', enabled: true },
+    ]);
+    mocks.getProductionGitRepositories.mockResolvedValue([]);
     mocks.submitProductionWorkspaceCodingTask.mockResolvedValue({
       taskId: 'task-1',
       runId: 'run-1',

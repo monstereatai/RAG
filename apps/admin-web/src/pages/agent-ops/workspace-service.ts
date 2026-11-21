@@ -4,12 +4,44 @@ import type { ProductionArtifactTarget } from './service';
 const productionWorkspacePath = (threadId: string) =>
   `/api/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/workspace`;
 
+export type ProductionGitProvider = 'github' | 'gitee' | 'gitlab';
+
+export interface ProductionGitProviderStatus {
+  provider: ProductionGitProvider;
+  label: string;
+  enabled: boolean;
+}
+
+export interface ProductionGitRepository {
+  id: string;
+  provider: ProductionGitProvider;
+  name: string;
+  fullName: string;
+  description: string | null;
+  webUrl: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+export const getProductionGitProviders = () =>
+  authRequest<unknown>('/api/admin/agent-ops/git/providers');
+
+export const getProductionGitRepositories = (provider: ProductionGitProvider) =>
+  authRequest<unknown>(
+    `/api/admin/agent-ops/git/repositories?provider=${encodeURIComponent(provider)}`,
+  );
+
 export const getProductionWorkspaceStatus = (threadId: string) =>
   authRequest<unknown>(productionWorkspacePath(threadId));
 
 export const startProductionWorkspace = (
   threadId: string,
-  body: { artifactId: string; role?: 'frontend' | 'backend' | 'qa' },
+  body: {
+    artifactId?: string;
+    role?: 'frontend' | 'backend' | 'qa';
+    provider?: ProductionGitProvider;
+    repositoryId?: string;
+  },
 ) =>
   authRequest<unknown>(`${productionWorkspacePath(threadId)}/start`, {
     method: 'POST',
@@ -107,6 +139,12 @@ export const exportProductionWorkspace = (threadId: string) =>
   authRequest<unknown>(`${productionWorkspacePath(threadId)}/export`, {
     method: 'POST',
     data: {},
+  });
+
+export const pushProductionWorkspaceBranch = (threadId: string) =>
+  authRequest<unknown>(`${productionWorkspacePath(threadId)}/push`, {
+    method: 'POST',
+    data: { confirmPush: true },
   });
 
 export const deleteProductionWorkspace = (

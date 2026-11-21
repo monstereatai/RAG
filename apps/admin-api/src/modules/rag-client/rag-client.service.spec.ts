@@ -204,6 +204,64 @@ describe('RagClientService', () => {
       );
     });
 
+    it('proxies Git provider discovery and selected repository startup', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ code: 200, data: [] }),
+      });
+
+      await service.getProductionGitProviders();
+      await service.getProductionGitRepositories('github');
+      await service.startProductionWorkflowWorkspace('thread-1', '42', 'tenant-a', {
+        artifactId: 'artifact-1',
+        provider: 'github',
+        repositoryId: 'repo-42',
+      });
+
+      const calls = mockFetch.mock.calls;
+      expect(calls[0][0]).toBe('http://localhost:3000/api/v1/rag/admin/agent-ops/git/providers');
+      expect(calls[1][0]).toBe(
+        'http://localhost:3000/api/v1/rag/admin/agent-ops/git/repositories?provider=github',
+      );
+      expect(String(calls[2][0])).toMatch(
+        /\/workflows\/thread-1\/workspace\/start\?ownerUserId=admin%3A[a-f0-9]{58}&tenantId=tenant-a$/,
+      );
+      expect((calls[2][1] as RequestInit).body).toBe(
+        JSON.stringify({ artifactId: 'artifact-1', provider: 'github', repositoryId: 'repo-42' }),
+      );
+      for (const [, init] of calls) {
+        expect((init as RequestInit).headers).toEqual(
+          expect.objectContaining({ Authorization: 'Bearer test-token' }),
+        );
+      }
+    });
+
+    it('proxies confirmed workspace branch pushes with owner and tenant scope', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ code: 200, data: { pushed: true } }),
+      });
+
+      await service.pushProductionWorkflowWorkspaceBranch(
+        'thread-1',
+        '42',
+        'tenant-a',
+        { confirmPush: true },
+      );
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /\/rag\/admin\/agent-ops\/workflows\/thread-1\/workspace\/push\?ownerUserId=admin%3A[a-f0-9]{58}&tenantId=tenant-a$/,
+        ),
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ confirmPush: true }),
+        }),
+      );
+    });
+
     it('keeps workflow loop and command client timeouts within their execution budgets', async () => {
       const requestSpy = jest
         .spyOn(service as any, 'request')

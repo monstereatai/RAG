@@ -4,6 +4,8 @@
 
 ## 当前结论
 
+2026-11-21：Agent Ops 代理新增已配置 Git Provider/仓库读取，并将 provider 与 repository ID 传给 RAG 隔离工作区；token 留在服务端，不传到浏览器。定向 Jest 2 suites / 53 tests、Admin API build 通过；lint 保留 2 条既有 warning；未涉及数据库 schema 或 migration，也未执行真实平台账号联调。
+
 2026-11-09：Agent Ops 按需 Coding/QA 入口已透传 frontend/backend/qa 角色与 code/verify 任务；QA 报告下载经独立权限代理，并沿用原有 RAG service 边界。build、lint 和 Agent Ops/RAG client 定向测试 49/49 通过，E2E 19/19、migration check 通过。完整 `npm run verify` 仍有 1 个既有 speech-ticket 参数断言失败（19/20 suites、154/155 tests），lint 保留 2 条未改文件 warning；未执行 migration。真实上游沙箱链路待环境验收。
 
 2026-11-04：QA AG-UI SSE 转发、背压、断连取消和代理兜底已从控制器拆到 `QaOpsAguiStreamProxyService`；未传 `mode` 时默认 `auto`。3 个相关 Jest suites / 54 tests、改动文件 ESLint 通过。完整 `npm run verify` 的 build/lint 通过，Jest 为 153/154；唯一失败是现存语音票据控制器测试的参数断言。管理 API 未认证请求返回 401，真实 SSE 代理和快速/深度问答仍待有效登录态验证。

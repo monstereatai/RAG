@@ -158,7 +158,7 @@ export const configuration = () => ({
     diskLimit: process.env.OPEN_SANDBOX_DISK_LIMIT ?? '8Gi',
     egressAllowlist: (
       process.env.OPEN_SANDBOX_EGRESS_ALLOWLIST ??
-      'registry.npmjs.org,npmjs.com,*.npmjs.com,registry.npmmirror.com,*.npmmirror.com,mirrors.aliyun.com'
+      'registry.npmjs.org,npmjs.com,*.npmjs.com,registry.npmmirror.com,*.npmmirror.com,mirrors.aliyun.com,github.com,gitee.com,gitlab.com'
     )
       .split(',')
       .map((host) => host.trim())

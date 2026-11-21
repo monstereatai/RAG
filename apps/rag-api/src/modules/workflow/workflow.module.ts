@@ -21,6 +21,7 @@ import { ProductionProjectWorkspaceService } from './production-project-workspac
 import { ProductionProjectWorkspaceAgentService } from './production-project-workspace-agent.service';
 import { CodingTaskService } from './coding-task.service';
 import { ProductionTestAgentService } from './production-test-agent.service';
+import { ProductionGitProviderService } from './production-git-provider.service';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { ProductionTestAgentService } from './production-test-agent.service';
     ProductionWorkflowQueueService,
     ProductionArtifactStudioService,
     ProductionProjectWorkspaceService,
+    ProductionGitProviderService,
     ProductionProjectWorkspaceAgentService,
     ProductionTestAgentService,
     CodingTaskService,

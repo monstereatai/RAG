@@ -19,9 +19,17 @@ import {
   downloadProductionWorkspaceCodingTaskLogs,
   downloadProductionWorkspaceCodingTaskReport,
   getProductionWorkspaceCodingTask,
+  pushProductionWorkspaceBranch,
   reviewProductionWorkspaceCodingTask,
   resumeProductionWorkspaceCodingTask,
   submitProductionWorkspaceCodingTask,
+} from '../workspace-service';
+import {
+  getProductionGitProviders,
+  getProductionGitRepositories,
+  type ProductionGitProvider,
+  type ProductionGitProviderStatus,
+  type ProductionGitRepository,
 } from '../workspace-service';
 import type {
   ProductionCodingTask,
@@ -59,6 +67,12 @@ export function useWorkflowWorkspaceController({
   const workspaceTask = workspaceRole === 'qa' ? 'verify' : 'code';
   const [workspaceBusy, setWorkspaceBusy] = React.useState(false);
   const [workspaceInstruction, setWorkspaceInstruction] = React.useState('');
+  const [gitProviders, setGitProviders] = React.useState<ProductionGitProviderStatus[]>([]);
+  const [gitProvider, setGitProvider] = React.useState<ProductionGitProvider | ''>('');
+  const [gitRepositories, setGitRepositories] = React.useState<ProductionGitRepository[]>([]);
+  const [gitRepositoriesLoading, setGitRepositoriesLoading] = React.useState(false);
+  const [gitRepositoriesError, setGitRepositoriesError] = React.useState('');
+  const [gitRepositoryId, setGitRepositoryId] = React.useState('');
   const [workspaceCodingTask, setWorkspaceCodingTask] =
     React.useState<ProductionCodingTask | null>(null);
   const reviewRequestIds = React.useRef(new Map<string, string>());
@@ -73,12 +87,28 @@ export function useWorkflowWorkspaceController({
   const [workspacePreviewUrl, setWorkspacePreviewUrl] = React.useState('');
 
   React.useEffect(() => {
+    if (!workflow) return;
+    const selectedRoles = workflow.selectedRoles ?? [];
+    if (!selectedRoles.length) return;
+    setWorkspaceRole((current) => {
+      if (selectedRoles.includes(current)) return current;
+      if (selectedRoles.includes('frontend')) return 'frontend';
+      if (selectedRoles.includes('backend')) return 'backend';
+      return 'qa';
+    });
+  }, [workflow?.threadId, workflow?.selectedRoles]);
+
+  React.useEffect(() => {
     if (!workflow?.threadId) {
       setWorkspaceStatus(null);
       setWorkspaceArtifactId('');
       setWorkspaceRole('frontend');
       setWorkspaceStatusLoading(false);
       setWorkspaceStatusLoadFailed(false);
+      setGitProviders([]);
+      setGitProvider('');
+      setGitRepositories([]);
+      setGitRepositoryId('');
       setWorkspaceCodingTask(null);
       setWorkspaceCodingTaskPollingError('');
       return;
@@ -88,6 +118,9 @@ export function useWorkflowWorkspaceController({
     setWorkspaceStatusLoadFailed(false);
     setWorkspaceArtifactId('');
     setWorkspaceRole('frontend');
+    setGitProvider('');
+    setGitRepositories([]);
+    setGitRepositoryId('');
     setWorkspaceCodingTask(null);
     setWorkspaceCodingTaskPollingError('');
     getProductionWorkspaceStatus(workflow.threadId)
@@ -102,6 +135,9 @@ export function useWorkflowWorkspaceController({
           }
           setWorkspaceStatus(status);
           setWorkspaceArtifactId(status.artifactId ?? '');
+          setWorkspaceRole(status.role ?? 'frontend');
+          setGitProvider(status.repository?.provider ?? '');
+          setGitRepositoryId(status.repository?.id ?? '');
           setWorkspaceStatusLoadFailed(false);
         }
       })
@@ -120,10 +156,97 @@ export function useWorkflowWorkspaceController({
   }, [workflow?.threadId]);
 
   React.useEffect(() => {
+    if (!workflow?.threadId) return;
+    let active = true;
+    getProductionGitProviders()
+      .then((response) => {
+        const providers = unwrapData<ProductionGitProviderStatus[]>(response) ?? [];
+        if (!active) return;
+        setGitProviders(providers);
+      })
+      .catch(() => {
+        if (active) setGitProviders([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [workflow?.threadId]);
+
+  React.useEffect(() => {
+    if (!gitProvider) {
+      setGitRepositories([]);
+      if (!workspaceStatus?.repository) setGitRepositoryId('');
+      setGitRepositoriesError('');
+      return;
+    }
+    let active = true;
+    setGitRepositoriesLoading(true);
+    setGitRepositoriesError('');
+    setGitRepositoryId(
+      workspaceStatus?.repository?.provider === gitProvider
+        ? workspaceStatus.repository.id
+        : '',
+    );
+    getProductionGitRepositories(gitProvider)
+      .then((response) => {
+        if (active) setGitRepositories(unwrapData<ProductionGitRepository[]>(response) ?? []);
+      })
+      .catch((error) => {
+        if (active) {
+          setGitRepositories([]);
+          setGitRepositoriesError(error instanceof Error ? error.message : '仓库列表读取失败');
+        }
+      })
+      .finally(() => {
+        if (active) setGitRepositoriesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [gitProvider, workspaceStatus?.repository?.id, workspaceStatus?.repository?.provider]);
+
+  React.useEffect(() => {
     const boundArtifact = artifactVersions.find(
       (artifact) => artifact.id === workspaceStatus?.artifactId,
     );
     const target = boundArtifact?.metadata?.target;
+    const repositoryRole = boundArtifact?.metadata?.role;
+    const repositoryRoles: Array<'frontend' | 'backend'> = Array.isArray(
+      boundArtifact?.metadata?.roles,
+    )
+      ? boundArtifact.metadata.roles.filter(
+          (role): role is 'frontend' | 'backend' =>
+            role === 'frontend' || role === 'backend',
+        )
+      : repositoryRole === 'frontend' || repositoryRole === 'backend'
+        ? [repositoryRole]
+        : [];
+    if (target === 'git-repository') {
+      if (
+        workspaceRole === 'qa' &&
+        (repositoryRoles.length > 0 || repositoryRole === 'qa')
+      ) {
+        return;
+      }
+      if (
+        (workspaceRole === 'frontend' || workspaceRole === 'backend') &&
+        repositoryRoles.includes(workspaceRole)
+      ) {
+        return;
+      }
+      if (
+        (workspaceStatus?.role === 'frontend' ||
+          workspaceStatus?.role === 'backend') &&
+        repositoryRoles.includes(workspaceStatus.role)
+      ) {
+        setWorkspaceRole(workspaceStatus.role);
+      } else if (repositoryRoles.length > 0) {
+        setWorkspaceRole(repositoryRoles[0]);
+      } else if (repositoryRole === 'qa') {
+        setWorkspaceRole('qa');
+      }
+      return;
+    }
     if (target === 'nestjs-api' && workspaceRole === 'frontend') {
       setWorkspaceRole('backend');
     } else if (
@@ -134,7 +257,7 @@ export function useWorkflowWorkspaceController({
     ) {
       setWorkspaceRole('frontend');
     }
-  }, [artifactVersions, workspaceRole, workspaceStatus?.artifactId]);
+  }, [artifactVersions, workspaceRole, workspaceStatus?.artifactId, workspaceStatus?.role]);
 
   React.useEffect(() => {
     if (
@@ -204,15 +327,27 @@ export function useWorkflowWorkspaceController({
       message.warning('当前工作区状态未确认，请刷新页面后重试');
       return false;
     }
-    if (!workflow || !workspaceArtifactId) {
-      message.error('请选择要放入开发工作区的代码版本');
+    if (!workflow) {
+      message.error('请先打开产研工作流');
+      return false;
+    }
+    const existingRepositoryId = workspaceStatus.repository?.id;
+    if (gitProvider && !gitRepositoryId && !existingRepositoryId) {
+      message.error('请选择要检出的代码仓库');
+      return false;
+    }
+    if (!workspaceArtifactId && !(gitProvider && gitRepositoryId)) {
+      message.error('请选择代码 ZIP，或选择一个 Git 仓库作为项目来源');
       return false;
     }
     setWorkspaceBusy(true);
     try {
       const response = await startProductionWorkspace(workflow.threadId, {
-        artifactId: workspaceArtifactId,
+        ...(workspaceArtifactId ? { artifactId: workspaceArtifactId } : {}),
         role: workspaceRole,
+        ...(gitProvider && gitRepositoryId
+          ? { provider: gitProvider, repositoryId: gitRepositoryId }
+          : {}),
       });
       const status = unwrapData<WorkspaceStatusWithArtifact>(response);
       if (!status) {
@@ -222,8 +357,16 @@ export function useWorkflowWorkspaceController({
       }
       setWorkspaceStatus(status);
       setWorkspaceArtifactId(status.artifactId ?? workspaceArtifactId);
+      setWorkspaceRole(status.role ?? workspaceRole);
+      setGitProvider(status.repository?.provider ?? '');
+      setGitRepositoryId(status.repository?.id ?? '');
       setWorkspaceStatusLoadFailed(false);
       if (!status.ready) throw new Error('开发工作区尚未就绪');
+      if (!workspaceArtifactId && status.artifactId) {
+        void refreshArtifactVersions().catch(() =>
+          message.error('Git 仓库基线产物刷新失败'),
+        );
+      }
       message.success('开发工作区已就绪');
       return true;
     } catch (error) {
@@ -543,6 +686,9 @@ export function useWorkflowWorkspaceController({
             if (!status) throw new Error('工作区状态响应为空');
             setWorkspaceStatus(status);
             setWorkspaceArtifactId(status.artifactId ?? '');
+          setWorkspaceRole(status.role ?? 'frontend');
+          setGitProvider(status.repository?.provider ?? '');
+          setGitRepositoryId(status.repository?.id ?? '');
             setWorkspaceStatusLoadFailed(false);
           } catch {
             setWorkspaceStatus(null);
@@ -552,6 +698,45 @@ export function useWorkflowWorkspaceController({
         } catch (error) {
           message.error(
             error instanceof Error ? error.message : '销毁工作区失败',
+          );
+        } finally {
+          setWorkspaceBusy(false);
+        }
+      },
+    });
+  };
+
+  const pushWorkspaceBranch = () => {
+    if (!workflow || !workspaceStatus?.repository || !workspaceStatus.ready) {
+      message.warning('请先启动并恢复 Git 工作区');
+      return;
+    }
+    Modal.confirm({
+      title: '提交并推送到远端分支？',
+      content: `将当前工作区变更提交并推送到 ${workspaceStatus.repository.fullName} 的 ${workspaceStatus.repository.branch} 分支。首次推送会在远端创建该分支；不会强制覆盖已有提交。请确认变更中不包含密钥。`,
+      okText: '提交并推送',
+      cancelText: '取消',
+      onOk: async () => {
+        setWorkspaceBusy(true);
+        try {
+          const response = await pushProductionWorkspaceBranch(
+            workflow.threadId,
+          );
+          const result = unwrapData<{
+            repository: string;
+            branch: string;
+            commit: string;
+            pushed: boolean;
+          }>(response);
+          if (!result?.commit) throw new Error('推送响应未返回提交标识');
+          message.success(
+            result.pushed
+              ? `已推送 ${result.repository}:${result.branch} · ${result.commit}`
+              : '没有新的代码变更，未创建远端分支',
+          );
+        } catch (error) {
+          message.error(
+            error instanceof Error ? error.message : '推送工作区分支失败',
           );
         } finally {
           setWorkspaceBusy(false);
@@ -624,6 +809,14 @@ export function useWorkflowWorkspaceController({
     workspaceBusy,
     workspaceInstruction,
     setWorkspaceInstruction,
+    gitProviders,
+    gitProvider,
+    setGitProvider,
+    gitRepositories,
+    gitRepositoriesLoading,
+    gitRepositoriesError,
+    gitRepositoryId,
+    setGitRepositoryId,
     workspaceCodingTask,
     workspaceCodingTaskActive,
     workspaceCodingTaskPollingError,
@@ -637,6 +830,7 @@ export function useWorkflowWorkspaceController({
     workspacePreviewUrl,
     setWorkspacePreviewUrl,
     startWorkspace,
+    pushWorkspaceBranch,
     runWorkspaceAgent,
     downloadCodingTaskReport,
     downloadCodingTaskLogs,

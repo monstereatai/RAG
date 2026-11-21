@@ -12,6 +12,7 @@ describe('AgentOpsController workflow workspace preview proxy', () => {
     exportProductionWorkflowWorkspace: jest.fn(),
     deleteProductionWorkflowWorkspace: jest.fn(),
     startProductionWorkflowWorkspace: jest.fn(),
+    pushProductionWorkflowWorkspaceBranch: jest.fn(),
     submitProductionWorkflowWorkspaceCodingTask: jest.fn(),
     getProductionWorkflowWorkspaceCodingTask: jest.fn(),
     downloadProductionWorkflowWorkspaceCodingTaskReport: jest.fn(),
@@ -327,6 +328,31 @@ describe('AgentOpsController workflow workspace preview proxy', () => {
         controller.downloadWorkflowWorkspaceCodingTaskReport,
       ),
     ).toEqual(['admin:qa-ops:read']);
+  });
+
+  it('forwards explicit workspace branch push confirmation through write permission', async () => {
+    const req = { user: { userId: '42', tenantId: 'tenant-1' } };
+    const body = { confirmPush: true as const };
+    ragClient.pushProductionWorkflowWorkspaceBranch.mockResolvedValue({
+      data: { pushed: true },
+    });
+
+    await expect(
+      controller.pushWorkflowWorkspaceBranch('thread-1', body, req as never),
+    ).resolves.toEqual({ data: { pushed: true } });
+
+    expect(ragClient.pushProductionWorkflowWorkspaceBranch).toHaveBeenCalledWith(
+      'thread-1',
+      '42',
+      'tenant-1',
+      body,
+    );
+    expect(
+      Reflect.getMetadata(
+        REQUIRE_PERMISSION_KEY,
+        controller.pushWorkflowWorkspaceBranch,
+      ),
+    ).toEqual(['admin:qa-ops:write']);
   });
 
   it('forwards QA review through write permission and exposes logs through read permission', async () => {

@@ -31,6 +31,16 @@ export interface ProductionArtifactVersion {
 export interface ProductionWorkspaceStatus {
   ready: boolean;
   projectRoot: string | null;
+  artifactId?: string;
+  role?: 'frontend' | 'backend' | 'qa';
+  repository?: {
+    id: string;
+    provider: 'github' | 'gitee' | 'gitlab';
+    fullName: string;
+    webUrl: string;
+    defaultBranch: string;
+    branch: string;
+  };
   devServer?: { port: number; commandId: string };
 }
 

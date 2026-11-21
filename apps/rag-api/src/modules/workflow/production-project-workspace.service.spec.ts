@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { Sandbox } from '@alibaba-group/opensandbox';
 import { createHash } from 'node:crypto';
 import { ProductionProjectWorkspaceService } from './production-project-workspace.service';
+import type { ProductionGitRepository } from './production-git-provider.service';
 
 const identityKey = (
   tenantId: string | undefined,
@@ -49,6 +50,8 @@ describe('ProductionProjectWorkspaceService', () => {
   let createdStudioVersionInput: Record<string, unknown> | undefined;
   let createSandbox: jest.SpyInstance;
   let connectSandbox: jest.SpyInstance;
+  let gitProviders: Record<string, jest.Mock>;
+  let workflow: { codingContext: jest.Mock };
 
   async function makeArchive(path = 'src/main.ts', content = 'export {};') {
     return new JSZip()
@@ -172,14 +175,21 @@ describe('ProductionProjectWorkspaceService', () => {
       'opensandbox.egressAllowlist': ['registry.npmjs.org'],
     };
     const config = { get: jest.fn((key: string) => configValues[key]) };
-    const workflow = {
+    workflow = {
       codingContext: jest.fn().mockResolvedValue({ threadId: 'thread-1' }),
+    };
+    gitProviders = {
+      getProviders: jest.fn().mockReturnValue([]),
+      listRepositories: jest.fn().mockResolvedValue([]),
+      resolveRepository: jest.fn(),
+      cloneEnvironment: jest.fn().mockReturnValue({}),
     };
     service = new ProductionProjectWorkspaceService(
       config as never,
       redis as never,
       workflow as never,
       artifacts as never,
+      gitProviders as never,
     );
     createSandbox = jest
       .spyOn(Sandbox, 'create')
@@ -231,6 +241,389 @@ describe('ProductionProjectWorkspaceService', () => {
       redisValues.has(identityKey('tenant-1', 'owner-1', 'thread-1')),
     ).toBe(true);
     expect(connectSandbox).not.toHaveBeenCalled();
+  });
+
+  it('clones the selected repository and creates an isolated workflow branch', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    gitProviders.resolveRepository.mockResolvedValue(repository);
+    gitProviders.cloneEnvironment.mockReturnValue({ GIT_CONFIG_COUNT: '1' });
+
+    await service.startWorkspace(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+      'frontend',
+      'code',
+      false,
+      { provider: 'github', repositoryId: '42' },
+    );
+
+    expect(sandbox.commands.run).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "git -c core.hooksPath=/dev/null clone --depth 1 --branch 'main' -- 'https://github.com/team/web.git' .",
+      ),
+      expect.objectContaining({
+        workingDirectory: '/root/workspace',
+        envs: { GIT_CONFIG_COUNT: '1' },
+      }),
+    );
+    expect(sandbox.commands.run.mock.calls[0]?.[0]).toContain(
+      'fetch --depth 1 origin',
+    );
+    expect(sandbox.commands.run.mock.calls[0]?.[0]).toContain(
+      'switch --track -c',
+    );
+    expect(sandbox.files.writeFiles).not.toHaveBeenCalled();
+    const status = await service.getStatus('thread-1', 'owner-1', 'tenant-1');
+    expect(status.repository).toEqual({
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      webUrl: 'https://github.com/team/web',
+      defaultBranch: 'main',
+      branch: 'codex/thread-1',
+    });
+    expect(status.repository).not.toHaveProperty('cloneUrl');
+  });
+
+  it('starts directly from a Git repository and creates a scoped baseline ZIP', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    workflow.codingContext.mockResolvedValueOnce({
+      threadId: 'thread-1',
+      selectedRoles: ['frontend', 'backend', 'qa'],
+    });
+    gitProviders.resolveRepository.mockResolvedValue(repository);
+    sandbox.files.listDirectory.mockResolvedValue([
+      {
+        path: '/root/workspace/package.json',
+        type: 'file',
+        size: 25,
+      },
+    ]);
+    sandbox.files.readBytes.mockResolvedValue(
+      Buffer.from('{"scripts":{"build":"npm run build"}}'),
+    );
+
+    await expect(
+      service.startWorkspace(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        undefined,
+        'frontend',
+        'code',
+        true,
+        { provider: 'github', repositoryId: '42' },
+      ),
+    ).resolves.toMatchObject({
+      ready: true,
+      role: 'frontend',
+      artifactId: 'artifact-export-1',
+    });
+
+    expect(artifacts.getStudioVersionFile).not.toHaveBeenCalled();
+    expect(createdStudioVersionInput).toMatchObject({
+      kind: 'code',
+      contentType: 'application/zip',
+      metadata: {
+        target: 'git-repository',
+        role: 'frontend',
+        roles: ['backend', 'frontend'],
+        sourceRepositoryId: '42',
+        sourceBranch: 'codex/thread-1',
+      },
+    });
+  });
+
+  it('allows QA-only workflows to start a Git repository workspace', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    workflow.codingContext.mockResolvedValueOnce({
+      threadId: 'thread-1',
+      selectedRoles: ['qa'],
+    });
+    gitProviders.resolveRepository.mockResolvedValue(repository);
+    sandbox.files.listDirectory.mockResolvedValue([
+      { path: '/root/workspace/package.json', type: 'file', size: 10 },
+    ]);
+    sandbox.files.readBytes.mockResolvedValue(Buffer.from('{}'));
+
+    await expect(
+      service.startWorkspace(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        undefined,
+        'qa',
+        'verify',
+        true,
+        { provider: 'github', repositoryId: '42' },
+      ),
+    ).resolves.toMatchObject({ ready: true, role: 'qa' });
+    expect(createdStudioVersionInput).toMatchObject({
+      metadata: { target: 'git-repository', role: 'qa', roles: [] },
+    });
+    expect(
+      (service as any).agentRoleMatchesScope(
+        ['qa'],
+        JSON.stringify({ target: 'git-repository', role: 'qa', roles: [] }),
+        'qa',
+        'verify',
+      ),
+    ).toBe(true);
+  });
+
+  it('reuses the original Git baseline when recreating a workspace branch', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    const metadata = {
+      studio: 'production',
+      target: 'git-repository',
+      role: 'frontend',
+      roles: ['backend', 'frontend'],
+      version: 1,
+      sourceProvider: 'github',
+      sourceRepositoryId: '42',
+      sourceBranch: 'codex/thread-1',
+    };
+    const baseline = {
+      id: 'baseline-1',
+      status: 'ready',
+      metadata,
+    };
+    artifacts.listStudioVersions.mockResolvedValueOnce([baseline]);
+    artifacts.getStudioVersion.mockResolvedValueOnce({
+      id: baseline.id,
+      tenantId: 'tenant-1',
+      ownerUserId: 'owner-1',
+      threadId: 'thread-1',
+      status: 'ready',
+      kind: 'code',
+      filename: 'web-baseline-v1.zip',
+      sourceText: '{"files":["package.json"]}',
+      metadata: JSON.stringify(metadata),
+    });
+
+    await expect(
+      (service as any).createRepositorySeedArtifact({
+        sandbox,
+        repository,
+        userId: 'owner-1',
+        tenantId: 'tenant-1',
+        threadId: 'thread-1',
+        role: 'backend',
+        selectedRoles: ['frontend', 'backend', 'qa'],
+        strictRole: true,
+        branch: 'codex/thread-1',
+      }),
+    ).resolves.toMatchObject({ id: baseline.id });
+    expect(sandbox.files.listDirectory).not.toHaveBeenCalled();
+    expect(artifacts.createStudioVersion).not.toHaveBeenCalled();
+  });
+
+  it('pushes the isolated branch only after explicit confirmation', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    gitProviders.resolveRepository.mockResolvedValue(repository);
+    gitProviders.cloneEnvironment.mockReturnValue({ GIT_CONFIG_COUNT: '10' });
+    const archive = await makeArchive();
+    artifacts.getStudioVersionFile.mockResolvedValue({ body: archive });
+
+    await service.startWorkspace(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+      'frontend',
+      'code',
+      false,
+      { provider: 'github', repositoryId: '42' },
+    );
+
+    await expect(
+      service.pushWorkspaceBranch(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        false,
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(sandbox.commands.run).toHaveBeenCalledTimes(1);
+
+    const head = 'a'.repeat(40);
+    const base = 'b'.repeat(40);
+    sandbox.commands.run
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        logs: { stdout: [{ text: `${head}\n${head.slice(0, 7)}\n` }] },
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        logs: { stdout: [{ text: `${base}\trefs/heads/main\n` }] },
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        logs: { stdout: [{ text: `${head.slice(0, 7)}\n` }] },
+      });
+    await expect(
+      service.pushWorkspaceBranch(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        true,
+      ),
+    ).resolves.toEqual({
+      provider: 'github',
+      repository: 'team/web',
+      branch: 'codex/thread-1',
+      commit: head.slice(0, 7),
+      pushed: true,
+    });
+
+    const [prepareCommand, prepareOptions] = sandbox.commands.run.mock.calls[1];
+    expect(prepareCommand).toContain('core.hooksPath=/dev/null add -A');
+    expect(prepareCommand).toContain('remote.origin.url');
+    expect(prepareCommand).toContain('remote get-url --push --all origin');
+    expect(prepareCommand).toContain('pushinsteadof');
+    expect(prepareCommand).toContain('remote.origin.pushurl');
+    expect(prepareCommand).toContain("':(exclude,glob)**/.env.*'");
+    expect(prepareCommand).not.toContain('git push');
+    expect(prepareOptions.envs).toEqual({});
+    const [pushCommand, pushOptions] = sandbox.commands.run.mock.calls[3];
+    expect(pushCommand).toContain(
+      'core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= push --quiet',
+    );
+    expect(pushCommand).toContain('https://github.com/team/web.git');
+    expect(pushCommand).not.toContain('--force');
+    expect(pushOptions.envs).toEqual({ GIT_CONFIG_COUNT: '10' });
+  });
+
+  it('does not create a remote branch when the repository has no changes', async () => {
+    const repository: ProductionGitRepository = {
+      id: '42',
+      provider: 'github',
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    gitProviders.resolveRepository.mockResolvedValue(repository);
+    gitProviders.cloneEnvironment.mockReturnValue({ GIT_CONFIG_COUNT: '10' });
+    const archive = await makeArchive();
+    artifacts.getStudioVersionFile.mockResolvedValue({ body: archive });
+    await service.startWorkspace(
+      'thread-1', 'owner-1', 'tenant-1', 'artifact-1', 'frontend', 'code', false,
+      { provider: 'github', repositoryId: '42' },
+    );
+
+    const head = 'a'.repeat(40);
+    sandbox.commands.run
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        logs: { stdout: [{ text: `${head}\n${head.slice(0, 7)}\n` }] },
+      })
+      .mockResolvedValueOnce({
+        exitCode: 0,
+        logs: { stdout: [{ text: `${head}\trefs/heads/main\n` }] },
+      });
+
+    await expect(
+      service.pushWorkspaceBranch('thread-1', 'owner-1', 'tenant-1', true),
+    ).resolves.toEqual({
+      provider: 'github',
+      repository: 'team/web',
+      branch: 'codex/thread-1',
+      commit: head.slice(0, 7),
+      pushed: false,
+    });
+    expect(sandbox.commands.run).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps committed Git branch changes in the verification diff', async () => {
+    const seed = new Map([
+      ['package.json', Buffer.from('base package')],
+      ['removed.ts', Buffer.from('removed file')],
+    ]);
+    const current = new Map([
+      ['package.json', Buffer.from('updated package')],
+      ['new.ts', Buffer.from('new file')],
+    ]);
+
+    const diff = (service as any).inspectArtifactDiff(seed, current);
+
+    expect(diff).toEqual({
+      added: [
+        {
+          path: 'new.ts',
+          sha256: createHash('sha256').update('new file').digest('hex'),
+        },
+      ],
+      modified: [
+        {
+          path: 'package.json',
+          seedSha256: createHash('sha256').update('base package').digest('hex'),
+          workspaceSha256: createHash('sha256').update('updated package').digest('hex'),
+        },
+      ],
+      deleted: [
+        {
+          path: 'removed.ts',
+          sha256: createHash('sha256').update('removed file').digest('hex'),
+        },
+      ],
+    });
   });
 
   it('rejects a backend artifact whose source does not contain a runnable NestJS manifest', async () => {

@@ -38,8 +38,10 @@ export const ARTIFACT_OPTIONS: Array<{
 ];
 
 export const artifactLabel = (target: unknown) =>
-  ARTIFACT_OPTIONS.find((option) => option.value === target)?.label ??
-  String(target ?? '未知产物');
+  target === 'git-repository'
+    ? 'Git 仓库代码基线'
+    : (ARTIFACT_OPTIONS.find((option) => option.value === target)?.label ??
+      String(target ?? '未知产物'));
 
 export interface ProductionArtifactEditDraft {
   target: 'activity-schema' | 'dashboard-schema';

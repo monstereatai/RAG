@@ -15,6 +15,9 @@ describe('AgentOpsAdminController task owner isolation', () => {
   const projectWorkspace = {
     getStatus: jest.fn(),
     startWorkspace: jest.fn(),
+    pushWorkspaceBranch: jest.fn(),
+    listGitProviders: jest.fn(),
+    listGitRepositories: jest.fn(),
     runCommand: jest.fn(),
     startDevServer: jest.fn(),
     stopDevServer: jest.fn(),
@@ -152,6 +155,97 @@ describe('AgentOpsAdminController task owner isolation', () => {
       'nestjs-1',
       'backend',
       'code',
+      true,
+      undefined,
+    );
+  });
+
+  it('exposes configured Git providers and validates repository provider names', async () => {
+    projectWorkspace.listGitProviders.mockReturnValue([
+      { provider: 'github', enabled: true },
+    ]);
+    projectWorkspace.listGitRepositories.mockResolvedValue([{ id: '42' }]);
+
+    expect(controller.listProductionGitProviders()).toEqual([
+      { provider: 'github', enabled: true },
+    ]);
+    await expect(
+      controller.listProductionGitRepositories('github'),
+    ).resolves.toEqual([{ id: '42' }]);
+    expect(projectWorkspace.listGitRepositories).toHaveBeenCalledWith('github');
+    expect(() => controller.listProductionGitRepositories('unknown')).toThrow(
+      'provider must be github, gitee, or gitlab.',
+    );
+  });
+
+  it('passes the selected repository into isolated workspace startup', async () => {
+    projectWorkspace.startWorkspace.mockResolvedValue({ ready: true });
+
+    await controller.startProductionProjectWorkspace(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      {
+        artifactId: 'artifact-1',
+        provider: 'gitee',
+        repositoryId: 'repo-42',
+      },
+    );
+
+    expect(projectWorkspace.startWorkspace).toHaveBeenCalledWith(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+      undefined,
+      'code',
+      false,
+      { provider: 'gitee', repositoryId: 'repo-42' },
+    );
+  });
+
+  it('starts a Git repository workspace without requiring an artifact', async () => {
+    projectWorkspace.startWorkspace.mockResolvedValue({ ready: true });
+
+    await controller.startProductionProjectWorkspace(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      { provider: 'github', repositoryId: '42', role: 'frontend' },
+    );
+
+    expect(projectWorkspace.startWorkspace).toHaveBeenCalledWith(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      undefined,
+      'frontend',
+      'code',
+      true,
+      { provider: 'github', repositoryId: '42' },
+    );
+  });
+
+  it('requires explicit confirmation before pushing a workspace branch', async () => {
+    projectWorkspace.pushWorkspaceBranch.mockResolvedValue({
+      provider: 'github',
+      repository: 'team/web',
+      branch: 'codex/thread-1',
+      commit: 'abc1234',
+    });
+
+    await expect(
+      controller.pushProductionProjectWorkspaceBranch(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        { confirmPush: true },
+      ),
+    ).resolves.toMatchObject({ branch: 'codex/thread-1' });
+    expect(projectWorkspace.pushWorkspaceBranch).toHaveBeenCalledWith(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
       true,
     );
   });

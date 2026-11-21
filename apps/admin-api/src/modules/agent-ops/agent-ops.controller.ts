@@ -346,14 +346,47 @@ export class AgentOpsController {
     );
   }
 
+  @Get('git/providers')
+  @RequirePermission('admin:qa-ops:read')
+  productionGitProviders() {
+    return this.ragClient.getProductionGitProviders();
+  }
+
+  @Get('git/repositories')
+  @RequirePermission('admin:qa-ops:read')
+  productionGitRepositories(@Query('provider') provider?: string) {
+    return this.ragClient.getProductionGitRepositories(provider ?? '');
+  }
+
   @Post('workflows/:threadId/workspace/start')
   @RequirePermission('admin:qa-ops:write')
   startWorkflowWorkspace(
     @Param('threadId') threadId: string,
-    @Body() body: { artifactId: string; role?: 'frontend' | 'backend' | 'qa' },
+    @Body()
+    body: {
+      artifactId?: string;
+      role?: 'frontend' | 'backend' | 'qa';
+      provider?: 'github' | 'gitee' | 'gitlab';
+      repositoryId?: string;
+    },
     @Req() req: Request,
   ) {
     return this.ragClient.startProductionWorkflowWorkspace(
+      threadId,
+      this.userId(req),
+      this.tenantId(req),
+      body,
+    );
+  }
+
+  @Post('workflows/:threadId/workspace/push')
+  @RequirePermission('admin:qa-ops:write')
+  pushWorkflowWorkspaceBranch(
+    @Param('threadId') threadId: string,
+    @Body() body: { confirmPush: true },
+    @Req() req: Request,
+  ) {
+    return this.ragClient.pushProductionWorkflowWorkspaceBranch(
       threadId,
       this.userId(req),
       this.tenantId(req),

@@ -15,6 +15,11 @@ import { ArtifactsService } from '../artifacts/artifacts.service';
 import { RedisProvider } from '../../providers/redis/redis.provider';
 import { ProductionWorkflowService } from './production-workflow.service';
 import {
+  ProductionGitProviderService,
+  type ProductionGitProvider,
+  type ProductionGitRepository,
+} from './production-git-provider.service';
+import {
   DEV_SERVER_READY_INTERVAL_MS,
   DEV_SERVER_READY_TIMEOUT_MS,
   MAX_COMMAND_LENGTH,
@@ -54,6 +59,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     protected readonly redis: RedisProvider,
     private readonly workflow: ProductionWorkflowService,
     protected readonly artifacts: ArtifactsService,
+    private readonly gitProviders: ProductionGitProviderService,
   ) {
     super();
   }
@@ -83,14 +89,24 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     threadId: string,
     userId: string,
     tenantId: string | undefined,
-    artifactId: string,
+    artifactId: string | undefined,
     role: 'frontend' | 'backend' | 'qa' = 'frontend',
     task: 'code' | 'verify' = role === 'qa' ? 'verify' : 'code',
     strictRole = false,
+    repositorySelection?: {
+      provider: ProductionGitProvider;
+      repositoryId: string;
+    },
   ): Promise<WorkspaceStatus> {
     this.assertIdentity(threadId, userId);
-    if (!artifactId || artifactId.length > 64) {
+    const selectedArtifactId = artifactId?.trim() || undefined;
+    if (selectedArtifactId && selectedArtifactId.length > 64) {
       throw new BadRequestException('artifactId is invalid.');
+    }
+    if (!selectedArtifactId && !repositorySelection) {
+      throw new BadRequestException(
+        'Select a generated code ZIP or a Git repository.',
+      );
     }
     if (!this.hasWorkspaceTaskLease(threadId, userId, tenantId)) {
       return this.withWorkspaceTaskLease(threadId, userId, tenantId, () =>
@@ -98,10 +114,11 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
           threadId,
           userId,
           tenantId,
-          artifactId,
+          selectedArtifactId,
           role,
           task,
           strictRole,
+          repositorySelection,
         ),
       );
     }
@@ -111,30 +128,37 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       userId,
       tenantId,
     );
-    const artifact = await this.artifacts.getStudioVersion(
-      artifactId,
-      userId,
-      threadId,
-    );
-    this.assertArtifactTenant(artifact, tenantId);
-    if (
-      artifact.status !== 'ready' ||
-      artifact.kind !== 'code' ||
-      !artifact.filename.toLowerCase().endsWith('.zip') ||
-      !this.artifactMatchesRole(artifact.metadata, role, artifact.sourceText) ||
-      (strictRole &&
-        !this.agentRoleMatchesScope(
-          workflowContext.selectedRoles,
-          artifact.metadata,
-          role,
-          task,
-        ))
-    ) {
-      throw new BadRequestException(
-        'Workspace requires a ready generated code ZIP artifact.',
-      );
+    const artifact = selectedArtifactId
+      ? await this.artifacts.getStudioVersion(
+          selectedArtifactId,
+          userId,
+          threadId,
+        )
+      : undefined;
+    if (artifact) {
+      this.assertArtifactTenant(artifact, tenantId);
+      if (
+        artifact.status !== 'ready' ||
+        artifact.kind !== 'code' ||
+        !artifact.filename.toLowerCase().endsWith('.zip') ||
+        !this.artifactMatchesRole(artifact.metadata, role, artifact.sourceText) ||
+        (strictRole &&
+          !this.agentRoleMatchesScope(
+            workflowContext.selectedRoles,
+            artifact.metadata,
+            role,
+            task,
+          ))
+      ) {
+        throw new BadRequestException(
+          'Workspace requires a ready code ZIP artifact.',
+        );
+      }
     }
 
+    if (Boolean(repositorySelection?.provider) !== Boolean(repositorySelection?.repositoryId)) {
+      throw new BadRequestException('provider and repositoryId must be provided together.');
+    }
     const key = this.workspaceKey(threadId, userId, tenantId);
     return this.withWorkspaceLock(key, 'start', async () => {
       const existing = await this.readWorkspace(
@@ -144,9 +168,18 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         tenantId,
       );
       if (existing) {
-        if (existing.artifactId !== artifactId) {
+        if (selectedArtifactId && existing.artifactId !== selectedArtifactId) {
           throw new ConflictException(
             '先导出当前工作区 ZIP，再显式销毁后切换产物。',
+          );
+        }
+        if (
+          repositorySelection &&
+          (existing.repository?.provider !== repositorySelection.provider ||
+            existing.repository?.id !== repositorySelection.repositoryId)
+        ) {
+          throw new ConflictException(
+            '先导出当前工作区 ZIP，再显式销毁后切换代码仓库。',
           );
         }
         if (existing.expiresAt <= Date.now()) {
@@ -159,16 +192,30 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         return this.toStatus(existing);
       }
 
-      const archive = await this.artifacts.getStudioVersionFile(
-        artifactId,
-        userId,
-        threadId,
-      );
-      if (archive.body.length > MAX_SEED_ZIP_BYTES) {
+      const repository = repositorySelection
+        ? await this.gitProviders.resolveRepository(
+            repositorySelection.provider,
+            repositorySelection.repositoryId,
+          )
+        : undefined;
+      const branch = repository ? this.workspaceBranch(threadId) : undefined;
+
+      const archive = selectedArtifactId
+        ? await this.artifacts.getStudioVersionFile(
+            selectedArtifactId,
+            userId,
+            threadId,
+          )
+        : undefined;
+      if (archive && archive.body.length > MAX_SEED_ZIP_BYTES) {
         throw new BadRequestException('Code ZIP exceeds the allowed size.');
       }
-      const files = await this.unpackSeedZip(archive.body);
-      if (!this.backendArchiveManifestIsValid(artifact.metadata, files)) {
+      const files = archive ? await this.unpackSeedZip(archive.body) : [];
+      if (
+        archive &&
+        artifact &&
+        !this.backendArchiveManifestIsValid(artifact.metadata, files)
+      ) {
         throw new BadRequestException(
           'NestJS 后端 ZIP 缺少可运行的 package scripts 或入口文件。',
         );
@@ -177,7 +224,47 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       try {
         await this.assertWorkspaceTaskLease();
         await sandbox.files.createDirectories([{ path: WORKSPACE_ROOT }]);
-        if (files.length) await sandbox.files.writeFiles(files);
+        if (repository && branch) {
+          const branchRef = `refs/heads/${branch}`;
+          const execution = await sandbox.commands.run(
+            [
+              `git -c core.hooksPath=/dev/null clone --depth 1 --branch ${this.shellQuote(repository.defaultBranch)} -- ${this.shellQuote(repository.cloneUrl)} .`,
+              `if git -c core.hooksPath=/dev/null ls-remote --exit-code --heads origin ${this.shellQuote(branchRef)} >/dev/null 2>&1; then git -c core.hooksPath=/dev/null fetch --depth 1 origin ${this.shellQuote(branchRef)}:${this.shellQuote(`refs/remotes/origin/${branch}`)} && git -c core.hooksPath=/dev/null switch --track -c ${this.shellQuote(branch)} ${this.shellQuote(`origin/${branch}`)}; else status=$?; if [ "$status" -ne 2 ]; then exit "$status"; fi; git -c core.hooksPath=/dev/null switch -c ${this.shellQuote(branch)}; fi`,
+            ].join(' && '),
+            {
+              workingDirectory: WORKSPACE_ROOT,
+              timeoutSeconds: 180,
+              envs: this.gitProviders.cloneEnvironment(repository),
+            },
+          );
+          if ((execution as SandboxCommandOutput).exitCode !== 0) {
+            throw new BadGatewayException(
+              `${repository.provider} repository clone or branch creation failed.`,
+            );
+          }
+        } else if (files.length) {
+          await sandbox.files.writeFiles(files);
+        }
+        const workspaceArtifact =
+          artifact ??
+          (repository
+            ? await this.createRepositorySeedArtifact({
+                sandbox,
+                repository,
+                userId,
+                tenantId,
+                threadId,
+                role,
+                selectedRoles: workflowContext.selectedRoles,
+                strictRole,
+                branch: branch ?? this.workspaceBranch(threadId),
+              })
+            : undefined);
+        if (!workspaceArtifact) {
+          throw new BadRequestException(
+            'A Git repository is required when no code ZIP is selected.',
+          );
+        }
         await this.assertWorkspaceTaskLease();
         const record: WorkspaceRecord = {
           version: 1,
@@ -185,7 +272,16 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
           ownerUserId: userId,
           threadId,
           sandboxId: sandbox.id,
-          artifactId,
+          artifactId: workspaceArtifact.id,
+          role,
+          ...(repository && branch
+            ? {
+                repository: {
+                  ...repository,
+                  branch,
+                },
+              }
+            : {}),
           createdAt: new Date().toISOString(),
           expiresAt: Date.now() + WORKSPACE_TTL_SECONDS * 1000,
           devServer: null,
@@ -200,6 +296,377 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         }
         throw error;
       }
+    });
+  }
+
+  listGitProviders() {
+    return this.gitProviders.getProviders();
+  }
+
+  listGitRepositories(provider: ProductionGitProvider) {
+    return this.gitProviders.listRepositories(provider);
+  }
+
+  async pushWorkspaceBranch(
+    threadId: string,
+    userId: string,
+    tenantId: string | undefined,
+    confirmPush: boolean,
+  ): Promise<{
+    provider: ProductionGitProvider;
+    repository: string;
+    branch: string;
+    commit: string;
+    pushed: boolean;
+  }> {
+    this.assertIdentity(threadId, userId);
+    if (confirmPush !== true) {
+      throw new BadRequestException(
+        'Explicitly confirm pushing the workspace branch.',
+      );
+    }
+    if (!this.hasWorkspaceTaskLease(threadId, userId, tenantId)) {
+      return this.withWorkspaceTaskLease(threadId, userId, tenantId, () =>
+        this.pushWorkspaceBranch(threadId, userId, tenantId, confirmPush),
+      );
+    }
+    await this.assertWorkspaceTaskLease();
+    const { record, sandbox } = await this.getActiveWorkspace(
+      threadId,
+      userId,
+      tenantId,
+    );
+    const repository = record.repository;
+    if (!repository) {
+      await sandbox.close();
+      throw new BadRequestException(
+        'The current workspace is not connected to a Git repository.',
+      );
+    }
+    try {
+      const expectedRemote = this.shellQuote(repository.cloneUrl);
+      const prepareCommand = [
+        "git -c core.hooksPath=/dev/null reset --quiet HEAD -- ':(glob)**/.env' ':(glob)**/.env.*' ':(glob)**/.npmrc' ':(glob)**/*.pem' ':(glob)**/*.key' ':(glob)**/*.p12'",
+        "git -c core.hooksPath=/dev/null add -A -- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.npmrc' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key' ':(exclude,glob)**/*.p12'",
+        "if ! git -c core.hooksPath=/dev/null diff --cached --quiet; then git -c core.hooksPath=/dev/null -c user.name='Agent Ops' -c user.email='agent-ops@localhost' commit -m 'Agent Ops workflow update'; fi",
+        "git rev-parse HEAD",
+        "git rev-parse --short HEAD",
+        "git status --porcelain --untracked-files=all -- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.npmrc' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key' ':(exclude,glob)**/*.p12'",
+        `test "$(git config --get-all remote.origin.url)" = ${expectedRemote}`,
+        `test "$(git remote get-url --push --all origin)" = ${expectedRemote}`,
+        'test -z "$(git config --get-all remote.origin.pushurl || true)"',
+        'test "$(git config --bool --get remote.origin.mirror || true)" != true',
+        `test -z "$(git config --get-regexp '^url\\..*\\.insteadof$' || true)"`,
+        `test -z "$(git config --get-regexp '^url\\..*\\.pushinsteadof$' || true)"`,
+      ].join(' && ');
+      const prepare = (await sandbox.commands.run(prepareCommand, {
+        workingDirectory: WORKSPACE_ROOT,
+        timeoutSeconds: 180,
+        envs: {},
+      })) as SandboxCommandOutput;
+      await this.assertWorkspaceTaskLease();
+      if (prepare.exitCode !== 0) {
+        throw new BadRequestException(
+          'Workspace Git remote configuration changed or the branch could not be committed.',
+        );
+      }
+      const preparedOutput = (prepare.logs?.stdout ?? [])
+        .map((line) => line.text ?? '')
+        .join('');
+      const [head, shortHead, ...statusLines] = preparedOutput
+        .trimEnd()
+        .split(/\r?\n/);
+      if (
+        !head ||
+        !shortHead ||
+        !/^[a-f0-9]{40,64}$/i.test(head) ||
+        !/^[a-f0-9]{7,40}$/i.test(shortHead)
+      ) {
+        throw new BadGatewayException(
+          `${repository.provider} workspace did not return a valid commit identifier.`,
+        );
+      }
+      const hasPendingChanges = statusLines.some((line) => line.trim().length > 0);
+      const branchRef = `refs/heads/${repository.branch}`;
+      const defaultBranchRef = `refs/heads/${repository.defaultBranch}`;
+      const remoteState = (await sandbox.commands.run(
+        `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= ls-remote --heads ${expectedRemote} ${this.shellQuote(branchRef)} ${this.shellQuote(defaultBranchRef)}`,
+        {
+          workingDirectory: WORKSPACE_ROOT,
+          timeoutSeconds: 180,
+          envs: this.gitProviders.cloneEnvironment(repository),
+        },
+      )) as SandboxCommandOutput;
+      await this.assertWorkspaceTaskLease();
+      if (remoteState.exitCode !== 0) {
+        throw new BadGatewayException(
+          `${repository.provider} could not inspect the workspace branch.`,
+        );
+      }
+      const remoteRefs = new Map<string, string>(
+        (remoteState.logs?.stdout ?? [])
+          .map((line) => (line.text ?? '').trim().split(/\s+/))
+          .filter((parts) => parts.length === 2)
+          .map(([sha, ref]) => [ref, sha] as const),
+      );
+      const remoteBranch = remoteRefs.get(branchRef);
+      const remoteDefaultBranch = remoteRefs.get(defaultBranchRef);
+      if (
+        !hasPendingChanges &&
+        (remoteBranch === head || (!remoteBranch && remoteDefaultBranch === head))
+      ) {
+        return {
+          provider: repository.provider,
+          repository: repository.fullName,
+          branch: repository.branch,
+          commit: shortHead,
+          pushed: false,
+        };
+      }
+      const push = (await sandbox.commands.run(
+        [
+          `test "$(git remote get-url --push --all origin)" = ${expectedRemote}`,
+          'test -z "$(git config --get-regexp "^url\\..*\\.insteadof$|^url\\..*\\.pushinsteadof$" || true)"',
+          `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= push --quiet ${expectedRemote} HEAD:${this.shellQuote(branchRef)}`,
+          'git rev-parse --short HEAD',
+        ].join(' && '),
+        {
+          workingDirectory: WORKSPACE_ROOT,
+          timeoutSeconds: 180,
+          envs: this.gitProviders.cloneEnvironment(repository),
+        },
+      )) as SandboxCommandOutput;
+      await this.assertWorkspaceTaskLease();
+      if (push.exitCode !== 0) {
+        throw new BadGatewayException(
+          `${repository.provider} could not push the workspace branch. Check that the configured token has repository write permission and that the remote branch has not diverged.`,
+        );
+      }
+      const output = (push.logs?.stdout ?? [])
+        .map((line) => line.text ?? '')
+        .join('')
+        .trim();
+      const commit = output.split(/\r?\n/).at(-1) ?? '';
+      if (!/^[a-f0-9]{7,40}$/i.test(commit)) {
+        throw new BadGatewayException(
+          `${repository.provider} push completed without a commit identifier.`,
+        );
+      }
+      return {
+        provider: repository.provider,
+        repository: repository.fullName,
+        branch: repository.branch,
+        commit,
+        pushed: true,
+      };
+    } finally {
+      await sandbox.close();
+    }
+  }
+
+  private workspaceBranch(threadId: string): string {
+    const normalized = threadId.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 80);
+    return `codex/${normalized || 'workflow'}`;
+  }
+
+  private shellQuote(value: string): string {
+    return `'${value.replace(/'/g, `'\\''`)}'`;
+  }
+
+  private async createRepositorySeedArtifact(input: {
+    sandbox: Sandbox;
+    repository: ProductionGitRepository;
+    userId: string;
+    tenantId?: string;
+    threadId: string;
+    role: 'frontend' | 'backend' | 'qa';
+    selectedRoles: string[];
+    strictRole: boolean;
+    branch: string;
+  }) {
+    const codingRoles = input.selectedRoles.filter(
+      (role): role is 'frontend' | 'backend' =>
+        role === 'frontend' || role === 'backend',
+    );
+    const artifactRole =
+      input.role === 'qa'
+        ? (codingRoles[0] ??
+          (input.selectedRoles.includes('qa') ? 'qa' : undefined))
+        : input.role;
+    if (
+      !artifactRole ||
+      (input.strictRole && !input.selectedRoles.includes(input.role)) ||
+      (input.role === 'qa' && !input.selectedRoles.includes('qa')) ||
+      (input.role === 'qa' &&
+        codingRoles.length > 0 &&
+        !input.selectedRoles.includes(artifactRole))
+    ) {
+      throw new BadRequestException(
+        'The selected Git repository role is outside the workflow scope.',
+      );
+    }
+
+    const versions = await this.artifacts.listStudioVersions(
+      input.userId,
+      input.threadId,
+    );
+    const repositoryBaselines = versions
+      .filter(
+        (item) =>
+          item.status === 'ready' &&
+          item.metadata?.target === 'git-repository' &&
+          item.metadata.sourceProvider === input.repository.provider &&
+          item.metadata.sourceRepositoryId === input.repository.id &&
+          item.metadata.sourceBranch === input.branch,
+      )
+      .sort(
+        (left, right) =>
+          (Number(left.metadata?.version) || 0) -
+          (Number(right.metadata?.version) || 0),
+      );
+    const originalBaseline = repositoryBaselines[0];
+    const safeName = input.repository.name
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+      .slice(0, 80);
+    const nextVersion =
+      Math.max(
+        0,
+        ...versions
+          .filter((item) => item.metadata?.target === 'git-repository')
+          .map((item) => Number(item.metadata?.version) || 0),
+      ) + 1;
+    if (originalBaseline) {
+      const existingArtifact = await this.artifacts.getStudioVersion(
+        originalBaseline.id,
+        input.userId,
+        input.threadId,
+      );
+      this.assertArtifactTenant(existingArtifact, input.tenantId);
+      const metadata = this.parseArtifactMetadata(existingArtifact.metadata);
+      const existingRoles = Array.isArray(metadata.roles)
+        ? metadata.roles.filter(
+            (role): role is string => typeof role === 'string',
+          )
+        : metadata.role === 'frontend' || metadata.role === 'backend'
+          ? [metadata.role]
+          : [];
+      const requestedRoles = [...codingRoles].sort();
+      if (
+        JSON.stringify([...existingRoles].sort()) ===
+        JSON.stringify(requestedRoles)
+      ) {
+        return existingArtifact;
+      }
+      const source = await this.artifacts.getStudioVersionFile(
+        existingArtifact.id,
+        input.userId,
+        input.threadId,
+      );
+      return this.artifacts.createStudioVersion({
+        ownerUserId: input.userId,
+        tenantId: input.tenantId,
+        threadId: input.threadId,
+        title: `Git 仓库基线 · ${input.repository.fullName}`,
+        kind: 'code',
+        filename: `${safeName || 'repository'}-baseline-v${nextVersion}.zip`,
+        sourceText: existingArtifact.sourceText,
+        body: source.body,
+        contentType: 'application/zip',
+        metadata: {
+          ...metadata,
+          target: 'git-repository',
+          role: artifactRole,
+          roles: requestedRoles,
+          version: nextVersion,
+          sourceProvider: input.repository.provider,
+          sourceRepositoryId: input.repository.id,
+          sourceRepositoryName: input.repository.fullName,
+          sourceBranch: input.branch,
+        },
+      });
+    }
+
+    const entries = await input.sandbox.files.listDirectory({
+      path: WORKSPACE_ROOT,
+      depth: 32,
+    });
+    if (entries.length > MAX_SEED_FILES * 2) {
+      throw new BadRequestException(
+        'Git repository contains too many files for a workspace baseline.',
+      );
+    }
+    const zip = new JSZip();
+    const paths: string[] = [];
+    let totalBytes = 0;
+    for (const file of entries) {
+      const path = this.workspaceRelativePath(file.path);
+      if (
+        !path ||
+        file.type === 'directory' ||
+        file.type === 'symlink' ||
+        (file.type && file.type !== 'file') ||
+        this.isIgnoredWorkspacePath(path)
+      ) {
+        continue;
+      }
+      if (typeof file.size === 'number' && file.size > MAX_SINGLE_FILE_BYTES) {
+        throw new BadRequestException(
+          'Git repository file exceeds the workspace baseline limit.',
+        );
+      }
+      const bytes = Buffer.from(await input.sandbox.files.readBytes(file.path));
+      totalBytes += bytes.length;
+      if (
+        bytes.length > MAX_SINGLE_FILE_BYTES ||
+        totalBytes > MAX_EXPORT_BYTES ||
+        paths.length >= MAX_SEED_FILES
+      ) {
+        throw new BadRequestException(
+          'Git repository exceeds the workspace baseline size limit.',
+        );
+      }
+      zip.file(path, bytes);
+      paths.push(path);
+    }
+    if (!paths.length) {
+      throw new BadRequestException('Git repository has no exportable files.');
+    }
+    const body = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+    });
+    if (body.length > MAX_SEED_ZIP_BYTES) {
+      throw new BadRequestException(
+        'Git repository workspace baseline exceeds the ZIP size limit.',
+      );
+    }
+    return this.artifacts.createStudioVersion({
+      ownerUserId: input.userId,
+      tenantId: input.tenantId,
+      threadId: input.threadId,
+      title: `Git 仓库基线 · ${input.repository.fullName}`,
+      kind: 'code',
+      filename: `${safeName || 'repository'}-baseline-v${nextVersion}.zip`,
+      sourceText: JSON.stringify({
+        source: 'git-repository',
+        provider: input.repository.provider,
+        repository: input.repository.fullName,
+        defaultBranch: input.repository.defaultBranch,
+        files: paths,
+      }),
+      body,
+      contentType: 'application/zip',
+      metadata: {
+        target: 'git-repository',
+        role: artifactRole,
+        roles: [...codingRoles].sort(),
+        version: nextVersion,
+        sourceProvider: input.repository.provider,
+        sourceRepositoryId: input.repository.id,
+        sourceRepositoryName: input.repository.fullName,
+        sourceBranch: input.branch,
+        defaultBranch: input.repository.defaultBranch,
+      },
     });
   }
 
@@ -447,9 +914,12 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         seed.set(path, Buffer.from(file.data));
       }
 
-      const entries = await sandbox.files.listDirectory({
+      const entries = (await sandbox.files.listDirectory({
         path: WORKSPACE_ROOT,
         depth: 32,
+      })).filter((file) => {
+        const path = this.workspaceRelativePath(file.path);
+        return path && !this.isIgnoredWorkspacePath(path);
       });
       if (entries.length > MAX_SEED_FILES * 2) {
         throw new BadRequestException('Workspace contains too many files to verify.');
@@ -513,31 +983,39 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         }
       }
 
-      const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-      const added = [...current.keys()]
-        .filter((path) => !seed.has(path))
-        .sort()
-        .map((path) => ({ path, sha256: hash(current.get(path)!) }));
-      const deleted = [...seed.keys()]
-        .filter((path) => !current.has(path))
-        .sort()
-        .map((path) => ({ path, sha256: hash(seed.get(path)!) }));
-      const modified = [...current.keys()]
-        .filter((path) => seed.has(path) && hash(current.get(path)!) !== hash(seed.get(path)!))
-        .sort()
-        .map((path) => ({
-          path,
-          seedSha256: hash(seed.get(path)!),
-          workspaceSha256: hash(current.get(path)!),
-        }));
+      const diff = this.inspectArtifactDiff(seed, current);
       return {
-        diff: { added, modified, deleted },
+        diff,
         scripts,
         manifestError,
       };
     } finally {
       await sandbox.close();
     }
+  }
+
+  private inspectArtifactDiff(
+    seed: Map<string, Buffer>,
+    current: Map<string, Buffer>,
+  ): WorkspaceVerificationResult['diff'] {
+    const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+    const added = [...current.keys()]
+      .filter((path) => !seed.has(path))
+      .sort()
+      .map((path) => ({ path, sha256: hash(current.get(path)!) }));
+    const deleted = [...seed.keys()]
+      .filter((path) => !current.has(path))
+      .sort()
+      .map((path) => ({ path, sha256: hash(seed.get(path)!) }));
+    const modified = [...current.keys()]
+      .filter((path) => seed.has(path) && hash(current.get(path)!) !== hash(seed.get(path)!))
+      .sort()
+      .map((path) => ({
+        path,
+        seedSha256: hash(seed.get(path)!),
+        workspaceSha256: hash(current.get(path)!),
+      }));
+    return { added, modified, deleted };
   }
 
   private isIgnoredWorkspacePath(path: string): boolean {
@@ -562,19 +1040,32 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     role: 'frontend' | 'backend' | 'qa',
     sourceText: string,
   ): boolean {
-    let target: unknown;
+    let metadata: Record<string, unknown>;
     try {
-      target = (JSON.parse(rawMetadata ?? '{}') as Record<string, unknown>)
-        .target;
+      metadata = JSON.parse(rawMetadata ?? '{}') as Record<string, unknown>;
     } catch {
       return false;
     }
+    const target = metadata.target;
     const frontendTargets = [
       'vue-page',
       'react-page',
       'vue-dashboard',
       'react-dashboard',
     ];
+    if (target === 'git-repository') {
+      const repositoryRoles = Array.isArray(metadata.roles)
+        ? metadata.roles.filter(
+            (item): item is 'frontend' | 'backend' =>
+              item === 'frontend' || item === 'backend',
+          )
+        : metadata.role === 'frontend' || metadata.role === 'backend'
+          ? [metadata.role]
+          : [];
+      return role === 'qa'
+        ? repositoryRoles.length > 0 || metadata.role === 'qa'
+        : repositoryRoles.includes(role);
+    }
     const matchesRole =
       role === 'frontend'
         ? frontendTargets.includes(String(target))
@@ -657,26 +1148,51 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     role: 'frontend' | 'backend' | 'qa',
     task: 'code' | 'verify',
   ): boolean {
-    let target: unknown;
+    let metadata: Record<string, unknown>;
     try {
-      target = (JSON.parse(rawMetadata ?? '{}') as Record<string, unknown>)
-        .target;
+      metadata = JSON.parse(rawMetadata ?? '{}') as Record<string, unknown>;
     } catch {
       return false;
     }
-    const artifactRole =
-      target === 'nestjs-api'
-        ? 'backend'
-        : ['vue-page', 'react-page', 'vue-dashboard', 'react-dashboard'].includes(
-              String(target),
-            )
-          ? 'frontend'
-          : null;
-    if (!artifactRole) return false;
+    const target = metadata.target;
+    const repositoryCodeRoles = Array.isArray(metadata.roles)
+      ? metadata.roles.filter(
+          (item): item is 'frontend' | 'backend' =>
+            item === 'frontend' || item === 'backend',
+        )
+      : metadata.role === 'frontend' || metadata.role === 'backend'
+        ? [metadata.role]
+        : [];
+    const artifactRoles =
+      target === 'git-repository'
+        ? repositoryCodeRoles.length
+          ? repositoryCodeRoles
+          : metadata.role === 'qa'
+            ? ['qa']
+            : []
+        : target === 'nestjs-api'
+          ? ['backend']
+          : [
+                'vue-page',
+                'react-page',
+                'vue-dashboard',
+                'react-dashboard',
+              ].includes(String(target))
+            ? ['frontend']
+            : [];
+    if (!artifactRoles.length) return false;
     if (role === 'qa' && task === 'verify') {
-      return selectedRoles.includes('qa') && selectedRoles.includes(artifactRole);
+      return (
+        selectedRoles.includes('qa') &&
+        artifactRoles.some((artifactRole) => selectedRoles.includes(artifactRole))
+      );
     }
-    return task === 'code' && role === artifactRole && selectedRoles.includes(role);
+    return (
+      task === 'code' &&
+      artifactRoles.includes(role) &&
+      role !== 'qa' &&
+      selectedRoles.includes(role)
+    );
   }
 
   async runCommand(

@@ -39,11 +39,13 @@ import {
 } from '../workflow/production-artifact-studio.dto';
 import { ProductionArtifactStudioService } from '../workflow/production-artifact-studio.service';
 import { ProductionProjectWorkspaceService } from '../workflow/production-project-workspace.service';
+import type { ProductionGitProvider } from '../workflow/production-git-provider.service';
 import { ProductionProjectWorkspaceAgentService } from '../workflow/production-project-workspace-agent.service';
 import { CodingTaskService } from '../workflow/coding-task.service';
 import {
   CreateProductionProjectWorkspacePreviewTicketDto,
   DestroyProductionProjectWorkspaceDto,
+  PushProductionProjectWorkspaceDto,
   RunProductionProjectWorkspaceAgentDto,
   RunProductionProjectWorkspaceCommandDto,
   StartProductionProjectWorkspaceDevServerDto,
@@ -438,6 +440,23 @@ export class AgentOpsAdminController {
     return this.projectWorkspace.getStatus(threadId, ownerUserId, tenantId);
   }
 
+  @Get('git/providers')
+  listProductionGitProviders() {
+    return this.projectWorkspace.listGitProviders();
+  }
+
+  @Get('git/repositories')
+  listProductionGitRepositories(@Query('provider') provider?: string) {
+    if (!['github', 'gitee', 'gitlab'].includes(provider ?? '')) {
+      throw new BadRequestException(
+        'provider must be github, gitee, or gitlab.',
+      );
+    }
+    return this.projectWorkspace.listGitRepositories(
+      provider as ProductionGitProvider,
+    );
+  }
+
   @Post('workflows/:threadId/workspace/start')
   startProductionProjectWorkspace(
     @Param('threadId') threadId: string,
@@ -453,6 +472,27 @@ export class AgentOpsAdminController {
       body.role,
       body.role === 'qa' ? 'verify' : 'code',
       body.role !== undefined,
+      body.provider || body.repositoryId
+        ? {
+            provider: body.provider as ProductionGitProvider,
+            repositoryId: body.repositoryId ?? '',
+          }
+        : undefined,
+    );
+  }
+
+  @Post('workflows/:threadId/workspace/push')
+  pushProductionProjectWorkspaceBranch(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Query('tenantId') tenantId: string | undefined,
+    @Body() body: PushProductionProjectWorkspaceDto,
+  ) {
+    return this.projectWorkspace.pushWorkspaceBranch(
+      threadId,
+      ownerUserId,
+      tenantId,
+      body.confirmPush,
     );
   }
 
