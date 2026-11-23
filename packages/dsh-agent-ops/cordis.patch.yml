@@ -1,0 +1,8 @@
+- insert:
+    - id: rag-production-workflow-tools
+      name: '@rag-platform/dsh-agent-ops'
+      inject: [tools, credentials, approval]
+      config:
+        apiBaseUrl: http://localhost:3001/api/admin
+        tokenRef: RAG_ADMIN_API_TOKEN
+        timeoutMs: 15000

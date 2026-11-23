@@ -1,0 +1,6 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/dsh-agent-ops/tsconfig.host.json" }
+  ]
+}

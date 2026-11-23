@@ -1,0 +1,280 @@
+{
+  "format": "workbuddy-rea-static-summary/v1",
+  "subject": {
+    "application": "WorkBuddy",
+    "platform": "macOS",
+    "artifact": "app.asar",
+    "sha256": "5c496777ef88ff330cab4ca9d9180f715655464b680346ec02848b5976069e49"
+  },
+  "provenance": {
+    "tool": "REA JavaScript application analyzer",
+    "toolVersion": "1",
+    "operation": "analyze_javascript_application",
+    "analysisEvidenceId": "ev_460f37632a5bf89fca9244103fa303cfd1eba3704422d1b4f005e21b530d40a2",
+    "summaryViewEvidenceId": "ev_71f990a13cd6cb372e776682eeb009a64789b70da3bde96f8c6c4df6c62fdf52",
+    "confidence": "derived",
+    "rawEvidenceBundleIncluded": false,
+    "rawEvidenceBundleBytes": 353312370
+  },
+  "coverage": {
+    "relevantFiles": 16530,
+    "selectedSources": 11,
+    "unselectedFiles": 16515,
+    "parsedJavaScriptFiles": 10,
+    "parseFailures": 0,
+    "findings": 6888,
+    "visitedAstNodes": 323378,
+    "sourceFilesInStaticInventory": 10072,
+    "routeCandidates": 28,
+    "graphNodes": 46092,
+    "graphEdges": 56437,
+    "semanticGraphUnknowns": 100000,
+    "integrityContradictions": 29
+  },
+  "selectedSources": [
+    "renderer/index.html",
+    "renderer/assets/app-shell-BfFKNa4e.js",
+    "renderer/assets/app-core-BeqUQb43.js",
+    "renderer/assets/main-content-core-C8dCbeU2.js",
+    "renderer/assets/projects-CJrZgqpl.js",
+    "renderer/assets/project-list-page-DMMPoAj4.js",
+    "renderer/assets/project-detail-page-CVMRT5Ow.js",
+    "renderer/assets/task-DhQ9Twp2.js",
+    "renderer/assets/chat-CgS9BmSB.js",
+    "renderer/assets/chat-state-store-D31haaYB.js",
+    "renderer/assets/router-DxpfRZhj.js"
+  ],
+  "routeCandidates": [
+    {
+      "path": "/",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 3,
+      "occurrenceCount": 7
+    },
+    {
+      "path": "/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/api-console",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/automation/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/callback",
+      "classification": "system",
+      "confidence": "low",
+      "basis": "path-name-heuristic",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/claw",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 2
+    },
+    {
+      "path": "/colleagues/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/connectors",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 3,
+      "occurrenceCount": 4
+    },
+    {
+      "path": "/discover",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/experts",
+      "classification": "unknown",
+      "confidence": "low",
+      "basis": "unknown",
+      "sourceCount": 1,
+      "occurrenceCount": 2
+    },
+    {
+      "path": "/experts/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/iframe-menu",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/inspiration",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/library/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/library/agent-mail",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 2,
+      "occurrenceCount": 2
+    },
+    {
+      "path": "/library/ima",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 2,
+      "occurrenceCount": 3
+    },
+    {
+      "path": "/library/lexiang",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 2,
+      "occurrenceCount": 2
+    },
+    {
+      "path": "/library/my-files",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/library/tencent-docs",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 2,
+      "occurrenceCount": 3
+    },
+    {
+      "path": "/playbook/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/plugins",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/projects/*",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/share/:code",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/share/agent/:agentBusinessId",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/skills",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 3,
+      "occurrenceCount": 4
+    },
+    {
+      "path": "/space",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 2,
+      "occurrenceCount": 3
+    },
+    {
+      "path": "/task/:taskId",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    },
+    {
+      "path": "/tasks/share/:code",
+      "classification": "page",
+      "confidence": "low",
+      "basis": "router-configuration",
+      "sourceCount": 1,
+      "occurrenceCount": 1
+    }
+  ],
+  "limitations": [
+    "Only the 11 listed source paths were selected; 16,515 files were not selected.",
+    "The route inventory consists of low-confidence static candidates and does not establish runtime navigation behavior.",
+    "Semantic analysis was partial and reached the 100,000-unknown limit.",
+    "29 integrity contradictions were reported; affected observed bytes are untrusted.",
+    "The full 337 MB REA evidence bundle is not copied into this repository; this file retains a compact provenance summary and candidate inventory."
+  ]
+}
