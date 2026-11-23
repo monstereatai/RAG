@@ -151,10 +151,21 @@ const AD_HOC_RECOGNIZERS = [
 export class DocumentPrivacyService {
   private http: typeof fetch = fetch;
 
+  isEnabled(): boolean {
+    return (
+      process.env.DOCUMENT_PRIVACY_FILTER_ENABLED?.trim().toLowerCase() ===
+      'true'
+    );
+  }
+
   async redactTextFields<T>(input: T): Promise<{
     value: T;
     entityTypes: DocumentPiiEntity[];
   }> {
+    if (!this.isEnabled()) {
+      return { value: input, entityTypes: [] };
+    }
+
     const uniqueValues = Array.from(
       new Set(collectStrings(input).filter((value) => value.length > 0)),
     );

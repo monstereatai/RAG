@@ -1,5 +1,5 @@
 import { Form, Modal, message, Upload } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DocumentListPageProps, PageState } from './documents-types';
 import {
   normalizeList,
@@ -92,6 +92,11 @@ export function useDocumentsController({
 
   const [uploading, setUploading] = useState(false);
 
+  // Keep each upload request under the RAG API's concurrent-upload limit.
+  const uploadRequestQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const pendingUploadsRef = useRef(0);
+
   const [operations, setOperations] = useState<DocumentOperations | null>(null);
 
   const [operationsLoading, setOperationsLoading] = useState(false);
@@ -106,40 +111,72 @@ export function useDocumentsController({
 
   const [reconciling, setReconciling] = useState(false);
 
-  const handleBeforeUpload = async (file: File) => {
+  const handleBeforeUpload = (file: File) => {
+    pendingUploadsRef.current += 1;
     setUploading(true);
-    try {
-      const result = await uploadDocument(file);
-      const payload = (result as any)?.data ?? result;
-      if (payload?.taskId) {
-        message.info(`${file.name} 已进入解析队列`);
-        for (let attempt = 0; attempt < 60; attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-          const taskResult = await getDocumentTask(String(payload.taskId));
-          const task = (taskResult as any)?.data ?? taskResult;
-          if (task?.status === 'completed') {
-            message.success(`${file.name} 解析入库完成`);
-            break;
-          }
-          if (task?.status === 'failed') {
-            throw new Error(task.errorMessage || 'document processing failed');
-          }
-          if (task?.status === 'cancelled') {
-            message.info(`${file.name} 的排队任务已取消`);
-            break;
-          }
-        }
-      } else {
-        message.success(`${file.name} 上传成功`);
-      }
-      await fetchDocs({ ...pagination, current: 1 });
-    } catch (error) {
+
+    const request = uploadRequestQueueRef.current.then(() =>
+      uploadDocument(file),
+    );
+    uploadRequestQueueRef.current = request.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    const finishUpload = () => {
+      pendingUploadsRef.current = Math.max(0, pendingUploadsRef.current - 1);
+      setUploading(pendingUploadsRef.current > 0);
+    };
+    const showUploadError = (error: unknown) => {
       const detail = error instanceof Error ? error.message : '';
       message.error(detail || `${file.name} 上传失败，请稍后重试`);
-    } finally {
-      setUploading(false);
-    }
-    return Upload.LIST_IGNORE;
+    };
+
+    return request.then(
+      (result) => {
+        void (async () => {
+          try {
+            const payload = (result as any)?.data ?? result;
+            if (payload?.taskId) {
+              message.info(`${file.name} 已进入解析队列`);
+              for (let attempt = 0; attempt < 60; attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+                const taskResult = await getDocumentTask(
+                  String(payload.taskId),
+                );
+                const task = (taskResult as any)?.data ?? taskResult;
+                if (task?.status === 'completed') {
+                  message.success(`${file.name} 解析入库完成`);
+                  break;
+                }
+                if (task?.status === 'failed') {
+                  throw new Error(
+                    task.errorMessage || 'document processing failed',
+                  );
+                }
+                if (task?.status === 'cancelled') {
+                  message.info(`${file.name} 的排队任务已取消`);
+                  break;
+                }
+              }
+            } else {
+              message.success(`${file.name} 上传成功`);
+            }
+            await fetchDocs({ ...pagination, current: 1 });
+          } catch (error) {
+            showUploadError(error);
+          } finally {
+            finishUpload();
+          }
+        })();
+        return Upload.LIST_IGNORE;
+      },
+      (error: unknown) => {
+        showUploadError(error);
+        finishUpload();
+        return Upload.LIST_IGNORE;
+      },
+    );
   };
 
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });

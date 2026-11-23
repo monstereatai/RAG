@@ -471,7 +471,10 @@ export class DocumentController {
           audioAsr: this.speechProvider,
         },
       );
-    if (this.mineruCloud.accepts(kind)) {
+    if (
+      this.mineruCloud.accepts(kind) &&
+      this.documentPrivacyService.isEnabled()
+    ) {
       await validateDocumentFormat(file.buffer, kind, file.originalname);
       const local = await this.parseNativeForPrivacyPreflight(
         file,

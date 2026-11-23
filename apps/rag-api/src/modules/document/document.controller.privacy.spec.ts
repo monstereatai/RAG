@@ -23,7 +23,11 @@ describe('DocumentController MinerU privacy preflight', () => {
     parse: jest.Mock;
     fallbackEnabled: jest.Mock;
   };
-  let privacy: { redactTextFields: jest.Mock; redactText: jest.Mock };
+  let privacy: {
+    isEnabled: jest.Mock;
+    redactTextFields: jest.Mock;
+    redactText: jest.Mock;
+  };
 
   beforeEach(() => {
     delete process.env.DOCUMENT_EXTRACT_IMAGES;
@@ -35,6 +39,7 @@ describe('DocumentController MinerU privacy preflight', () => {
       fallbackEnabled: jest.fn().mockReturnValue(true),
     };
     privacy = {
+      isEnabled: jest.fn().mockReturnValue(true),
       redactTextFields: jest.fn(
         (value: { parsedDocument: ParsedDocument; filename: string }) =>
           Promise.resolve({ value, entityTypes: [] as string[] }),
@@ -85,6 +90,16 @@ describe('DocumentController MinerU privacy preflight', () => {
         filename: file.originalname,
       }),
     );
+  });
+
+  it('uses the local parser when privacy filtering is disabled', async () => {
+    privacy.isEnabled.mockReturnValue(false);
+
+    const result = await extract(controller, uploadFile('local-only.pdf'));
+
+    expect(result.markdown).toBe('# Local result');
+    expect(privacy.redactTextFields).not.toHaveBeenCalled();
+    expect(cloud.parse).not.toHaveBeenCalled();
   });
 
   it('uses redacted local content and skips MinerU when privacy is detected', async () => {

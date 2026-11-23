@@ -14,6 +14,37 @@ const examples = {
 };
 
 describe('DocumentPrivacyService', () => {
+  const originalPrivacyFilterEnabled =
+    process.env.DOCUMENT_PRIVACY_FILTER_ENABLED;
+
+  beforeEach(() => {
+    process.env.DOCUMENT_PRIVACY_FILTER_ENABLED = 'true';
+  });
+
+  afterEach(() => {
+    if (originalPrivacyFilterEnabled === undefined) {
+      delete process.env.DOCUMENT_PRIVACY_FILTER_ENABLED;
+    } else {
+      process.env.DOCUMENT_PRIVACY_FILTER_ENABLED =
+        originalPrivacyFilterEnabled;
+    }
+  });
+
+  it('passes input through without contacting the analyzer by default', async () => {
+    delete process.env.DOCUMENT_PRIVACY_FILTER_ENABLED;
+    const service = new DocumentPrivacyService();
+    const fetchMock = jest.fn();
+    (service as unknown as { http: typeof fetch }).http =
+      fetchMock as typeof fetch;
+    const input = { filename: 'private.pdf', content: examples.phone };
+
+    const result = await service.redactTextFields(input);
+
+    expect(result.value).toBe(input);
+    expect(result.entityTypes).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('redacts valid structured PII and obvious credentials in nested fields', async () => {
     const service = new DocumentPrivacyService();
     const fetchMock = jest.fn(
