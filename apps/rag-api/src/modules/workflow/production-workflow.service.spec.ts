@@ -151,7 +151,7 @@ describe('ProductionWorkflowService', () => {
     expect(invoke).toHaveBeenCalledTimes(6);
     expect(withStructuredOutput).toHaveBeenCalledWith(
       expect.anything(),
-      { method: 'functionCalling', includeRaw: true },
+      { method: 'jsonMode', includeRaw: true },
     );
     expect(state.executionBatches).toEqual([
       ['product'],
@@ -235,7 +235,13 @@ describe('ProductionWorkflowService', () => {
     invoke.mockResolvedValue(
       asStructuredResponse({
         summary: '证据不足',
-        deliverables: [{ type: 'review', title: '草稿', markdown: '待核实' }],
+        deliverables: [
+          {
+            type: 'review',
+            title: '草稿',
+            markdown: '待核实的草稿内容，需要补充有效项目证据后才能继续。',
+          },
+        ],
         claims: [{ statement: '未经支持的结论', evidenceIds: [], status: 'pending_confirmation' }],
         issues: ['请补充项目证据'],
         downstreamRisks: [],

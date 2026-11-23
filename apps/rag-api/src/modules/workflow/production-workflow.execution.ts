@@ -24,6 +24,15 @@ import { parseStructuredRoleResponse } from './production-workflow.structured-ou
 
 type RoleOutput = z.infer<typeof roleSchema>;
 
+function isStructuredRoleOutputError(error: Error): boolean {
+  return (
+    error instanceof SyntaxError ||
+    error.name === 'ZodError' ||
+    error.name === 'OutputParserException' ||
+    error.message.includes('模型未返回结构化岗位结果')
+  );
+}
+
 export class ProductionWorkflowExecution {
   readonly context: ProductionWorkflowContext;
   readonly app: ProductionWorkflowGraph;
@@ -544,15 +553,28 @@ export class ProductionWorkflowExecution {
         const requestSignal = workflowSignal
           ? AbortSignal.any([workflowSignal, timeoutSignal])
           : timeoutSignal;
+        const invocationMessages =
+          attempt === 2 &&
+          lastError &&
+          isStructuredRoleOutputError(lastError)
+            ? [
+                ...messages,
+                {
+                  role: 'user' as const,
+                  content:
+                    '上一轮输出未通过 JSON 或 Schema 校验。请从头完整生成当前岗位结果，不要省略字段，也不要附加 Markdown 代码围栏；确保所有字段严格符合提供的结构化 Schema。',
+                },
+              ]
+            : messages;
         const response = await this.context.llmProvider.runWithSignal(
           requestSignal,
           () =>
             model
               .withStructuredOutput(roleModelSchema, {
-                method: 'functionCalling',
+                method: 'jsonMode',
                 includeRaw: true,
               })
-              .invoke(messages, {
+              .invoke(invocationMessages, {
                 metadata: { promptVersion },
               }),
         );

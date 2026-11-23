@@ -1,5 +1,6 @@
 import { RagClientContentBase } from './rag-client-content';
 import {
+  PRODUCTION_CODING_TASK_ACTION_TIMEOUT_MS,
   PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
   WORKSPACE_PREVIEW_TIMEOUT_MS,
 } from './rag-client.constants';
@@ -425,6 +426,7 @@ export abstract class RagClientWorkflowBase extends RagClientContentBase {
     return this.postJson<Record<string, unknown>>(
       `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/workspace/coding-tasks/${encodeURIComponent(taskId)}/resume${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId), tenantId })}`,
       {},
+      PRODUCTION_CODING_TASK_ACTION_TIMEOUT_MS,
     );
   }
 

@@ -130,6 +130,98 @@ describe('parseStructuredRoleFallback', () => {
 });
 
 describe('parseStructuredRoleResponse', () => {
+  it('normalizes object issues and downstream risks to text', () => {
+    const modelOutput = roleModelSchema.parse({
+      ...validRoleOutput,
+      issues: [{ title: '需要确认', description: '确定上线时间' }],
+      downstreamRisks: [{ risk: '范围变化', message: '可能影响联调排期' }],
+    });
+
+    const output = parseStructuredRoleResponse(
+      { parsed: modelOutput, raw: { text: '' } },
+      'backend',
+    );
+
+    expect(output.issues).toEqual(['需要确认：确定上线时间']);
+    expect(output.downstreamRisks).toEqual(['范围变化：可能影响联调排期']);
+    expect(() => roleSchema.parse(output)).not.toThrow();
+  });
+
+  it('demotes unknown claim status values to pending confirmation', () => {
+    const modelOutput = roleModelSchema.parse({
+      ...validRoleOutput,
+      claims: [
+        {
+          statement: '需要业务确认的模型推断',
+          evidenceIds: [],
+          status: 'verified',
+        },
+      ],
+    });
+
+    const output = parseStructuredRoleResponse(
+      { parsed: modelOutput, raw: { text: '' } },
+      'backend',
+    );
+
+    expect(output.claims[0].status).toBe('pending_confirmation');
+    expect(() => roleSchema.parse(output)).not.toThrow();
+  });
+
+  it('normalizes a single component object into the strict component array', () => {
+    const modelOutput = roleModelSchema.parse({
+      ...validRoleOutput,
+      lowCodeSchemas: [
+        {
+          schemaVersion: 1,
+          role: 'backend',
+          kind: 'pageSchema',
+          title: '页面结构',
+          components: { id: 'hero', type: 'banner', name: '活动主视觉' },
+        },
+      ],
+    });
+
+    const output = parseStructuredRoleResponse(
+      { parsed: modelOutput, raw: { text: '' } },
+      'backend',
+    );
+
+    expect(output.lowCodeSchemas?.[0].components).toEqual([
+      { id: 'hero', type: 'banner', name: '活动主视觉' },
+    ]);
+    expect(() => roleSchema.parse(output)).not.toThrow();
+  });
+
+  it('normalizes keyed component maps and supplies their keys as ids', () => {
+    const modelOutput = roleModelSchema.parse({
+      ...validRoleOutput,
+      lowCodeSchemas: [
+        {
+          schemaVersion: 1,
+          role: 'frontend',
+          kind: 'pageSchema',
+          title: '活动页',
+          components: {
+            hero: { type: 'banner', name: '活动主视觉' },
+            cta: { type: 'button', name: '立即参与' },
+          },
+        },
+      ],
+    });
+
+    const output = parseStructuredRoleResponse(
+      { parsed: modelOutput, raw: { text: '' } },
+      'frontend',
+    );
+
+    expect(output.lowCodeSchemas?.[0].components).toEqual([
+      { id: 'hero', type: 'banner', name: '活动主视觉' },
+      { id: 'cta', type: 'button', name: '立即参与' },
+    ]);
+    expect(() => roleSchema.parse(output)).not.toThrow();
+  });
+
   it('accepts string rule/check items from the model, normalizes, then applies the strict schema', () => {
     const modelOutput = roleModelSchema.parse({
       ...validRoleOutput,
@@ -188,6 +280,30 @@ describe('parseStructuredRoleResponse', () => {
                 function: {
                   name: 'extract',
                   arguments: JSON.stringify(validRoleOutput),
+                },
+              },
+            ],
+          },
+        },
+      },
+      'backend',
+    );
+
+    expect(output).toMatchObject(validRoleOutput);
+  });
+
+  it('falls back to valid response text when tool call arguments are malformed', () => {
+    const output = parseStructuredRoleResponse(
+      {
+        parsed: null,
+        raw: {
+          text: JSON.stringify(validRoleOutput),
+          additional_kwargs: {
+            tool_calls: [
+              {
+                function: {
+                  name: 'extract',
+                  arguments: '{"summary":',
                 },
               },
             ],

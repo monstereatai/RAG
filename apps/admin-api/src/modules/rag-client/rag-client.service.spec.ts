@@ -55,6 +55,23 @@ describe('RagClientService', () => {
     requestSpy.mockRestore();
   });
 
+  it('gives workspace coding-task resume a 12-second RAG budget', async () => {
+    const requestSpy = jest
+      .spyOn(service as any, 'request')
+      .mockResolvedValue({ available: true, status: 200, data: {} });
+
+    await service.resumeProductionWorkflowWorkspaceCodingTask(
+      'thread-1',
+      'task-1',
+      '42',
+      undefined,
+    );
+
+    expect(requestSpy.mock.calls[0][0]).toContain('/coding-tasks/task-1/resume');
+    expect(requestSpy.mock.calls[0][3]).toBe(12_000);
+    requestSpy.mockRestore();
+  });
+
   it('gives production workflow, task, and event reads a 12-second RAG budget', async () => {
     const getJsonSpy = jest
       .spyOn(service as any, 'getJson')

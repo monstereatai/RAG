@@ -170,6 +170,26 @@ describe('CodingTaskService', () => {
     expect(tasks.createCodingTask).toHaveBeenCalled();
   });
 
+  it('keeps the legacy task tenant marker out of workflow ownership checks', async () => {
+    const { service, tasks, workspace } = createService();
+
+    await service.submit({ threadId, ownerUserId, body });
+
+    expect(workspace.validateCodingArtifact).toHaveBeenCalledWith(
+      threadId,
+      ownerUserId,
+      undefined,
+      body.artifactId,
+      'frontend',
+      'code',
+      false,
+    );
+    expect(tasks.createCodingTask).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'legacy' }),
+      expect.anything(),
+    );
+  });
+
   it('returns an existing task for the same request and rejects changed input', async () => {
     const { service, tasks, domainEvents } = createService();
     const requestHash = createHash('sha256')

@@ -50,6 +50,18 @@ describe('resolveRequestTimeoutMs', () => {
     }
   });
 
+  it('keeps the Admin timeout above the workspace coding-task resume budget', () => {
+    expect(
+      resolveRequestTimeoutMs(
+        '/workflows/:threadId/workspace/coding-tasks/:taskId/resume',
+        {
+          method: 'POST',
+          path: '/api/admin/agent-ops/workflows/thread-1/workspace/coding-tasks/task-1/resume',
+        },
+      ),
+    ).toBe(15_000);
+  });
+
   it('keeps unrelated Agent Ops reads on the default timeout', () => {
     expect(
       resolveRequestTimeoutMs('/api/admin/agent-ops/bad-cases', {

@@ -43,6 +43,11 @@ type CodingTaskContext = {
 const CODING_TASK_DISPATCH_EVENT = 'workflow.dispatch.requested';
 const CODING_TASK_DISPATCH_NAMESPACE = 'coding-task-dispatch';
 
+function workflowTenantScope(tenantId: string | null | undefined) {
+  const normalized = tenantId?.trim();
+  return normalized && normalized !== 'legacy' ? normalized : undefined;
+}
+
 @Injectable()
 export class CodingTaskService implements OnModuleInit {
   private readonly logger = new Logger(CodingTaskService.name);
@@ -132,7 +137,7 @@ export class CodingTaskService implements OnModuleInit {
     const workflowContext = await this.workspace.validateCodingArtifact(
       threadId,
       ownerUserId,
-      tenantId,
+      workflowTenantScope(input.tenantId),
       artifactId,
       plan.role,
       plan.task,
@@ -544,7 +549,7 @@ export class CodingTaskService implements OnModuleInit {
         await this.testAgent.assertCanResume({
           threadId: task.threadId,
           userId: task.ownerUserId!,
-          tenantId: task.tenantId ?? undefined,
+          tenantId: workflowTenantScope(task.tenantId),
           artifactId: context.artifactId,
           instruction: context.instruction,
           runId: task.runId,
@@ -554,7 +559,7 @@ export class CodingTaskService implements OnModuleInit {
         await this.workspaceAgent.assertCanResume(
           task.threadId,
           task.ownerUserId!,
-          task.tenantId ?? undefined,
+          workflowTenantScope(task.tenantId),
           context.artifactId,
           context.instruction,
           {
@@ -664,7 +669,7 @@ export class CodingTaskService implements OnModuleInit {
       await this.workspace.validateCodingArtifact(
         task.threadId,
         task.ownerUserId!,
-        task.tenantId ?? undefined,
+        workflowTenantScope(task.tenantId),
         context.artifactId,
         context.role,
         'code',
@@ -673,7 +678,7 @@ export class CodingTaskService implements OnModuleInit {
       output = await this.workspaceAgent.runWithExecutionOptions(
         task.threadId,
         task.ownerUserId!,
-        task.tenantId ?? undefined,
+        workflowTenantScope(task.tenantId),
         context.artifactId,
         context.instruction,
         {
@@ -740,7 +745,7 @@ export class CodingTaskService implements OnModuleInit {
         verification = await this.workspace.verifyWorkspace(
           task.threadId,
           task.ownerUserId!,
-          task.tenantId ?? undefined,
+          workflowTenantScope(task.tenantId),
           context.artifactId,
           undefined,
           context.role,
@@ -790,7 +795,7 @@ export class CodingTaskService implements OnModuleInit {
           const outputArtifact = await this.workspace.exportWorkspace(
             task.threadId,
             task.ownerUserId!,
-            task.tenantId ?? undefined,
+            workflowTenantScope(task.tenantId),
             {
               taskId: task.id,
               role: context.role as 'frontend' | 'backend',
@@ -1055,7 +1060,7 @@ export class CodingTaskService implements OnModuleInit {
     await this.workspace.withWorkspaceTaskLease(
       task.threadId,
       task.ownerUserId!,
-      task.tenantId ?? undefined,
+      workflowTenantScope(task.tenantId),
       () => this.processJob(job, attempt),
     );
   }
@@ -1073,7 +1078,7 @@ export class CodingTaskService implements OnModuleInit {
       output = await this.testAgent.runWithExecutionOptions({
         threadId: task.threadId,
         userId: task.ownerUserId!,
-        tenantId: task.tenantId ?? undefined,
+        tenantId: workflowTenantScope(task.tenantId),
         artifactId: context.artifactId,
         instruction: context.instruction,
         runId: task.runId!,
@@ -1437,7 +1442,7 @@ export class CodingTaskService implements OnModuleInit {
     }
     return this.artifacts.createStudioVersion({
       ownerUserId: task.ownerUserId!,
-      tenantId: task.tenantId ?? undefined,
+      tenantId: workflowTenantScope(task.tenantId),
       threadId: task.threadId,
       title: input.title,
       kind: 'json',

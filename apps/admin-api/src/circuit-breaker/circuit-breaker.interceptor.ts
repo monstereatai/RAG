@@ -7,6 +7,7 @@ const WORKSPACE_PREVIEW_TIMEOUT_MS = 90_000;
 const WORKFLOW_START_TIMEOUT_MS = 65_000;
 const PRODUCTION_WORKFLOW_READ_TIMEOUT_MS = 15_000;
 const PRODUCTION_ARTIFACT_OR_TASK_READ_TIMEOUT_MS = 35_000;
+const PRODUCTION_CODING_TASK_ACTION_TIMEOUT_MS = 15_000;
 
 type TimeoutRequest = {
   method?: string;
@@ -28,6 +29,12 @@ export function resolveRequestTimeoutMs(
     return WORKFLOW_START_TIMEOUT_MS;
   }
   const agentOpsReadPath = [path, requestPath].find(candidate => candidate.includes('/agent-ops/'));
+  if (
+    request.method === 'POST' && agentOpsReadPath &&
+    /\/agent-ops\/workflows\/[^/?]+\/workspace\/coding-tasks\/[^/?]+\/resume\/?$/.test(agentOpsReadPath)
+  ) {
+    return PRODUCTION_CODING_TASK_ACTION_TIMEOUT_MS;
+  }
   if (request.method === 'GET' && agentOpsReadPath) {
     if (
       /\/agent-ops\/workflows\/[^/?]+\/artifacts\/[^/?]+\/(?:preview|source|download)\/?$/.test(agentOpsReadPath) ||

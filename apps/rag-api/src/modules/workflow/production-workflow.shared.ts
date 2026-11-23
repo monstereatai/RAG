@@ -65,6 +65,12 @@ const lowCodeSchema = z.object({
 });
 
 const lowCodeSchemaForModel = lowCodeSchema.extend({
+  components: z
+    .union([
+      z.array(z.record(z.string(), z.unknown())),
+      z.record(z.string(), z.unknown()),
+    ])
+    .optional(),
   rules: z
     .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
     .optional(),
@@ -72,6 +78,18 @@ const lowCodeSchemaForModel = lowCodeSchema.extend({
     .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
     .optional(),
 });
+
+const claimSchema = z.object({
+  statement: z.string().min(1).max(2_000),
+  evidenceIds: z.array(z.string().min(1)).max(8),
+  status: z.enum(['supported', 'pending_confirmation']),
+});
+
+const claimSchemaForModel = claimSchema.extend({ status: z.unknown() });
+const descriptiveTextItemForModel = z.union([
+  z.string(),
+  z.record(z.string(), z.unknown()),
+]);
 
 export const roleSchema = z.object({
   summary: z.string().min(1).max(4_000),
@@ -85,15 +103,7 @@ export const roleSchema = z.object({
     )
     .min(1)
     .max(4),
-  claims: z
-    .array(
-      z.object({
-        statement: z.string().min(1).max(2_000),
-        evidenceIds: z.array(z.string().min(1)).max(8),
-        status: z.enum(['supported', 'pending_confirmation']),
-      }),
-    )
-    .max(20),
+  claims: z.array(claimSchema).max(20),
   issues: z.array(z.string().min(1)).max(12),
   downstreamRisks: z.array(z.string().min(1)).max(12),
   riskLevel: z.enum(['low', 'medium', 'high']),
@@ -101,8 +111,11 @@ export const roleSchema = z.object({
   lowCodeSchemas: z.array(lowCodeSchema).max(8).optional(),
 });
 
-/** Accepts ordinary language descriptions for rules/checks from model output. */
+/** Accepts provider-friendly values before strict business validation. */
 export const roleModelSchema = roleSchema.extend({
+  claims: z.array(claimSchemaForModel).max(20),
+  issues: z.array(descriptiveTextItemForModel).max(12),
+  downstreamRisks: z.array(descriptiveTextItemForModel).max(12),
   lowCodeSchemas: z.array(lowCodeSchemaForModel).max(8).optional(),
 });
 

@@ -77,13 +77,14 @@ export abstract class RagClientCoreBase {
 
   protected async postJson<T>(
     path: string,
-    body: unknown
+    body: unknown,
+    timeoutMs = this.timeoutMs,
   ): Promise<RagClientResult<T>> {
     return this.request<T>(path, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    });
+    }, true, timeoutMs);
   }
 
   protected async patchJson<T>(
