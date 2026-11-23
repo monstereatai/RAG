@@ -1,0 +1,39 @@
+name: rag-opensandbox
+
+services:
+  opensandbox-server:
+    image: opensandbox/server:release-1.1.0
+    container_name: rag-dev-opensandbox
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8090:8090'
+    environment:
+      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      OPENSANDBOX_SERVER_API_KEY: ${OPEN_SANDBOX_API_KEY:?Load the local OpenSandbox server.env with --env-file}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./opensandbox.config.toml:/etc/opensandbox/config.toml:ro
+      - opensandbox_server_data:/data
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    networks:
+      - opensandbox-net
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+networks:
+  opensandbox-net:
+    driver: bridge
+
+volumes:
+  opensandbox_server_data:

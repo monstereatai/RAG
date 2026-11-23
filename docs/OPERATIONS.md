@@ -64,13 +64,38 @@ docker compose -p docker \
 
 ### OpenSandbox Agent 项目工作区
 
-Agent 项目工作区需要单独部署并配置 OpenSandbox Server、带有 `git` CLI 的执行镜像，以及 `OPEN_SANDBOX_DOMAIN`、`OPEN_SANDBOX_IMAGE`；启用认证时再注入 `OPEN_SANDBOX_API_KEY`。GitHub 需要配置 `GITHUB_TOKEN`；Gitee 需要 `GITEE_ACCESS_TOKEN` 和 Gitee 用户名 `GITEE_USERNAME`。GitLab 默认关闭，只有显式设置 `GITLAB_ENABLED=true` 并配置 `GITLAB_ACCESS_TOKEN` 后才启用；自建 GitLab 还需设置 HTTPS `GITLAB_API_URL`。令牌只由 RAG 服务端调用平台 API 和克隆私有项目，不会发送给浏览器。工作区基于平台默认分支创建 `codex/<工作流ID>` 本地分支，改动通过 ZIP 导出，不会自动推送。
+Agent 项目工作区使用 `infra/docker/docker-compose.opensandbox.yml` 在 Docker 中启动 OpenSandbox Server。服务 API 只绑定 `127.0.0.1:8090`；服务端 API key 保存在仓库外的本机 `~/Library/Application Support/RAG/OpenSandbox/server.env`，不写入项目 `.env`。启动方式：
+
+```bash
+docker pull opensandbox/execd:v1.1.0
+docker pull opensandbox/egress:v1.1.7
+docker pull opensandbox/code-interpreter:v1.1.0
+docker compose \
+  --env-file "$HOME/Library/Application Support/RAG/OpenSandbox/server.env" \
+  -f infra/docker/docker-compose.opensandbox.yml up -d
+```
+
+Code Interpreter 镜像约 7.0 GB，首次拉取会花一些时间。
+
+RAG API 进程需继承以下设置后启动：
+
+```bash
+set -a
+. "$HOME/Library/Application Support/RAG/OpenSandbox/server.env"
+set +a
+export OPEN_SANDBOX_DOMAIN=127.0.0.1:8090
+export OPEN_SANDBOX_IMAGE=opensandbox/code-interpreter:v1.1.0
+export OPEN_SANDBOX_SECURE_ACCESS=false
+(cd apps/rag-api && npm run start:local:safe)
+```
+
+Docker Runtime 不支持 `secureAccess=true`，本地 Docker 启动需设置 `OPEN_SANDBOX_SECURE_ACCESS=false`；Kubernetes Runtime 保持默认 `true`。网络策略仍默认拒绝外连并通过 egress 规则放行包源和代码托管域名。官方 Code Interpreter 镜像已在本机真实沙箱中验证包含 Git 2.43.0、Node.js 22.2.0 和 Python 3.12.3。GitHub 需要配置 `GITHUB_TOKEN`；Gitee 需要 `GITEE_ACCESS_TOKEN` 和 Gitee 用户名 `GITEE_USERNAME`。GitLab 默认关闭，只有显式设置 `GITLAB_ENABLED=true` 并配置 `GITLAB_ACCESS_TOKEN` 后才启用；自建 GitLab 还需设置 HTTPS `GITLAB_API_URL`。令牌只由 RAG 服务端调用平台 API 和克隆私有项目，不会发送给浏览器。工作区基于平台默认分支创建 `codex/<工作流ID>` 本地分支，改动通过 ZIP 导出，不会自动推送。
 
 当前 RAG 适配器默认限制为 2 CPU、4 GiB 内存、8 GiB 磁盘和 6 小时绝对寿命；网络默认拒绝，只放行 npm、npmmirror、阿里云镜像及 `github.com`、`gitee.com`、`gitlab.com`。使用自建 GitLab 时，通过 `OPEN_SANDBOX_EGRESS_ALLOWLIST` 显式添加其域名。
 
 沙箱不挂载宿主目录，不注入 RAG、数据库、对象存储或模型凭据，也不挂 Docker Socket。Agent 命令最多运行 240 秒，单次输出保留最近 16 KiB；预览票据绑定工作流与端口、5 分钟过期，并只允许 GET/HEAD。项目预览代理不支持 WebSocket，因此 Vite HMR 不可用，修改后需手动刷新。
 
-RAG 当前通过 SDK 配置端点安全访问、CPU、内存、磁盘、绝对寿命和网络策略；PID 上限及底层容器运行参数必须在 OpenSandbox Server/Runtime 部署配置中另行设硬限制。启用前需在目标环境确认这些限制、Server 与 SDK 兼容性、真实 tenant 身份传递、域名路由和包源可达性，并做隔离与超时演练。本地 mock 测试不代表真实 Sandbox 部署验收。
+RAG 当前通过 SDK 配置端点访问、CPU、内存、磁盘、绝对寿命和网络策略；`secureAccess` 由 `OPEN_SANDBOX_SECURE_ACCESS` 控制，默认开启，但 Docker Runtime 不支持该能力。PID 上限及底层容器运行参数必须在 OpenSandbox Server/Runtime 部署配置中另行设硬限制。启用前需在目标环境确认这些限制、Server 与 SDK 兼容性、真实 tenant 身份传递、域名路由和包源可达性，并做隔离与超时演练。本地 mock 测试不代表真实 Sandbox 部署验收。
 
 ## 3. 依赖与降级边界
 

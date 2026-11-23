@@ -1815,7 +1815,8 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         image,
         timeoutSeconds: WORKSPACE_TTL_SECONDS,
         readyTimeoutSeconds: 120,
-        secureAccess: true,
+        secureAccess:
+          this.config.get<boolean>('opensandbox.secureAccess') ?? true,
         resource: {
           cpu: this.config.get<string>('opensandbox.cpuLimit') ?? '2',
           memory: this.config.get<string>('opensandbox.memoryLimit') ?? '4Gi',

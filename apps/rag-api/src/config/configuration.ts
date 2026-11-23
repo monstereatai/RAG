@@ -152,6 +152,7 @@ export const configuration = () => ({
     domain: process.env.OPEN_SANDBOX_DOMAIN ?? '',
     apiKey: process.env.OPEN_SANDBOX_API_KEY ?? '',
     protocol: process.env.OPEN_SANDBOX_PROTOCOL ?? 'http',
+    secureAccess: process.env.OPEN_SANDBOX_SECURE_ACCESS !== 'false',
     image: process.env.OPEN_SANDBOX_IMAGE ?? '',
     cpuLimit: process.env.OPEN_SANDBOX_CPU_LIMIT ?? '2',
     memoryLimit: process.env.OPEN_SANDBOX_MEMORY_LIMIT ?? '4Gi',
