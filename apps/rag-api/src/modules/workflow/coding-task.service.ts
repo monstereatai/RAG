@@ -77,6 +77,7 @@ export class CodingTaskService implements OnModuleInit {
     const artifactId = input.body.artifactId.trim();
     const instruction = input.body.instruction.trim();
     const requestId = input.body.requestId.trim().toLowerCase();
+    const parentTaskId = input.body.parentTaskId?.trim() || undefined;
     const plan = resolveProductionRoleAgentPlan({
       role: input.body.role,
       task: input.body.task,
@@ -94,6 +95,7 @@ export class CodingTaskService implements OnModuleInit {
           strictRole,
           artifactId,
           instruction,
+          ...(parentTaskId ? [parentTaskId] : []),
         ]),
       )
       .digest('hex');
@@ -104,7 +106,27 @@ export class CodingTaskService implements OnModuleInit {
       requestId,
     });
     if (existing) {
-      return this.toAccepted(this.assertExisting(existing, requestHash, threadId));
+      const task = this.assertExisting(existing, requestHash, threadId);
+      if ((task.parentTaskId ?? undefined) !== parentTaskId) {
+        throw new ConflictException('requestId 已被不同的父任务请求使用');
+      }
+      await this.linkRepairQaReview(task, parentTaskId, requestId, instruction, {
+        threadId,
+        ownerUserId,
+        tenantId,
+      });
+      return this.toAccepted(task);
+    }
+
+    if (parentTaskId) {
+      await this.assertParentTask({
+        parentTaskId,
+        threadId,
+        ownerUserId,
+        tenantId,
+        artifactId,
+        task: plan.task,
+      });
     }
 
     const workflowContext = await this.workspace.validateCodingArtifact(
@@ -159,6 +181,7 @@ export class CodingTaskService implements OnModuleInit {
             task: plan.task,
             strictRole,
             parentRunId: workflowContext.runId,
+            parentTaskId,
           },
           manager,
         );
@@ -185,12 +208,18 @@ export class CodingTaskService implements OnModuleInit {
             role: plan.role,
             task: plan.task,
             parentRunId: workflowContext.runId,
+            parentTaskId,
           },
           `coding-task-created:${created.task!.id}`,
         );
       }
       const task = created.task as AgentTaskEntity;
       if (!task.runId) throw new ConflictException('Coding task has no runId');
+      await this.linkRepairQaReview(task, parentTaskId, requestId, instruction, {
+        threadId,
+        ownerUserId,
+        tenantId,
+      });
       return { taskId: task.id, runId: task.runId, status: task.status };
     } catch (error) {
       if (!this.isUniqueViolation(error)) throw error;
@@ -200,7 +229,16 @@ export class CodingTaskService implements OnModuleInit {
         requestId,
       });
       if (!winner) throw error;
-      return this.toAccepted(this.assertExisting(winner, requestHash, threadId));
+      const task = this.assertExisting(winner, requestHash, threadId);
+      if ((task.parentTaskId ?? undefined) !== parentTaskId) {
+        throw new ConflictException('requestId 已被不同的父任务请求使用');
+      }
+      await this.linkRepairQaReview(task, parentTaskId, requestId, instruction, {
+        threadId,
+        ownerUserId,
+        tenantId,
+      });
+      return this.toAccepted(task);
     }
   }
 
@@ -233,6 +271,7 @@ export class CodingTaskService implements OnModuleInit {
       taskType: context.task,
       artifactId: context.artifactId,
       parentRunId: context.parentRunId,
+      parentTaskId: task.parentTaskId,
       outputArtifactId: task.outputArtifactId,
       status: task.status,
       attempt: task.retryCount,
@@ -339,7 +378,7 @@ export class CodingTaskService implements OnModuleInit {
       return { taskId: task.id, status: task.status, review: existingReview };
     }
     if (
-      task.status !== 'waiting_review' ||
+      !['waiting_review', 'verification_failed'].includes(task.status) ||
       verification?.requiresHumanReview !== true ||
       !task.outputArtifactId
     ) {
@@ -383,7 +422,7 @@ export class CodingTaskService implements OnModuleInit {
     const nextVerification = { ...verification, review };
     const updated = await this.tasks.transitionCodingTask(
       task.id,
-      'waiting_review',
+      task.status,
       {
         status: input.body.decision,
         verification: JSON.stringify(nextVerification),
@@ -907,6 +946,95 @@ export class CodingTaskService implements OnModuleInit {
       task.id,
       input,
     );
+  }
+
+  private async assertParentTask(input: {
+    parentTaskId: string;
+    threadId: string;
+    ownerUserId: string;
+    tenantId: string;
+    artifactId: string;
+    task: 'code' | 'verify';
+  }): Promise<AgentTaskEntity> {
+    const parent = await this.tasks.findOwnedCodingTask(
+      input.parentTaskId,
+      input.ownerUserId,
+      input.tenantId,
+      input.threadId,
+    );
+    const context = this.parseContext(parent.codingContext);
+    if (context.artifactId !== input.artifactId) {
+      throw new ConflictException('父任务与当前代码 Artifact 不匹配');
+    }
+
+    if (input.task === 'code') {
+      if (context.task === 'verify') {
+        if (
+          !['waiting_review', 'verification_failed', 'approved'].includes(
+            parent.status,
+          )
+        ) {
+          throw new ConflictException('QA 任务当前状态不能发起修复');
+        }
+      } else if (
+        context.task !== 'code' ||
+        ![
+          'completed',
+          'failed',
+          'blocked',
+          'verification_failed',
+          'waiting_review',
+        ].includes(parent.status)
+      ) {
+        throw new ConflictException('父编码任务尚未到可续修状态');
+      }
+      return parent;
+    }
+
+    if (
+      context.task !== 'code' ||
+      !['completed', 'waiting_review'].includes(parent.status)
+    ) {
+      throw new ConflictException('QA 回归必须关联已完成的编码任务');
+    }
+    return parent;
+  }
+
+  private async linkRepairQaReview(
+    task: AgentTaskEntity,
+    parentTaskId: string | undefined,
+    requestId: string,
+    instruction: string,
+    identity: { threadId: string; ownerUserId: string; tenantId: string },
+  ): Promise<void> {
+    if (!parentTaskId || task.taskType !== 'coding_task') return;
+    const parent = await this.tasks.findOwnedCodingTask(
+      parentTaskId,
+      identity.ownerUserId,
+      identity.tenantId,
+      identity.threadId,
+    );
+    const parentContext = this.parseContext(parent.codingContext);
+    const taskContext = this.parseContext(task.codingContext);
+    if (parentContext.task !== 'verify' || taskContext.task !== 'code') return;
+
+    const review = (this.parseJson(parent.verification) as
+      | Record<string, unknown>
+      | null)?.review as Record<string, unknown> | undefined;
+    if (parent.status === 'approved' || review?.decision === 'approved') return;
+
+    await this.review({
+      taskId: parent.id,
+      threadId: identity.threadId,
+      ownerUserId: identity.ownerUserId,
+      tenantId: identity.tenantId,
+      body: {
+        reviewId: requestId,
+        decision: 'rejected',
+        comment: instruction.slice(0, 2_000),
+        remediationTaskId: task.id,
+      },
+    });
   }
 
   private async processQueuedJob(

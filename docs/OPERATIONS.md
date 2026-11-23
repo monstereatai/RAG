@@ -24,7 +24,7 @@ pnpm --dir apps/rag-api run start:dev
 
 ### 本地文档隐私识别
 
-文档入库使用本机自托管 [Presidio Analyzer](https://microsoft.github.io/presidio/analyzer/) 检测中国大陆手机号、18 位居民身份证号、银行卡号、邮箱和明显凭据。项目以请求级自定义规则适配中文结构化信息。默认地址为 `http://127.0.0.1:5002`；分析器不可用或文本超过本地扫描上限时，入库会失败关闭。`pnpm run dev:backend` 只启动 RAG API，不会自动启动 Analyzer。
+文档敏感信息过滤由 `DOCUMENT_PRIVACY_FILTER_ENABLED` 控制，默认 `false`。关闭时不调用隐私分析器、不改写文档内容；原本会发送至 MinerU 的文件改用本地解析，避免未经扫描的文件发往云端。显式设为 `true` 后，入库才会调用本机自托管 [Presidio Analyzer](https://microsoft.github.io/presidio/analyzer/) 检测中国大陆手机号、18 位居民身份证号、银行卡号、邮箱和明显凭据。默认地址为 `http://127.0.0.1:5002`；开启过滤后，分析器不可用或文本超过本地扫描上限时，入库会失败关闭。`pnpm run dev:backend` 只启动 RAG API，不会自动启动 Analyzer。
 
 需要手动启动 Analyzer 时，在仓库根目录运行：
 
@@ -64,7 +64,9 @@ docker compose -p docker \
 
 ### OpenSandbox Agent 项目工作区
 
-Agent 项目工作区需要单独部署并配置 OpenSandbox Server、兼容的执行镜像，以及 `OPEN_SANDBOX_DOMAIN`、`OPEN_SANDBOX_IMAGE`；启用认证时再注入 `OPEN_SANDBOX_API_KEY`。其余可选配置见 `apps/rag-api/.env.example`。当前 RAG 适配器默认限制为 2 CPU、4 GiB 内存、8 GiB 磁盘和 6 小时绝对寿命；网络默认拒绝，只放行 npm、npmmirror 和阿里云镜像域名。需要其他包源时，通过 `OPEN_SANDBOX_EGRESS_ALLOWLIST` 显式添加。
+Agent 项目工作区需要单独部署并配置 OpenSandbox Server、带有 `git` CLI 的执行镜像，以及 `OPEN_SANDBOX_DOMAIN`、`OPEN_SANDBOX_IMAGE`；启用认证时再注入 `OPEN_SANDBOX_API_KEY`。GitHub 需要配置 `GITHUB_TOKEN`；Gitee 需要 `GITEE_ACCESS_TOKEN` 和 Gitee 用户名 `GITEE_USERNAME`。GitLab 默认关闭，只有显式设置 `GITLAB_ENABLED=true` 并配置 `GITLAB_ACCESS_TOKEN` 后才启用；自建 GitLab 还需设置 HTTPS `GITLAB_API_URL`。令牌只由 RAG 服务端调用平台 API 和克隆私有项目，不会发送给浏览器。工作区基于平台默认分支创建 `codex/<工作流ID>` 本地分支，改动通过 ZIP 导出，不会自动推送。
+
+当前 RAG 适配器默认限制为 2 CPU、4 GiB 内存、8 GiB 磁盘和 6 小时绝对寿命；网络默认拒绝，只放行 npm、npmmirror、阿里云镜像及 `github.com`、`gitee.com`、`gitlab.com`。使用自建 GitLab 时，通过 `OPEN_SANDBOX_EGRESS_ALLOWLIST` 显式添加其域名。
 
 沙箱不挂载宿主目录，不注入 RAG、数据库、对象存储或模型凭据，也不挂 Docker Socket。Agent 命令最多运行 240 秒，单次输出保留最近 16 KiB；预览票据绑定工作流与端口、5 分钟过期，并只允许 GET/HEAD。项目预览代理不支持 WebSocket，因此 Vite HMR 不可用，修改后需手动刷新。
 

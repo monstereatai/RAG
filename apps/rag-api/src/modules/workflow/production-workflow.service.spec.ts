@@ -3,6 +3,11 @@ import type { ProductionWorkflowStateType } from './production-workflow.state';
 import { AgentRunsService } from '../agent-runs/agent-runs.service';
 
 describe('ProductionWorkflowService', () => {
+  const asStructuredResponse = (parsed: Record<string, unknown>) => ({
+    raw: { text: '' },
+    parsed,
+  });
+
   it('enumerates only active production runs for notification reconciliation', async () => {
     const repo = { find: jest.fn().mockResolvedValue([{ id: 'run-1' }]) };
     const runs = new AgentRunsService(
@@ -24,27 +29,30 @@ describe('ProductionWorkflowService', () => {
     workflowQueue?: { enqueue: jest.Mock },
     collaboration?: { publishMessage: jest.Mock },
   ) => {
-    const invoke = jest.fn().mockResolvedValue({
-      summary: '审查完成',
-      deliverables: [
-        {
-          type: 'review',
-          title: '岗位交付物',
-          markdown: '## 结论\n\n这是可以直接交接给下一岗位的完整结构化内容。',
-        },
-      ],
-      claims: [
-        {
-          statement: '当前结论有知识证据支持',
-          evidenceIds: ['evidence-1'],
-          status: 'supported',
-        },
-      ],
-      issues: [],
-      downstreamRisks: [],
-      riskLevel: 'low',
-      readyForApproval: true,
-    });
+    const invoke = jest.fn().mockResolvedValue(
+      asStructuredResponse({
+        summary: '审查完成',
+        deliverables: [
+          {
+            type: 'review',
+            title: '岗位交付物',
+            markdown: '## 结论\n\n这是可以直接交接给下一岗位的完整结构化内容。',
+          },
+        ],
+        claims: [
+          {
+            statement: '当前结论有知识证据支持',
+            evidenceIds: ['evidence-1'],
+            status: 'supported',
+          },
+        ],
+        issues: [],
+        downstreamRisks: [],
+        riskLevel: 'low',
+        readyForApproval: true,
+      }),
+    );
+    const withStructuredOutput = jest.fn(() => ({ invoke }));
     const gatherInputs: Array<{
       role: string;
       input: Record<string, unknown>;
@@ -80,7 +88,7 @@ describe('ProductionWorkflowService', () => {
     const service = new ProductionWorkflowService(
       {
         getModel: () => ({
-          withStructuredOutput: () => ({ invoke }),
+          withStructuredOutput,
         }),
         getActiveProviderName: () => undefined,
         getFallbackProviderName: () => undefined,
@@ -117,11 +125,18 @@ describe('ProductionWorkflowService', () => {
       undefined,
       workflowQueue as never,
     );
-    return { service, invoke, gather, gatherInputs, createArtifact };
+    return {
+      service,
+      invoke,
+      gather,
+      gatherInputs,
+      createArtifact,
+      withStructuredOutput,
+    };
   };
 
   it('completes a normal task without manual approval', async () => {
-    const { service, invoke } = createService();
+    const { service, invoke, withStructuredOutput } = createService();
     const state = await service.start(
       {
         projectId: 'anniversary',
@@ -134,6 +149,10 @@ describe('ProductionWorkflowService', () => {
     expect(state.requiresApproval).toBe(false);
     expect(state.approvalMode).toBe('auto');
     expect(invoke).toHaveBeenCalledTimes(6);
+    expect(withStructuredOutput).toHaveBeenCalledWith(
+      expect.anything(),
+      { method: 'functionCalling', includeRaw: true },
+    );
     expect(state.executionBatches).toEqual([
       ['product'],
       ['design'],
@@ -150,6 +169,42 @@ describe('ProductionWorkflowService', () => {
       'qa',
       'operations',
     ]);
+  });
+
+  it('keeps explicit user requirements without treating them as unsupported facts', async () => {
+    const { service, invoke, createArtifact } = createService();
+    const brief =
+      '后端提供 POST /api/registrations，重复邮箱返回 409；仅用模拟数据。';
+    invoke.mockResolvedValueOnce(
+      asStructuredResponse({
+        summary: '报名接口契约已整理',
+        deliverables: [
+          {
+            type: 'review',
+            title: '报名接口契约',
+            markdown: `## 用户明确要求\n\n${brief}`,
+          },
+        ],
+        claims: [],
+        issues: [],
+        downstreamRisks: [],
+        riskLevel: 'low',
+        readyForApproval: true,
+      }),
+    );
+
+    const state = await service.start(
+      { projectId: 'registration-form', brief, roles: ['backend'] },
+      'user-1',
+    );
+
+    expect(state.status).toBe('completed');
+    expect(state.results.backend?.evidenceCoverage).toBe(1);
+    expect(createArtifact).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceText: expect.stringContaining(brief) }),
+    );
+    const messages = invoke.mock.calls[0]?.[0] as Array<{ content: string }>;
+    expect(messages[0]?.content).toContain('不要把它们重复写入 claims');
   });
 
   it('blocks downstream roles when the model fails under auto approval', async () => {
@@ -177,15 +232,17 @@ describe('ProductionWorkflowService', () => {
 
   it('blocks a result with insufficient evidence before applying auto approval', async () => {
     const { service, invoke } = createService();
-    invoke.mockResolvedValue({
-      summary: '证据不足',
-      deliverables: [{ type: 'review', title: '草稿', markdown: '待核实' }],
-      claims: [{ statement: '未经支持的结论', evidenceIds: [], status: 'pending_confirmation' }],
-      issues: ['请补充项目证据'],
-      downstreamRisks: [],
-      riskLevel: 'medium',
-      readyForApproval: false,
-    });
+    invoke.mockResolvedValue(
+      asStructuredResponse({
+        summary: '证据不足',
+        deliverables: [{ type: 'review', title: '草稿', markdown: '待核实' }],
+        claims: [{ statement: '未经支持的结论', evidenceIds: [], status: 'pending_confirmation' }],
+        issues: ['请补充项目证据'],
+        downstreamRisks: [],
+        riskLevel: 'medium',
+        readyForApproval: false,
+      }),
+    );
 
     const state = await service.start(
       {
@@ -851,21 +908,23 @@ describe('ProductionWorkflowService', () => {
 
   it('pauses only when a role meets risk-based approval policy', async () => {
     const { service, invoke } = createService();
-    invoke.mockResolvedValueOnce({
-      summary: '高风险产品规则',
-      deliverables: [
-        {
-          type: 'prd',
-          title: '高风险规则',
-          markdown: '## 高风险规则\n\n奖励概率与库存规则需要业务负责人确认。',
-        },
-      ],
-      claims: [],
-      issues: ['奖励概率待确认'],
-      downstreamRisks: ['错误配置会影响奖励成本'],
-      riskLevel: 'high',
-      readyForApproval: true,
-    });
+    invoke.mockResolvedValueOnce(
+      asStructuredResponse({
+        summary: '高风险产品规则',
+        deliverables: [
+          {
+            type: 'prd',
+            title: '高风险规则',
+            markdown: '## 高风险规则\n\n奖励概率与库存规则需要业务负责人确认。',
+          },
+        ],
+        claims: [],
+        issues: ['奖励概率待确认'],
+        downstreamRisks: ['错误配置会影响奖励成本'],
+        riskLevel: 'high',
+        readyForApproval: true,
+      }),
+    );
 
     const state = await service.start(
       {
@@ -884,27 +943,29 @@ describe('ProductionWorkflowService', () => {
 
   it('downgrades claims that reference unknown evidence', async () => {
     const { service, invoke } = createService();
-    invoke.mockResolvedValueOnce({
-      summary: '证据检查',
-      deliverables: [
-        {
-          type: 'review',
-          title: '证据检查',
-          markdown: '## 证据检查\n\n没有合法引用的事实必须等待人工确认。',
-        },
-      ],
-      claims: [
-        {
-          statement: '没有合法证据的结论',
-          evidenceIds: ['invented-id'],
-          status: 'supported',
-        },
-      ],
-      issues: [],
-      downstreamRisks: [],
-      riskLevel: 'low',
-      readyForApproval: true,
-    });
+    invoke.mockResolvedValueOnce(
+      asStructuredResponse({
+        summary: '证据检查',
+        deliverables: [
+          {
+            type: 'review',
+            title: '证据检查',
+            markdown: '## 证据检查\n\n没有合法引用的事实必须等待人工确认。',
+          },
+        ],
+        claims: [
+          {
+            statement: '没有合法证据的结论',
+            evidenceIds: ['invented-id'],
+            status: 'supported',
+          },
+        ],
+        issues: [],
+        downstreamRisks: [],
+        riskLevel: 'low',
+        readyForApproval: true,
+      }),
+    );
 
     const state = await service.start(
       {

@@ -42,6 +42,7 @@ export class AgentTasksService {
       task: 'code' | 'verify';
       strictRole: boolean;
       parentRunId?: string;
+      parentTaskId?: string;
     },
     transactionManager: EntityManager,
   ): Promise<AgentTaskEntity> {
@@ -51,6 +52,7 @@ export class AgentTasksService {
         id: input.id,
         threadId: input.threadId,
         runId: input.runId,
+        parentTaskId: input.parentTaskId ?? null,
         tenantId: input.tenantId,
         ownerUserId: input.ownerUserId,
         requestId: input.requestId,

@@ -51,7 +51,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
   }
 
   async list(threadId: string, userId: string) {
-    await this.workflows.codingContext(threadId, userId);
+    await this.workflows.assertOwnedThread(threadId, userId);
     return this.artifacts.listStudioVersions(userId, threadId);
   }
 

@@ -583,7 +583,21 @@ export abstract class ProductionProjectWorkspaceSupport {
       projectRoot: ready ? WORKSPACE_ROOT : null,
       active: true,
       artifactId: record.artifactId,
+      ...(record.role ? { role: record.role } : {}),
       createdAt: record.createdAt,
+      ...(record.repository
+        ? {
+            repository: {
+              id: record.repository.id,
+              provider: record.repository.provider,
+              name: record.repository.name,
+              fullName: record.repository.fullName,
+              webUrl: record.repository.webUrl,
+              defaultBranch: record.repository.defaultBranch,
+              branch: record.repository.branch,
+            },
+          }
+        : {}),
       ...(record.devServer
         ? {
             devServer: {

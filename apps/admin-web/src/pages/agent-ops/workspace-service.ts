@@ -63,6 +63,7 @@ export const submitProductionWorkspaceCodingTask = (
     artifactId: string;
     instruction: string;
     requestId: string;
+    parentTaskId?: string;
     role?: 'frontend' | 'backend' | 'qa';
     task?: 'code' | 'verify';
   },

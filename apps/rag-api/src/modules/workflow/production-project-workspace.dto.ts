@@ -103,6 +103,10 @@ export class SubmitWorkspaceCodingTaskDto {
   requestId!: string;
 
   @IsOptional()
+  @IsUUID()
+  parentTaskId?: string;
+
+  @IsOptional()
   @IsIn(['frontend', 'backend', 'qa'])
   role?: 'frontend' | 'backend' | 'qa';
 

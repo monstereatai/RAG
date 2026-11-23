@@ -45,6 +45,7 @@ describe('ProductionArtifactStudioService', () => {
   const setup = () => {
     const workflows = {
       codingContext: jest.fn().mockResolvedValue(context),
+      assertOwnedThread: jest.fn().mockResolvedValue(undefined),
     };
     const created: Array<Record<string, unknown>> = [];
     const artifacts = {
@@ -81,6 +82,29 @@ describe('ProductionArtifactStudioService', () => {
     );
     return { service, workflows, artifacts, created, llm };
   };
+
+  it('lists owner-scoped artifacts while the workflow is still executing', async () => {
+    const { service, workflows, artifacts } = setup();
+    const versions = [{ id: 'artifact-1', threadId: 'thread-1' }];
+    workflows.codingContext.mockRejectedValue(
+      new Error('workflow is not completed: running'),
+    );
+    artifacts.listStudioVersions.mockResolvedValue(versions);
+
+    await expect(service.list('thread-1', 'owner-1')).resolves.toEqual(
+      versions,
+    );
+
+    expect(workflows.assertOwnedThread).toHaveBeenCalledWith(
+      'thread-1',
+      'owner-1',
+    );
+    expect(workflows.codingContext).not.toHaveBeenCalled();
+    expect(artifacts.listStudioVersions).toHaveBeenCalledWith(
+      'owner-1',
+      'thread-1',
+    );
+  });
 
   it('creates each selected schema and code target in one multi-select request', async () => {
     const { service, created } = setup();

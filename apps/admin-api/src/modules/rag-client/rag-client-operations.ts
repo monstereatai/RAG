@@ -1,5 +1,6 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import { RagClientWorkflowBase } from './rag-client-workflows';
+import { PRODUCTION_WORKFLOW_READ_TIMEOUT_MS } from './rag-client.constants';
 
 export abstract class RagClientOperationsBase extends RagClientWorkflowBase {
   evaluateAgent(body: unknown) {
@@ -103,15 +104,15 @@ export abstract class RagClientOperationsBase extends RagClientWorkflowBase {
 
   getCollaborationReplay(threadId: string) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/collaboration/replay/${encodeURIComponent(threadId)}`); }
 
-  listAgentTasks(threadId: string | undefined, ownerUserId: string) { return this.getJson<Record<string, unknown>[]>(`/rag/admin/agent-ops/tasks${this.toQueryString({ threadId, ownerUserId: this.mapAdminUserId(ownerUserId) })}`); }
+  listAgentTasks(threadId: string | undefined, ownerUserId: string) { return this.getJson<Record<string, unknown>[]>(`/rag/admin/agent-ops/tasks${this.toQueryString({ threadId, ownerUserId: this.mapAdminUserId(ownerUserId) })}`, PRODUCTION_WORKFLOW_READ_TIMEOUT_MS); }
 
   retryAgentTask(id: string, ownerUserId: string) { return this.postJson<Record<string, unknown>>(`/rag/admin/agent-ops/tasks/${encodeURIComponent(id)}/retry${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`, {}); }
 
   delegateAgentTask(body: unknown) { return this.postJson<Record<string, unknown>>('/rag/admin/agent-ops/tasks/delegate', this.mapAdminActorField(body, "ownerUserId")); }
 
-  listRuntimeEvents(threadId?: string, runId?: string) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/runtime-events${this.toQueryString({ threadId, runId })}`); }
+  listRuntimeEvents(threadId?: string, runId?: string) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/runtime-events${this.toQueryString({ threadId, runId })}`, PRODUCTION_WORKFLOW_READ_TIMEOUT_MS); }
 
-  getRuntimeEventMetrics(threadId?: string, runId?: string) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/runtime-events/metrics${this.toQueryString({ threadId, runId })}`); }
+  getRuntimeEventMetrics(threadId?: string, runId?: string) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/runtime-events/metrics${this.toQueryString({ threadId, runId })}`, PRODUCTION_WORKFLOW_READ_TIMEOUT_MS); }
 
   getAgentRunSummary(limit = 500) { return this.getJson<Record<string, unknown>>(`/rag/admin/agent-ops/runs/summary${this.toQueryString({ limit })}`); }
 

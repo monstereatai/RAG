@@ -73,9 +73,17 @@ export function useWorkflowWorkspaceController({
   const [gitRepositoriesLoading, setGitRepositoriesLoading] = React.useState(false);
   const [gitRepositoriesError, setGitRepositoriesError] = React.useState('');
   const [gitRepositoryId, setGitRepositoryId] = React.useState('');
+  const [repairTaskOpen, setRepairTaskOpen] = React.useState(false);
+  const [repairTaskRole, setRepairTaskRole] = React.useState<
+    'frontend' | 'backend'
+  >('frontend');
+  const [repairTaskArtifactId, setRepairTaskArtifactId] = React.useState('');
+  const [repairTaskParentId, setRepairTaskParentId] = React.useState('');
+  const [repairTaskInstruction, setRepairTaskInstruction] = React.useState('');
   const [workspaceCodingTask, setWorkspaceCodingTask] =
     React.useState<ProductionCodingTask | null>(null);
   const reviewRequestIds = React.useRef(new Map<string, string>());
+  const repairRequestIds = React.useRef(new Map<string, string>());
   const [workspaceCodingTaskPollingError, setWorkspaceCodingTaskPollingError] =
     React.useState('');
   const [workspaceCommand, setWorkspaceCommand] = React.useState('');
@@ -111,6 +119,10 @@ export function useWorkflowWorkspaceController({
       setGitRepositoryId('');
       setWorkspaceCodingTask(null);
       setWorkspaceCodingTaskPollingError('');
+      setRepairTaskOpen(false);
+      setRepairTaskParentId('');
+      setRepairTaskArtifactId('');
+      setRepairTaskInstruction('');
       return;
     }
     let active = true;
@@ -123,6 +135,10 @@ export function useWorkflowWorkspaceController({
     setGitRepositoryId('');
     setWorkspaceCodingTask(null);
     setWorkspaceCodingTaskPollingError('');
+    setRepairTaskOpen(false);
+    setRepairTaskParentId('');
+    setRepairTaskArtifactId('');
+    setRepairTaskInstruction('');
     getProductionWorkspaceStatus(workflow.threadId)
       .then((response) => {
         if (active) {
@@ -435,6 +451,94 @@ export function useWorkflowWorkspaceController({
       message.error(
         error instanceof Error ? error.message : 'Agent 开发任务失败',
       );
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  };
+
+  const openWorkspaceRepairTask = (input: {
+    parentTaskId: string;
+    artifactId: string;
+    role: 'frontend' | 'backend';
+    instruction: string;
+  }) => {
+    setRepairTaskParentId(input.parentTaskId);
+    setRepairTaskArtifactId(input.artifactId);
+    setRepairTaskRole(input.role);
+    setRepairTaskInstruction(input.instruction.slice(0, 4_000));
+    setRepairTaskOpen(true);
+  };
+
+  const submitWorkspaceRepairTask = async () => {
+    const instruction = repairTaskInstruction.trim();
+    if (!workflow || !repairTaskParentId || !repairTaskArtifactId || !instruction) {
+      message.error('请填写问题和修复要求');
+      return;
+    }
+    if (
+      workspaceStatusLoading ||
+      workspaceStatusLoadFailed ||
+      !workspaceStatus?.ready ||
+      workspaceStatus.artifactId !== repairTaskArtifactId
+    ) {
+      message.warning('当前工作区与问题产物不匹配，请重新加载工作区');
+      return;
+    }
+    setWorkspaceBusy(true);
+    setWorkspaceCodingTaskPollingError('');
+    setWorkspaceCommandResult(null);
+    const requestKey = JSON.stringify([
+      repairTaskParentId,
+      repairTaskArtifactId,
+      repairTaskRole,
+      instruction,
+    ]);
+    const requestId =
+      repairRequestIds.current.get(requestKey) ?? crypto.randomUUID();
+    repairRequestIds.current.set(requestKey, requestId);
+    try {
+      const response = await submitProductionWorkspaceCodingTask(
+        workflow.threadId,
+        {
+          artifactId: repairTaskArtifactId,
+          instruction,
+          requestId,
+          parentTaskId: repairTaskParentId,
+          role: repairTaskRole,
+          task: 'code',
+        },
+      );
+      const accepted = unwrapData<{
+        taskId: string;
+        runId: string | null;
+        status: ProductionCodingTaskStatus;
+      }>(response);
+      if (!accepted?.taskId) throw new Error('任务受理响应未返回 taskId');
+      setWorkspaceRole(repairTaskRole);
+      setWorkspaceCodingTask({
+        taskId: accepted.taskId,
+        runId: accepted.runId,
+        threadId: workflow.threadId,
+        status: accepted.status,
+        role: repairTaskRole,
+        taskType: 'code',
+        artifactId: repairTaskArtifactId,
+        parentTaskId: repairTaskParentId,
+        outputArtifactId: null,
+        parentRunId: null,
+        attempt: 0,
+        lastCompletedStep: 0,
+        summary: null,
+        error: null,
+        verification: null,
+        events: [],
+        updatedAt: new Date().toISOString(),
+      });
+      setRepairTaskOpen(false);
+      repairRequestIds.current.delete(requestKey);
+      message.success('修复任务已提交，完成后会自动运行代码验证');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '创建修复任务失败');
     } finally {
       setWorkspaceBusy(false);
     }
@@ -817,6 +921,14 @@ export function useWorkflowWorkspaceController({
     gitRepositoriesError,
     gitRepositoryId,
     setGitRepositoryId,
+    repairTaskOpen,
+    setRepairTaskOpen,
+    repairTaskRole,
+    repairTaskArtifactId,
+    repairTaskInstruction,
+    setRepairTaskInstruction,
+    openWorkspaceRepairTask,
+    submitWorkspaceRepairTask,
     workspaceCodingTask,
     workspaceCodingTaskActive,
     workspaceCodingTaskPollingError,

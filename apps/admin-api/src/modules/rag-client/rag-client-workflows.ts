@@ -1,5 +1,10 @@
 import { RagClientContentBase } from './rag-client-content';
-import { WORKSPACE_PREVIEW_TIMEOUT_MS } from './rag-client.constants';
+import {
+  PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+  WORKSPACE_PREVIEW_TIMEOUT_MS,
+} from './rag-client.constants';
+
+const WORKFLOW_START_TIMEOUT_MS = 60_000;
 
 export abstract class RagClientWorkflowBase extends RagClientContentBase {
   getProductionGitProviders() {
@@ -16,15 +21,22 @@ export abstract class RagClientWorkflowBase extends RagClientContentBase {
   }
 
   startProductionWorkflow(ownerUserId: string, body: unknown) {
-    return this.postJson<Record<string, unknown>>(
+    return this.request<Record<string, unknown>>(
       `/rag/admin/agent-ops/workflows${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
-      body
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      true,
+      WORKFLOW_START_TIMEOUT_MS,
     );
   }
 
   listProductionWorkflows(ownerUserId: string) {
     return this.getJson<Record<string, unknown>[]>(
-      `/rag/admin/agent-ops/workflows${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`
+      `/rag/admin/agent-ops/workflows${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
     );
   }
 
@@ -80,19 +92,22 @@ export abstract class RagClientWorkflowBase extends RagClientContentBase {
 
   getProductionWorkflow(threadId: string, ownerUserId: string) {
     return this.getJson<Record<string, unknown>>(
-      `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`
+      `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
     );
   }
 
   getProductionWorkflowCodingContext(threadId: string, ownerUserId: string) {
     return this.getJson<Record<string, unknown>>(
-      `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/coding-context${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`
+      `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/coding-context${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
     );
   }
 
   getProductionWorkflowArtifacts(threadId: string, ownerUserId: string) {
     return this.getJson<Record<string, unknown>[]>(
       `/rag/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/artifacts${this.toQueryString({ ownerUserId: this.mapAdminUserId(ownerUserId) })}`,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
     );
   }
 

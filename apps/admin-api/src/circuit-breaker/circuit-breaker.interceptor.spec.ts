@@ -10,6 +10,55 @@ describe('resolveRequestTimeoutMs', () => {
     ).toBe(110_000);
   });
 
+  it('allows production workflow creation to finish its long RAG request', () => {
+    expect(
+      resolveRequestTimeoutMs('/admin/agent-ops/workflows', {
+        method: 'POST',
+        path: '/api/admin/agent-ops/workflows',
+      }),
+    ).toBe(65_000);
+  });
+
+  it('allows production workflow, task, and event reads to finish their RAG requests', () => {
+    const paths = [
+      '/api/admin/agent-ops/workflows',
+      '/api/admin/agent-ops/workflows/thread-1',
+      '/api/admin/agent-ops/workflows/thread-1/artifacts',
+      '/api/admin/agent-ops/workflows/thread-1/coding-context',
+      '/api/admin/agent-ops/tasks',
+      '/api/admin/agent-ops/runtime-events',
+      '/api/admin/agent-ops/runtime-events/metrics',
+    ];
+
+    for (const path of paths) {
+      expect(resolveRequestTimeoutMs(path, { method: 'GET', path })).toBe(15_000);
+    }
+  });
+
+  it('keeps the Admin timeout above upstream budgets for artifact and coding-task reads', () => {
+    const paths = [
+      '/api/admin/agent-ops/workflows/thread-1/artifacts/artifact-1/preview',
+      '/api/admin/agent-ops/workflows/thread-1/artifacts/artifact-1/source',
+      '/api/admin/agent-ops/workflows/thread-1/artifacts/artifact-1/download',
+      '/api/admin/agent-ops/workflows/thread-1/workspace/coding-tasks/task-1',
+      '/api/admin/agent-ops/workflows/thread-1/workspace/coding-tasks/task-1/report/download',
+      '/api/admin/agent-ops/workflows/thread-1/workspace/coding-tasks/task-1/logs/download',
+    ];
+
+    for (const path of paths) {
+      expect(resolveRequestTimeoutMs(path, { method: 'GET', path })).toBe(35_000);
+    }
+  });
+
+  it('keeps unrelated Agent Ops reads on the default timeout', () => {
+    expect(
+      resolveRequestTimeoutMs('/api/admin/agent-ops/bad-cases', {
+        method: 'GET',
+        path: '/api/admin/agent-ops/bad-cases',
+      }),
+    ).toBe(5_000);
+  });
+
   it('gives ticketed previews the coordinated preview timeout', () => {
     expect(
       resolveRequestTimeoutMs(

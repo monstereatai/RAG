@@ -1,3 +1,5 @@
+import type { ProductionGitRepository } from './production-git-provider.service';
+
 export const WORKSPACE_ROOT = '/root/workspace';
 
 export const WORKSPACE_TTL_SECONDS = 6 * 60 * 60;
@@ -45,6 +47,8 @@ export interface WorkspaceRecord {
   threadId: string;
   sandboxId: string;
   artifactId: string;
+  role?: 'frontend' | 'backend' | 'qa';
+  repository?: ProductionGitRepository & { branch: string };
   createdAt: string;
   expiresAt: number;
   devServer: null | {

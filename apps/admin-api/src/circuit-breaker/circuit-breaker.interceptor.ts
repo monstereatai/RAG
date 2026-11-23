@@ -4,6 +4,9 @@ import { catchError, timeout, map } from 'rxjs/operators';
 import { CircuitBreakerService } from './circuit-breaker.service';
 
 const WORKSPACE_PREVIEW_TIMEOUT_MS = 90_000;
+const WORKFLOW_START_TIMEOUT_MS = 65_000;
+const PRODUCTION_WORKFLOW_READ_TIMEOUT_MS = 15_000;
+const PRODUCTION_ARTIFACT_OR_TASK_READ_TIMEOUT_MS = 35_000;
 
 type TimeoutRequest = {
   method?: string;
@@ -17,6 +20,28 @@ export function resolveRequestTimeoutMs(
   request: TimeoutRequest,
 ): number {
   const requestPath = request.path ?? request.originalUrl ?? '';
+  if (
+    request.method === 'POST' &&
+    /(?:^|\/)workflows\/?(?:\?.*)?$/.test(requestPath) &&
+    (path.includes('agent-ops') || requestPath.includes('/agent-ops/'))
+  ) {
+    return WORKFLOW_START_TIMEOUT_MS;
+  }
+  const agentOpsReadPath = [path, requestPath].find(candidate => candidate.includes('/agent-ops/'));
+  if (request.method === 'GET' && agentOpsReadPath) {
+    if (
+      /\/agent-ops\/workflows\/[^/?]+\/artifacts\/[^/?]+\/(?:preview|source|download)\/?$/.test(agentOpsReadPath) ||
+      /\/agent-ops\/workflows\/[^/?]+\/workspace\/coding-tasks\/[^/?]+(?:\/(?:report|logs)\/download)?\/?$/.test(agentOpsReadPath)
+    ) {
+      return PRODUCTION_ARTIFACT_OR_TASK_READ_TIMEOUT_MS;
+    }
+    if (
+      /\/agent-ops\/workflows(?:\/[^/?]+)?(?:\/(?:artifacts|coding-context))?\/?$/.test(agentOpsReadPath) ||
+      /\/agent-ops\/(?:tasks|runtime-events(?:\/metrics)?)\/?$/.test(agentOpsReadPath)
+    ) {
+      return PRODUCTION_WORKFLOW_READ_TIMEOUT_MS;
+    }
+  }
   if (request.method === 'GET' && path.includes('/documents/operations')) {
     return 110_000;
   }

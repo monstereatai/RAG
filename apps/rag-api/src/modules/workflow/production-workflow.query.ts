@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
@@ -127,7 +128,7 @@ export class ProductionWorkflowQuery {
       tenantId,
     );
     if (state.status !== 'completed') {
-      throw new Error(`workflow is not completed: ${state.status}`);
+      throw new ConflictException(`workflow is not completed: ${state.status}`);
     }
     const stages = state.selectedRoles
       .map((role) => state.results[role])
@@ -141,7 +142,7 @@ export class ProductionWorkflowQuery {
         ...state.selectedRoles.filter((role) => !state.results[role]),
         ...notReady.map((result) => result.role),
       ];
-      throw new Error(
+      throw new ConflictException(
         `workflow handoff is not accepted for export: ${[...new Set(roles)].join(', ')}`,
       );
     }
@@ -171,9 +172,14 @@ export class ProductionWorkflowQuery {
     };
   }
 
-  /** 管理端任务重跑前的租户边界校验；不新增任务表 owner 列，直接复用工作流状态 owner。 */
+  /** 校验 Thread 所有者；首个 Checkpoint 写入前，从本进程待定状态确认归属。 */
   async assertOwnedThread(threadId: string, userId: string): Promise<void> {
-    await this.context.state.getOwnedState(threadId, userId);
+    try {
+      await this.context.state.getOwnedState(threadId, userId);
+    } catch (error) {
+      const pending = this.context.pendingStates.get(threadId);
+      if (!pending || pending.userId !== userId) throw error;
+    }
   }
 
   /** 页面目录导出、项目 ZIP 和 MCP 共同消费的唯一交接契约。 */

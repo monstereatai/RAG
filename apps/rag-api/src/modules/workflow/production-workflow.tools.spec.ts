@@ -81,4 +81,28 @@ describe('ProductionWorkflowTools', () => {
       evidenceCount: 0,
     });
   });
+
+  it('keeps backend search focused on general API contracts', async () => {
+    const run = jest.fn().mockResolvedValue({
+      status: 'completed',
+      output: { retrieval: { chunks: [] } },
+    });
+    const service = new ProductionWorkflowTools(
+      { retrieveDetailed: jest.fn() } as never,
+      { decide: jest.fn().mockReturnValue({ allowed: true }) },
+      { run } as never,
+    );
+
+    await service.gather('backend', {
+      projectId: 'project-1',
+      brief: '实现报名表单接口',
+      userId: 'user-1',
+    });
+
+    const decision = run.mock.calls[0]?.[0].decide({});
+    expect(decision.input.focus).toBe(
+      '接口契约、参数校验、权限、数据一致性、幂等、错误处理和可观测性',
+    );
+    expect(decision.input.query).not.toContain('发奖');
+  });
 });

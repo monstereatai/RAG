@@ -38,6 +38,44 @@ describe('RagClientService', () => {
     expect(config.integration).toBe('http-api-contract');
   });
 
+  it('gives production workflow creation enough time for RAG startup', async () => {
+    const requestSpy = jest
+      .spyOn(service as any, 'request')
+      .mockResolvedValue({ available: true, status: 201, data: {} });
+    const body = { requestId: 'request-1', brief: 'Create a registration form' };
+
+    await service.startProductionWorkflow('42', body);
+
+    expect(requestSpy.mock.calls[0][0]).toContain('/rag/admin/agent-ops/workflows');
+    expect(requestSpy.mock.calls[0][1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    expect(requestSpy.mock.calls[0][3]).toBe(60_000);
+    requestSpy.mockRestore();
+  });
+
+  it('gives production workflow, task, and event reads a 12-second RAG budget', async () => {
+    const getJsonSpy = jest
+      .spyOn(service as any, 'getJson')
+      .mockResolvedValue({ available: true, status: 200, data: [] });
+
+    await service.listProductionWorkflows('42');
+    await service.getProductionWorkflow('thread-1', '42');
+    await service.getProductionWorkflowCodingContext('thread-1', '42');
+    await service.getProductionWorkflowArtifacts('thread-1', '42');
+    await service.listAgentTasks('thread-1', '42');
+    await service.listRuntimeEvents('thread-1');
+    await service.getRuntimeEventMetrics('thread-1');
+
+    expect(getJsonSpy.mock.calls).toHaveLength(7);
+    for (const [path, timeoutMs] of getJsonSpy.mock.calls) {
+      expect(path).toContain('/rag/admin/agent-ops/');
+      expect(timeoutMs).toBe(12_000);
+    }
+    getJsonSpy.mockRestore();
+  });
+
   describe('HTTP request', () => {
     let mockFetch: jest.Mock;
 

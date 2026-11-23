@@ -19,6 +19,7 @@ import {
 import type { ProductionRoleToolResult } from './production-workflow.tools';
 import { prepareProductionRoleInput } from './production-workflow.role-input';
 import type { ProductionWorkflowGraph } from './production-workflow.runtime';
+import { parseStructuredRoleResponse } from './production-workflow.structured-output';
 
 type RoleOutput = z.infer<typeof roleSchema>;
 
@@ -542,15 +543,19 @@ export class ProductionWorkflowExecution {
         const requestSignal = workflowSignal
           ? AbortSignal.any([workflowSignal, timeoutSignal])
           : timeoutSignal;
-        const output = await this.context.llmProvider.runWithSignal(
+        const response = await this.context.llmProvider.runWithSignal(
           requestSignal,
           () =>
             model
-              .withStructuredOutput(roleSchema, { method: 'jsonMode' })
+              .withStructuredOutput(roleSchema, {
+                method: 'functionCalling',
+                includeRaw: true,
+              })
               .invoke(messages, {
                 metadata: { promptVersion },
               }),
         );
+        const output = parseStructuredRoleResponse(response, role);
         this.context.state.assertLeaseOwned(state.threadId);
         toolResult.executions.push({
           tool: 'role_structured_llm',

@@ -82,6 +82,7 @@ export interface ProductionCodingTask {
   role?: 'frontend' | 'backend' | 'qa';
   taskType?: 'code' | 'verify';
   artifactId?: string;
+  parentTaskId?: string | null;
   parentRunId?: string | null;
   outputArtifactId?: string | null;
   status: ProductionCodingTaskStatus;

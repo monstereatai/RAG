@@ -102,6 +102,14 @@ export function renderWorkflowArtifacts(
     workspaceInstruction,
     setWorkspaceInstruction,
     pushWorkspaceBranch,
+    repairTaskOpen,
+    setRepairTaskOpen,
+    repairTaskRole,
+    repairTaskArtifactId,
+    repairTaskInstruction,
+    setRepairTaskInstruction,
+    openWorkspaceRepairTask,
+    submitWorkspaceRepairTask,
     workspaceCodingTask,
     workspaceCodingTaskActive,
     workspaceCodingTaskPollingError,
@@ -232,6 +240,13 @@ export function renderWorkflowArtifacts(
     Array.isArray(workspaceCodingTask.verification.checks)
       ? (workspaceCodingTask.verification as ProductionQAReport)
       : null;
+  const repairRole =
+    workspaceBoundTarget === 'nestjs-api' ||
+    (workspaceBoundTarget === 'git-repository' &&
+      (workspaceBoundRoles.includes('backend') ||
+        workspaceBoundRole === 'backend'))
+      ? 'backend'
+      : 'frontend';
   const codingVerification =
     workspaceCodingTask?.taskType !== 'verify' &&
     workspaceCodingTask?.verification &&
@@ -873,6 +888,9 @@ export function renderWorkflowArtifacts(
                 {workspaceCodingTask.parentRunId
                   ? ` · Parent Run ${workspaceCodingTask.parentRunId}`
                   : ''}
+                {workspaceCodingTask.parentTaskId
+                  ? ` · 来源任务 ${workspaceCodingTask.parentTaskId}`
+                  : ''}
                 {workspaceCodingTask.artifactId
                   ? ` · Artifact ${workspaceCodingTask.artifactId}`
                   : ''}
@@ -1004,6 +1022,49 @@ export function renderWorkflowArtifacts(
                       </ul>
                     </>
                   )}
+                  {workspaceRoleOptions.some(
+                    ({ value }) => value === 'frontend' || value === 'backend',
+                  ) &&
+                    (!qaReport.review ||
+                    qaReport.review.decision === 'approved') &&
+                    ['waiting_review', 'verification_failed', 'approved'].includes(
+                      workspaceCodingTask.status,
+                    ) && (
+                      <Button
+                        type="primary"
+                        icon={<CodeOutlined />}
+                        disabled={
+                          workspaceBusy ||
+                          workspaceCodingTaskActive ||
+                          !workspaceStatus?.ready
+                        }
+                        onClick={() =>
+                          openWorkspaceRepairTask({
+                            parentTaskId: workspaceCodingTask.taskId,
+                            artifactId: qaReport.artifactId,
+                            role: repairRole,
+                            instruction: [
+                              '请根据以下 QA 报告和人工测试反馈修复当前代码，并保留现有业务行为。',
+                              '',
+                              'QA 诊断：',
+                              qaReport.diagnosis,
+                              '',
+                              'QA 建议：',
+                              ...(qaReport.suggestedFixes.length > 0
+                                ? qaReport.suggestedFixes.map(
+                                    (fix) => `- ${fix}`,
+                                  )
+                                : ['- 暂无自动修复建议']),
+                              '',
+                              '人工测试发现的问题：',
+                              '请在此补充复现步骤、实际结果和预期结果。',
+                            ].join('\n'),
+                          })
+                        }
+                      >
+                        创建修复任务（{repairRole === 'backend' ? '后端' : '前端'}）
+                      </Button>
+                    )}
                   <Button
                     icon={<DownloadOutlined />}
                     disabled={!workspaceCodingTask.outputArtifactId}
@@ -1171,6 +1232,46 @@ export function renderWorkflowArtifacts(
                   )}
                 </div>
               )}
+              {!qaReport &&
+                workspaceCodingTask.taskType !== 'verify' &&
+                ['completed', 'failed', 'blocked', 'verification_failed', 'waiting_review'].includes(
+                  workspaceCodingTask.status,
+                ) && (
+                  <Button
+                    icon={<CodeOutlined />}
+                    disabled={
+                      workspaceBusy ||
+                      !workspaceStatus?.ready ||
+                      !workspaceCodingTask.artifactId
+                    }
+                    onClick={() =>
+                      openWorkspaceRepairTask({
+                        parentTaskId: workspaceCodingTask.taskId,
+                        artifactId: workspaceCodingTask.artifactId ?? '',
+                        role:
+                          workspaceCodingTask.role === 'backend'
+                            ? 'backend'
+                            : 'frontend',
+                        instruction: [
+                          '请在当前工作区继续修复上一任务的问题，结合以下结果定位并修改代码。',
+                          workspaceCodingTask.summary
+                            ? `上一任务摘要：${workspaceCodingTask.summary}`
+                            : '',
+                          workspaceCodingTask.error
+                            ? `任务错误：${workspaceCodingTask.error}`
+                            : '',
+                          '人工测试发现的问题：',
+                          '请补充复现步骤、实际结果和预期结果。',
+                        ]
+                          .filter(Boolean)
+                          .join('\n\n'),
+                      })
+                    }
+                    style={{ marginTop: 8 }}
+                  >
+                    继续修复 / 提交人工反馈
+                  </Button>
+                )}
               {codingOutputArtifact && (
                 <Button
                   icon={<DownloadOutlined />}
@@ -1380,6 +1481,34 @@ export function renderWorkflowArtifacts(
         >
           {sourceFiles[sourceFile] ?? ''}
         </pre>
+      </Modal>
+      <Modal
+        title="创建修复任务"
+        open={repairTaskOpen}
+        onCancel={() => setRepairTaskOpen(false)}
+        onOk={() => void submitWorkspaceRepairTask()}
+        okText="提交修复任务"
+        cancelText="取消"
+        confirmLoading={workspaceBusy}
+        okButtonProps={{ disabled: !repairTaskInstruction.trim() }}
+        destroyOnHidden
+      >
+        <p>
+          任务将交给当前代码产物对应的
+          {repairTaskRole === 'backend' ? '后端' : '前端'} Coding Agent，完成后自动运行适用的 lint、test 和 build 检查。
+        </p>
+        <div style={{ color: '#667085', marginBottom: 8 }}>
+          Artifact {repairTaskArtifactId}
+        </div>
+        <Input.TextArea
+          autoSize={{ minRows: 8, maxRows: 18 }}
+          maxLength={4000}
+          showCount
+          value={repairTaskInstruction}
+          onChange={(event) => setRepairTaskInstruction(event.target.value)}
+          placeholder="描述复现步骤、实际结果、预期结果和修复要求"
+          disabled={workspaceBusy}
+        />
       </Modal>
     </>
   );
