@@ -1,0 +1,21 @@
+{
+  "name": "RAG 产研工作流",
+  "name_zh": "RAG 产研工作流",
+  "name_en": "RAG Production Workflow",
+  "description": "Read approved production-workflow handoffs and their supporting evidence in coding agents.",
+  "description_zh": "在 AI 编码工具中读取已审批的产研工作流交接物及其引用证据。",
+  "description_en": "Read approved production-workflow handoffs and their supporting evidence in coding agents.",
+  "source": "rag-production-workflow",
+  "type": "mcp",
+  "auth_mode": "token",
+  "minWorkbuddyVersion": "4.23.0",
+  "version": "0.1.0",
+  "examples_zh": [
+    "查看最近完成的活动工作流，并读取 act10 的交接包",
+    "根据已审批的产研交接包实现当前仓库的前端需求"
+  ],
+  "examples_en": [
+    "List completed production workflows and read the handoff for act10.",
+    "Implement the frontend requirements in the approved production handoff in this repository."
+  ]
+}

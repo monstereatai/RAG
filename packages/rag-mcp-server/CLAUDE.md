@@ -25,6 +25,10 @@ packages/rag-mcp-server/
 │   ├── http-auth-context.ts
 │   └── http-server.ts
 ├── test/
+├── integrations/
+│   ├── README.md
+│   ├── workbuddy-local-mcp.json
+│   └── workbuddy/       # WorkBuddy Connector template and canonical cross-client Skill
 └── README.md
 ```
 
@@ -34,6 +38,7 @@ packages/rag-mcp-server/
 - `rag-api-client.ts` 统一处理 HTTP、鉴权、超时和响应解包。
 - `game-tools.ts` 只负责游戏活动/官网营销业务 prompt 编排。
 - `config.ts` 只读环境变量和 `rag-cli` 用户配置，不写配置文件。
+- `integrations/` 保存客户端接入说明、Connector 模板和可复制到 Codex / Claude Code / TRAE 的共享 Skill；不包含真实凭据或发布配置。
 
 ## 配置来源
 

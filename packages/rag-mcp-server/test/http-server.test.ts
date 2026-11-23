@@ -6,6 +6,7 @@ import test from 'node:test';
 
 test('stateless HTTP MCP serves requests after initialize with each caller bearer', async () => {
   const forwarded: string[] = [];
+  const handoffForwarded: string[] = [];
   const rag = createServer((request, response) => {
     const bearer = request.headers.authorization ?? '';
     response.setHeader('Content-Type', 'application/json');
@@ -15,6 +16,30 @@ test('stateless HTTP MCP serves requests after initialize with each caller beare
         return;
       }
       response.end(JSON.stringify({ data: { userId: bearer.slice(-1), tenantId: 'tenant-1' } }));
+      return;
+    }
+    if (request.url === '/api/v1/workflows/production') {
+      response.end(JSON.stringify({
+        code: 0,
+        data: [{
+          threadId: 'thread-1',
+          projectId: 'act10',
+          status: 'completed',
+          updatedAt: '2026-11-21T00:00:00.000Z',
+        }],
+      }));
+      return;
+    }
+    if (request.url === '/api/v1/workflows/production/thread-1/handoff') {
+      handoffForwarded.push(bearer);
+      response.end(JSON.stringify({
+        code: 0,
+        data: {
+          markdown: '# Approved handoff',
+          schemas: [],
+          citations: [],
+        },
+      }));
       return;
     }
     if (request.url === '/api/v1/rag/search') {
@@ -71,10 +96,23 @@ test('stateless HTTP MCP serves requests after initialize with each caller beare
     });
     const tools = await call('token-a', 2, 'tools/list', {});
     assert.match(tools, /rag_search/);
+    assert.match(tools, /rag_production_workflow_handoff/);
     assert.doesNotMatch(tools, /rag_workflow_run/);
+    assert.doesNotMatch(tools, /rag_production_workflow_approve/);
     await call('token-a', 3, 'tools/call', { name: 'rag_search', arguments: { query: 'a' } });
     await call('token-b', 4, 'tools/call', { name: 'rag_search', arguments: { query: 'b' } });
+    const handoffA = await call('token-a', 5, 'tools/call', {
+      name: 'rag_production_workflow_handoff',
+      arguments: { activityName: 'act10' },
+    });
+    const handoffB = await call('token-b', 6, 'tools/call', {
+      name: 'rag_production_workflow_handoff',
+      arguments: { activityName: 'act10' },
+    });
     assert.deepEqual(forwarded, ['Bearer token-a', 'Bearer token-b']);
+    assert.deepEqual(handoffForwarded, ['Bearer token-a', 'Bearer token-b'], handoffA + handoffB);
+    assert.match(handoffA, /Approved handoff/);
+    assert.match(handoffB, /Approved handoff/);
   } finally {
     if (child.exitCode === null) {
       child.kill('SIGKILL');

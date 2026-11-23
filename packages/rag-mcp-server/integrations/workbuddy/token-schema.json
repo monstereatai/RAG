@@ -1,0 +1,21 @@
+{
+  "title": "连接 RAG 产研工作流",
+  "description": "填写团队 HTTPS MCP 地址和你自己的 RAG API Token。Token 由 MCP 按当前调用者身份转发，并由 RAG 后端执行权限校验。",
+  "fields": [
+    {
+      "key": "RAG_MCP_URL",
+      "label": "MCP 服务地址",
+      "type": "text",
+      "required": true,
+      "placeholder": "https://mcp.example.com/mcp",
+      "description": "Streamable HTTP MCP 地址，必须使用 HTTPS。"
+    },
+    {
+      "key": "RAG_API_TOKEN",
+      "label": "个人 RAG API Token",
+      "type": "password",
+      "required": true,
+      "description": "在 RAG 管理后台为当前用户创建；不要使用团队共享 Token。"
+    }
+  ]
+}

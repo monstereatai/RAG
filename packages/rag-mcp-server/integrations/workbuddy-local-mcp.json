@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "rag-production-workflow": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "/absolute/path/to/RAG/packages/rag-mcp-server/dist/src/server.js"
+      ],
+      "env": {
+        "RAG_MCP_BASE_URL": "http://localhost:3000/api/v1"
+      }
+    }
+  }
+}

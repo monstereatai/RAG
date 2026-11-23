@@ -27,6 +27,7 @@
 - [Playway 组件清单](reference/playway-component-inventory.md)：项目业务模块使用的组件名称与组合信息。
 - [RAG CLI 与主项目的关系](cli-docs/README.md)：说明 CLI 在系统中的职责、边界，并链接到包内产品、架构、使用和进度文档。
 - [RAG 检索模块说明](../apps/rag-api/src/rag/retrieval/README.md)：检索实现的源码邻近说明。
+- [WorkBuddy REA 静态逆向记录](./WORKBUDDY_REVERSE_ENGINEERING.md)：记录 macOS WorkBuddy 定向静态分析的范围、证据、限制和对 DSH 任务中心的信息架构参考。
 
 ## 维护规则
 

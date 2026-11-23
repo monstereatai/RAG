@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "rag-production-workflow": {
+      "type": "streamableHttp",
+      "url": "${RAG_MCP_URL}",
+      "headers": {
+        "Authorization": "Bearer ${RAG_API_TOKEN}"
+      },
+      "disabledTools": [
+        "rag_health",
+        "rag_search",
+        "rag_context",
+        "rag_ask",
+        "rag_graph_query",
+        "rag_agent_domains",
+        "rag_production_workflow_context",
+        "rag_production_workflow_status",
+        "rag_document_governance_list",
+        "rag_document_governance_status",
+        "rag_document_task_status",
+        "rag_scheduled_analysis_jobs",
+        "rag_scheduled_analysis_executions",
+        "rag_game_plan",
+        "rag_game_checklist",
+        "rag_game_tracking",
+        "rag_game_region_check"
+      ],
+      "timeout": 30000
+    }
+  }
+}

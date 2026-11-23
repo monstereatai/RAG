@@ -18,6 +18,7 @@ export const HTTP_ALLOWED_TOOLS = new Set([
   'rag_graph_query',
   'rag_agent_domains',
   'rag_production_workflow_context',
+  'rag_production_workflow_handoff',
   'rag_production_workflow_activities',
   'rag_production_workflow_status',
   'rag_document_governance_list',
@@ -181,7 +182,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
     {
       title: 'Export production workflow AI Coding handoff',
       description:
-        'Export a completed production workflow as one AI Coding handoff package: Markdown deliverables, low-code Schemas and the RAG evidence citations that support them. The returned content is designed for Codex, Claude and Cursor to save directly into a repository.',
+        'Export a completed production workflow as one AI Coding handoff package: Markdown deliverables, low-code Schemas and the RAG evidence citations that support them. Use it with Codex, Claude Code, TRAE or WorkBuddy to implement approved work in the current repository.',
       inputSchema: {
         activityName: z.string().min(1).describe('Activity or project name, for example act10.'),
       },
