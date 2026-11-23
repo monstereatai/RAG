@@ -101,7 +101,9 @@ export function parseStructuredRoleResponse(
   currentRole: ProductionRole,
 ): RoleOutput {
   if (response.parsed !== null && response.parsed !== undefined) {
-    return roleSchema.parse(response.parsed);
+    return roleSchema.parse(
+      normalizeDescriptionArrays(response.parsed, currentRole),
+    );
   }
 
   const toolArguments =

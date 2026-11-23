@@ -13,6 +13,7 @@ import { getPromptVersion } from '../../rag/prompts/prompt-registry';
 import {
   ProductionPreviousRoleContext,
   ROLE_LLM_TIMEOUT_MS,
+  roleModelSchema,
   roleSchema,
   ROLE_LLM_RETRY_BACKOFF_MS,
 } from './production-workflow.shared';
@@ -547,7 +548,7 @@ export class ProductionWorkflowExecution {
           requestSignal,
           () =>
             model
-              .withStructuredOutput(roleSchema, {
+              .withStructuredOutput(roleModelSchema, {
                 method: 'functionCalling',
                 includeRaw: true,
               })

@@ -2,6 +2,7 @@ import {
   parseStructuredRoleFallback,
   parseStructuredRoleResponse,
 } from './production-workflow.structured-output';
+import { roleModelSchema, roleSchema } from './production-workflow.shared';
 
 const validRoleOutput = {
   summary: '后端契约审查结论',
@@ -129,6 +130,37 @@ describe('parseStructuredRoleFallback', () => {
 });
 
 describe('parseStructuredRoleResponse', () => {
+  it('accepts string rule/check items from the model, normalizes, then applies the strict schema', () => {
+    const modelOutput = roleModelSchema.parse({
+      ...validRoleOutput,
+      lowCodeSchemas: [
+        {
+          schemaVersion: 1,
+          role: 'backend',
+          kind: 'apiSchema',
+          title: '接口契约',
+          rules: ['调用接口必须携带活动 id'],
+          checks: ['重复提交保持幂等'],
+        },
+      ],
+    });
+
+    expect(() => roleSchema.parse(modelOutput)).toThrow();
+
+    const output = parseStructuredRoleResponse(
+      { parsed: modelOutput, raw: { text: '' } },
+      'backend',
+    );
+
+    expect(output.lowCodeSchemas?.[0].rules).toEqual([
+      { description: '调用接口必须携带活动 id' },
+    ]);
+    expect(output.lowCodeSchemas?.[0].checks).toEqual([
+      { description: '重复提交保持幂等' },
+    ]);
+    expect(() => roleSchema.parse(output)).not.toThrow();
+  });
+
   it('uses tool call args when structured parsing returned null and content is empty', () => {
     const output = parseStructuredRoleResponse(
       {

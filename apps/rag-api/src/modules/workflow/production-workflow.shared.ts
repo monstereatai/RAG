@@ -44,6 +44,35 @@ export interface ProductionWorkflowDependencies {
   configService?: ConfigService;
 }
 
+const lowCodeSchema = z.object({
+  schemaVersion: z.literal(1),
+  role: z.enum(PRODUCTION_ROLES),
+  kind: z.enum([
+    'pageSchema',
+    'apiSchema',
+    'trackingSchema',
+    'validationSchema',
+    'acceptanceSchema',
+  ]),
+  title: z.string().min(1).max(256),
+  source: z.enum(['llm', 'fallback']).optional(),
+  components: z.array(z.record(z.string(), z.unknown())).optional(),
+  apis: z.array(z.record(z.string(), z.unknown())).optional(),
+  events: z.array(z.record(z.string(), z.unknown())).optional(),
+  rules: z.array(z.record(z.string(), z.unknown())).optional(),
+  checks: z.array(z.record(z.string(), z.unknown())).optional(),
+  notes: z.array(z.string().max(500)).optional(),
+});
+
+const lowCodeSchemaForModel = lowCodeSchema.extend({
+  rules: z
+    .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
+    .optional(),
+  checks: z
+    .array(z.union([z.string(), z.record(z.string(), z.unknown())]))
+    .optional(),
+});
+
 export const roleSchema = z.object({
   summary: z.string().min(1).max(4_000),
   deliverables: z
@@ -69,30 +98,12 @@ export const roleSchema = z.object({
   downstreamRisks: z.array(z.string().min(1)).max(12),
   riskLevel: z.enum(['low', 'medium', 'high']),
   readyForApproval: z.boolean(),
-  lowCodeSchemas: z
-    .array(
-      z.object({
-        schemaVersion: z.literal(1),
-        role: z.enum(PRODUCTION_ROLES),
-        kind: z.enum([
-          'pageSchema',
-          'apiSchema',
-          'trackingSchema',
-          'validationSchema',
-          'acceptanceSchema',
-        ]),
-        title: z.string().min(1).max(256),
-        source: z.enum(['llm', 'fallback']).optional(),
-        components: z.array(z.record(z.string(), z.unknown())).optional(),
-        apis: z.array(z.record(z.string(), z.unknown())).optional(),
-        events: z.array(z.record(z.string(), z.unknown())).optional(),
-        rules: z.array(z.record(z.string(), z.unknown())).optional(),
-        checks: z.array(z.record(z.string(), z.unknown())).optional(),
-        notes: z.array(z.string().max(500)).optional(),
-      }),
-    )
-    .max(8)
-    .optional(),
+  lowCodeSchemas: z.array(lowCodeSchema).max(8).optional(),
+});
+
+/** Accepts ordinary language descriptions for rules/checks from model output. */
+export const roleModelSchema = roleSchema.extend({
+  lowCodeSchemas: z.array(lowCodeSchemaForModel).max(8).optional(),
 });
 
 export const WORKFLOW_INPUT_SAFETY_RATIO = 0.1;
