@@ -13,6 +13,71 @@ import type {
 } from './production-workflow.dto';
 
 export const PRODUCTION_WORKFLOW_QUEUE = 'production-workflow';
+const DEFAULT_RETRY_DELAY_MS = 2_000;
+const RATE_LIMIT_RETRY_DELAY_MS = 30_000;
+const MAX_RATE_LIMIT_RETRY_DELAY_MS = 5 * 60_000;
+
+function getRateLimitRetryDelay(
+  error: unknown,
+  attemptsMade: number,
+  seen = new Set<object>(),
+): number | undefined {
+  if (!error || typeof error !== 'object' || seen.has(error)) return undefined;
+  seen.add(error);
+  const record = error as Record<string, unknown>;
+  const response =
+    record.response && typeof record.response === 'object'
+      ? (record.response as Record<string, unknown>)
+      : undefined;
+  const status = Number(record.status ?? record.statusCode ?? response?.status);
+  if (status === 429) {
+    const headers = record.headers ?? response?.headers;
+    let retryAfter: string | null | undefined;
+    if (
+      headers &&
+      typeof headers === 'object' &&
+      'get' in headers &&
+      typeof (headers as { get?: unknown }).get === 'function'
+    ) {
+      retryAfter = (headers as { get(name: string): string | null }).get(
+        'retry-after',
+      );
+    } else if (headers && typeof headers === 'object') {
+      const entry = Object.entries(headers as Record<string, unknown>).find(
+        ([name]) => name.toLowerCase() === 'retry-after',
+      );
+      retryAfter = typeof entry?.[1] === 'string' ? entry[1] : undefined;
+    }
+    const seconds = retryAfter?.trim() ? Number(retryAfter) : Number.NaN;
+    const retryAt = retryAfter ? Date.parse(retryAfter) : Number.NaN;
+    const requestedDelay = Number.isFinite(seconds)
+      ? seconds * 1_000
+      : Number.isFinite(retryAt)
+        ? retryAt - Date.now()
+        : undefined;
+    const fallbackDelay = Math.min(
+      RATE_LIMIT_RETRY_DELAY_MS * 2 ** Math.max(0, attemptsMade - 1),
+      MAX_RATE_LIMIT_RETRY_DELAY_MS,
+    );
+    return Math.min(
+      MAX_RATE_LIMIT_RETRY_DELAY_MS,
+      Math.max(1_000, requestedDelay ?? fallbackDelay),
+    );
+  }
+  return getRateLimitRetryDelay(record.cause, attemptsMade, seen);
+}
+
+export function productionWorkflowBackoff(
+  attemptsMade: number,
+  type = 'production-workflow',
+  error?: Error,
+): number {
+  if (type !== 'production-workflow') return -1;
+  return (
+    getRateLimitRetryDelay(error, attemptsMade) ??
+    DEFAULT_RETRY_DELAY_MS * 2 ** Math.max(0, attemptsMade - 1)
+  );
+}
 
 export type ProductionWorkflowJob =
   | {
@@ -108,7 +173,10 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
       connection,
       defaultJobOptions: {
         attempts: 3,
-        backoff: { type: 'exponential', delay: 2_000 },
+        backoff: {
+          type: 'production-workflow',
+          delay: DEFAULT_RETRY_DELAY_MS,
+        },
         removeOnComplete: { age: 86_400 },
         removeOnFail: { age: failedRetentionSeconds },
       },
@@ -149,7 +217,11 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
           throw error;
         }
       },
-      { connection, concurrency: workerPolicy.concurrency },
+      {
+        connection,
+        concurrency: workerPolicy.concurrency,
+        settings: { backoffStrategy: productionWorkflowBackoff },
+      },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.error(

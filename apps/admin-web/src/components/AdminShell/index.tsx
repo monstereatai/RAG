@@ -1,8 +1,8 @@
 import {
   ApartmentOutlined,
   AuditOutlined,
-  BranchesOutlined,
   BellOutlined,
+  BranchesOutlined,
   CheckOutlined,
   ClockCircleOutlined,
   CommentOutlined,
@@ -16,6 +16,7 @@ import {
   LockOutlined,
   MenuFoldOutlined,
   MenuOutlined,
+  MenuUnfoldOutlined,
   NodeIndexOutlined,
   PieChartOutlined,
   ReloadOutlined,
@@ -32,14 +33,14 @@ import {
   Button,
   Dropdown,
   Empty,
+  message,
   Popover,
   Space,
   Tag,
   Tooltip,
-  message,
 } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
 import type React from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   getNotifications,
   markAllAsRead,
@@ -60,7 +61,7 @@ const mainNav = [
   { label: '文档管理', path: '/documents' },
   { label: '智能搜索', path: '/search-ops' },
   { label: 'AI智能问答', path: '/qa-ops' },
-  { label: 'Agent运营', path: '/agent-ops' },
+  { label: '产研中台', path: '/agent-ops' },
   { label: '知识图谱', path: '/graph-ops' },
   { label: '个人中心', path: '/account/center' },
   { label: '系统管理', path: '/system/users' },
@@ -265,15 +266,18 @@ function NotificationBell() {
       trigger="click"
       onOpenChange={handleOpenChange}
     >
-      <Button
-        aria-label="打开消息中心"
-        className="rag-admin-bell-btn"
-        type="text"
-      >
-        <Badge count={unread} size="small">
-          <BellOutlined className="rag-admin-bell" />
-        </Badge>
-      </Button>
+      <Tooltip title="打开消息中心">
+        <Button
+          aria-label="打开消息中心"
+          aria-haspopup="dialog"
+          className="rag-admin-bell-btn"
+          type="text"
+        >
+          <Badge count={unread} size="small">
+            <BellOutlined className="rag-admin-bell" />
+          </Badge>
+        </Button>
+      </Tooltip>
     </Popover>
   );
 }
@@ -527,9 +531,10 @@ export function AdminShell({
           <span className="rag-admin-logo" />
           <span>企业智能知识库系统</span>
         </Link>
-        <nav className="rag-admin-main-nav">
+        <nav aria-label="主导航" className="rag-admin-main-nav">
           {mainNav.map((item) => (
             <Link
+              aria-current={item.path === activePath ? 'page' : undefined}
               className={item.path === activePath ? 'active' : ''}
               key={item.path}
               to={item.path}
@@ -539,6 +544,27 @@ export function AdminShell({
           ))}
         </nav>
         <div className="rag-admin-userbar">
+          <Tooltip title="打开主导航">
+            <Dropdown
+              menu={{
+                items: mainNav.map((item) => ({
+                  key: item.path,
+                  label: item.label,
+                })),
+                onClick: ({ key }) => history.push(key),
+              }}
+              placement="bottomRight"
+              trigger={['click']}
+            >
+              <Button
+                aria-label="打开主导航"
+                aria-haspopup="menu"
+                className="rag-admin-mobile-nav-btn"
+                icon={<MenuOutlined />}
+                type="text"
+              />
+            </Dropdown>
+          </Tooltip>
           <NotificationBell />
           <Dropdown
             menu={{
@@ -550,12 +576,19 @@ export function AdminShell({
               },
             }}
           >
-            <Space className="rag-admin-avatar">
-              <Avatar src={currentUser?.avatar} icon={<UserOutlined />} />
-              <span>
-                {currentUser?.name ?? currentUser?.username ?? '管理员'}
-              </span>
-            </Space>
+            <Button
+              aria-label="打开用户菜单"
+              aria-haspopup="menu"
+              className="rag-admin-avatar"
+              type="text"
+            >
+              <Space>
+                <Avatar src={currentUser?.avatar} icon={<UserOutlined />} />
+                <span>
+                  {currentUser?.name ?? currentUser?.username ?? '管理员'}
+                </span>
+              </Space>
+            </Button>
           </Dropdown>
         </div>
       </header>
@@ -578,16 +611,27 @@ export function ModulePage({
   /** 可选：点击侧边栏项时的回调（无 path 的项靠它切换视图；有 path 的项在导航外额外触发） */
   onNavChange?: (key: string) => void;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+
   return (
-    <div className="rag-module-page">
+    <div
+      className={`rag-module-page${collapsed ? ' rag-module-page-collapsed' : ''}`}
+    >
       <aside className="rag-module-side">
-        <h2>{title}</h2>
-        <div className="rag-module-side-list">
+        {!collapsed && <h2>{title}</h2>}
+        <nav
+          aria-label={`${typeof title === 'string' ? title : '模块'}导航`}
+          className="rag-module-side-list"
+          id="rag-module-navigation"
+        >
           {navItems.map((item) => {
+            if (!item.path && !onNavChange) return null;
             const content = (
               <>
                 {item.icon}
-                <span>{item.label}</span>
+                <span className={collapsed ? 'rag-sr-only' : undefined}>
+                  {item.label}
+                </span>
               </>
             );
             const className = item.key === activeKey ? 'active' : '';
@@ -596,8 +640,11 @@ export function ModulePage({
               : undefined;
             return item.path ? (
               <Link
+                aria-current={item.key === activeKey ? 'page' : undefined}
+                aria-label={collapsed ? item.label : undefined}
                 className={className}
                 key={item.key}
+                title={collapsed ? item.label : undefined}
                 to={item.path}
                 onClick={handleNav}
               >
@@ -605,8 +652,11 @@ export function ModulePage({
               </Link>
             ) : (
               <button
+                aria-label={collapsed ? item.label : undefined}
+                aria-pressed={item.key === activeKey}
                 className={className}
                 key={item.key}
+                title={collapsed ? item.label : undefined}
                 type="button"
                 onClick={handleNav}
               >
@@ -614,14 +664,22 @@ export function ModulePage({
               </button>
             );
           })}
-        </div>
-        <Button
-          className="rag-collapse-btn"
-          icon={<MenuFoldOutlined />}
-          type="text"
-        >
-          收起菜单
-        </Button>
+        </nav>
+        <Tooltip title={collapsed ? '展开模块菜单' : '收起模块菜单'}>
+          <Button
+            className="rag-collapse-btn"
+            aria-controls="rag-module-navigation"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? '展开模块菜单' : '收起模块菜单'}
+            icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+            type="text"
+            onClick={() => setCollapsed((current) => !current)}
+          >
+            <span className={collapsed ? 'rag-sr-only' : undefined}>
+              {collapsed ? '展开菜单' : '收起菜单'}
+            </span>
+          </Button>
+        </Tooltip>
       </aside>
       <section className="rag-module-content">{children}</section>
     </div>

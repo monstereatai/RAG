@@ -49,6 +49,7 @@ export class QaOpsController {
       file,
       this.getUserId(req),
       threadId,
+      this.requireTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -64,6 +65,7 @@ export class QaOpsController {
     const result = await this.ragClient.listQaConversationAttachments(
       this.getUserId(req),
       threadId,
+      this.requireTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapList(result.data), available: result.available };
@@ -79,6 +81,7 @@ export class QaOpsController {
     const result = await this.ragClient.deleteQaConversationAttachments(
       this.getUserId(req),
       threadId,
+      this.requireTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -96,6 +99,7 @@ export class QaOpsController {
       attachmentId,
       this.getUserId(req),
       threadId,
+      this.requireTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -199,6 +203,36 @@ export class QaOpsController {
     };
   }
 
+  @Get("conversations/messages/search")
+  @RequirePermission("admin:qa-ops:read")
+  async searchConversationMessages(
+    @Query("q") query: string,
+    @Query("limit") limit: string | undefined,
+    @Req() req: Request,
+  ) {
+    const normalizedQuery = query?.trim() ?? "";
+    if (!normalizedQuery || normalizedQuery.length > 200) {
+      throw new HttpException(
+        "Search query must be between 1 and 200 characters.",
+        400,
+      );
+    }
+    let parsedLimit = 20;
+    if (limit !== undefined) {
+      parsedLimit = Number(limit);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+        throw new HttpException("limit must be a positive integer.", 400);
+      }
+    }
+    const result = await this.ragClient.searchConversationMessages(
+      this.getUserId(req),
+      normalizedQuery,
+      Math.min(parsedLimit, 50),
+    );
+    this.requireAvailable(result);
+    return { data: this.unwrapList(result.data) };
+  }
+
   @Get("role-presets")
   @ApiOperation({ summary: "AI 问答岗位预设目录" })
   @RequirePermission("admin:qa-ops:read")
@@ -212,6 +246,29 @@ export class QaOpsController {
   @RequirePermission("admin:qa-ops:read")
   async getConversation(@Param("threadId") threadId: string, @Req() req: Request) {
     const result = await this.ragClient.getConversation(threadId, this.getUserId(req));
+    this.requireAvailable(result);
+    return { data: this.unwrapObject(result.data) };
+  }
+
+  @Patch("conversations/:threadId/title")
+  @RequirePermission("admin:qa-ops:write")
+  async renameConversation(
+    @Param("threadId") threadId: string,
+    @Body() body: { title?: unknown },
+    @Req() req: Request,
+  ) {
+    const title = typeof body?.title === "string" ? body.title.trim() : "";
+    if (!title || title.length > 100) {
+      throw new HttpException(
+        "Conversation title must be between 1 and 100 characters.",
+        400,
+      );
+    }
+    const result = await this.ragClient.renameConversation(
+      threadId,
+      this.getUserId(req),
+      title,
+    );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data) };
   }
@@ -235,9 +292,13 @@ export class QaOpsController {
 
   @Delete("conversations/:threadId")
   @ApiOperation({ summary: "删除会话" })
-  @RequirePermission("admin:qa-ops:read")
+  @RequirePermission("admin:qa-ops:write")
   async deleteConversation(@Param("threadId") threadId: string, @Req() req: Request) {
-    await this.ragClient.deleteConversation(threadId, this.getUserId(req));
+    const result = await this.ragClient.deleteConversation(
+      threadId,
+      this.getUserId(req),
+    );
+    this.requireAvailable(result);
     return { success: true };
   }
 
@@ -427,6 +488,14 @@ export class QaOpsController {
       throw new UnauthorizedException('authenticated user is required');
     }
     return String(id).trim();
+  }
+
+  private requireTenantId(req: Request) {
+    const tenantId = (req as Request & { user?: { tenantId?: string } }).user?.tenantId;
+    if (typeof tenantId !== "string" || !tenantId.trim()) {
+      throw new UnauthorizedException("authenticated tenant is required");
+    }
+    return tenantId.trim();
   }
 
   private requireAvailable(result: { available: boolean; status: number | null; error?: string }) {

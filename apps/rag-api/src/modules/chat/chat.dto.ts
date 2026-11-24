@@ -68,7 +68,7 @@ export class ChatDto {
   @IsIn(['simple', 'agentic', 'auto'])
   mode?: ChatMode;
 
-  /** 岗位预设角色，默认 business-owner */
+  /** 可选岗位预设；未指定时使用普通问答 */
   @IsOptional()
   @IsString()
   rolePresetId?: string;

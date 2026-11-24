@@ -78,12 +78,12 @@ export function AgentOpsView(controller: AgentOpsController) {
                         : 'workspace'
       }
       navItems={agentOpsNav}
-      title="Agent 运营"
+      title="产研中台"
     >
       <div className="agent-ops-page">
         <header>
-          <h2>Agent 运行与质量控制</h2>
-          <p>审批长流程、回灌已审核 Bad Case、执行单案例评测并查看调用轨迹。</p>
+          <h2>产研运工作台</h2>
+          <p>在这里创建和推进产研运工作流，并管理 Agent 运行、质量与交付。</p>
         </header>
         <Tabs
           activeKey={

@@ -60,7 +60,11 @@ function ownerKey(userId: string) {
   return createHash('sha256').update(userId).digest('hex').slice(0, 24);
 }
 
-function createService(redis: MemoryRedis, queryVector = [1, 0, 0]) {
+function createService(
+  redis: MemoryRedis,
+  queryVector = [1, 0, 0],
+  vision: Record<string, unknown> = {},
+) {
   const embedding = {
     embedDocuments: jest.fn().mockResolvedValue([[1, 0, 0]]),
     embedQuery: jest.fn().mockResolvedValue(queryVector),
@@ -68,7 +72,7 @@ function createService(redis: MemoryRedis, queryVector = [1, 0, 0]) {
   const metrics = { observeAttachmentRetrievalHits: jest.fn() };
   const service = new ConversationAttachmentService(
     redis as never,
-    {} as never,
+    vision as never,
     embedding as never,
     metrics as never,
   );
@@ -104,6 +108,27 @@ function addV1(
 }
 
 describe('ConversationAttachmentService', () => {
+  it('accepts plain text attachments and returns the parsed text', async () => {
+    const redis = new MemoryRedis();
+    const { service } = createService(redis);
+
+    const uploaded = await service.upload(
+      {
+        originalname: 'notes.txt',
+        mimetype: 'text/plain',
+        size: 19,
+        buffer: Buffer.from('plain text content'),
+      } as Express.Multer.File,
+      'user-1',
+      'thread-1',
+    );
+
+    expect(uploaded.filename).toBe('notes.txt');
+    expect(uploaded.mimeType).toBe('text/plain');
+    expect(uploaded.content).toBe('plain text content');
+    expect(uploaded.contentSource).toBe('parsed-content');
+  });
+
   it('stores v2 chunks with compact Float32 base64 vectors', async () => {
     const redis = new MemoryRedis();
     const { service } = createService(redis);
@@ -131,6 +156,8 @@ describe('ConversationAttachmentService', () => {
       Buffer.from(new Float32Array([1, 0, 0]).buffer).toString('base64'),
     );
     expect(stored.chunks?.[0]?.vector).toBeUndefined();
+    expect(uploaded.contentSource).toBe('parsed-content');
+    expect(uploaded.mimeType).toBe('text/markdown');
 
     const result = await service.retrieve(
       'user-1',
@@ -217,6 +244,99 @@ describe('ConversationAttachmentService', () => {
     );
 
     expect(result).toEqual({ content: '', evidence: [] });
+  });
+
+  it('scopes parsed attachment data to its owner and thread', async () => {
+    const redis = new MemoryRedis();
+    const { service } = createService(redis);
+    const uploaded = await service.upload(
+      {
+        originalname: 'private.md',
+        mimetype: 'text/markdown',
+        size: 7,
+        buffer: Buffer.from('private'),
+      } as Express.Multer.File,
+      'user-1',
+      'thread-1',
+    );
+
+    await expect(service.list('user-2', 'thread-1')).resolves.toEqual([]);
+    await expect(
+      service.retrieve(
+        'user-2',
+        'thread-1',
+        [uploaded.id],
+        originalQuery('private'),
+      ),
+    ).rejects.toThrow('不属于当前会话');
+  });
+
+  it('validates image bytes and uses the extension-derived MIME type', async () => {
+    const redis = new MemoryRedis();
+    const vision = {
+      getCapabilities: () => ({ ocr: true, imageUnderstanding: false }),
+      ocr: jest.fn().mockResolvedValue({ text: '识别内容' }),
+    };
+    const { service } = createService(redis, [1, 0, 0], vision);
+    const buffer = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00,
+    ]);
+
+    await expect(
+      service.upload(
+        {
+          originalname: 'spoofed.png',
+          mimetype: 'image/png',
+          size: 5,
+          buffer: Buffer.from('not an image'),
+        } as Express.Multer.File,
+        'user-1',
+        'thread-1',
+      ),
+    ).rejects.toThrow();
+    expect(vision.ocr).not.toHaveBeenCalled();
+
+    const uploaded = await service.upload(
+      {
+        originalname: 'receipt.png',
+        mimetype: 'text/html',
+        size: buffer.length,
+        buffer,
+      } as Express.Multer.File,
+      'user-1',
+      'thread-1',
+    );
+
+    expect(vision.ocr).toHaveBeenCalledWith(buffer, 'image/png');
+    expect(uploaded.mimeType).toBe('image/png');
+    expect(uploaded.content).toContain('识别内容');
+    expect(uploaded.contentSource).toBe('parsed-content');
+  });
+
+  it('does not expose provider error details when image parsing fails', async () => {
+    const redis = new MemoryRedis();
+    const vision = {
+      getCapabilities: () => ({ ocr: true, imageUnderstanding: false }),
+      ocr: jest.fn().mockRejectedValue(new Error('private upstream detail')),
+    };
+    const { service } = createService(redis, [1, 0, 0], vision);
+    const buffer = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+
+    await expect(
+      service.upload(
+        {
+          originalname: 'receipt.png',
+          mimetype: 'image/png',
+          size: buffer.length,
+          buffer,
+        } as Express.Multer.File,
+        'user-1',
+        'thread-1',
+      ),
+    ).rejects.toThrow('图片解析失败，请确认文件有效或稍后重试');
   });
 
   it('ignores low-similarity vector matches without lexical overlap', async () => {

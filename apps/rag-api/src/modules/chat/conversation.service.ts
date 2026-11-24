@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -15,6 +16,7 @@ import { MemoryService } from '../memory/memory.service';
 import { ConversationEmbeddingService } from './conversation-embedding.service';
 import { DomainEventsService } from '../domain-events/domain-events.service';
 import { DomainEventOutboxEntity } from '../../providers/db/entities/domain-event-outbox.entity';
+import { ConversationAttachmentService } from '../agui/conversation-attachment.service';
 
 export interface ConversationMessage {
   role: 'human' | 'ai';
@@ -67,6 +69,37 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface ConversationMessageSearchResult {
+  threadId: string;
+  title: string;
+  messageIndex: number;
+  role: 'human' | 'ai';
+  createdAt: string;
+  updatedAt: string;
+  snippet: string;
+}
+
+const CONVERSATION_SEARCH_SNIPPET_LENGTH = 180;
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, '!$&');
+}
+
+function createSearchSnippet(content: string, query: string): string {
+  const matchIndex = content.toLowerCase().indexOf(query.toLowerCase());
+  const start = Math.max(
+    0,
+    matchIndex - Math.floor(CONVERSATION_SEARCH_SNIPPET_LENGTH / 3),
+  );
+  const end = Math.min(
+    content.length,
+    start + CONVERSATION_SEARCH_SNIPPET_LENGTH,
+  );
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < content.length ? '…' : '';
+  return `${prefix}${content.slice(start, end)}${suffix}`;
+}
+
 /**
  * 对话历史管理服务
  *
@@ -86,6 +119,7 @@ export class ConversationService {
     private readonly memoryService: MemoryService,
     private readonly conversationEmbedding: ConversationEmbeddingService,
     private readonly domainEvents: DomainEventsService,
+    private readonly conversationAttachments: ConversationAttachmentService,
   ) {
     this.domainEvents.registerInternalHandler(
       CONVERSATION_DELETED_EVENT,
@@ -183,7 +217,7 @@ export class ConversationService {
         conversationId: threadId,
         ...(tenantId?.trim() ? { tenantId: tenantId.trim() } : {}),
       },
-      order: { createdAt: 'ASC' },
+      order: { createdAt: 'ASC', id: 'ASC' },
     });
 
     const conversation: Conversation = {
@@ -489,6 +523,163 @@ export class ConversationService {
     });
   }
 
+  async searchMessages(
+    query: string,
+    userId: string,
+    tenantId: string,
+    limit = 20,
+  ): Promise<ConversationMessageSearchResult[]> {
+    const normalizedQuery = query.trim();
+    if (!normalizedQuery || normalizedQuery.length > 200) {
+      throw new BadRequestException(
+        'Search query must be between 1 and 200 characters.',
+      );
+    }
+    const safeLimit = Math.min(
+      Math.max(Math.floor(Number.isFinite(limit) ? limit : 20), 1),
+      50,
+    );
+    const rankedMessages = this.messageRepo
+      .createQueryBuilder('message')
+      .innerJoin(
+        ConversationEntity,
+        'conversation',
+        'conversation.id = message.conversationId',
+      )
+      .select('message.id', 'message_id')
+      .addSelect('message.conversationId', 'thread_id')
+      .addSelect('conversation.title', 'title')
+      .addSelect('message.role', 'role')
+      .addSelect('message.content', 'content')
+      .addSelect('message.createdAt', 'created_at')
+      .addSelect(
+        'COALESCE(MAX(message.createdAt) OVER (PARTITION BY message.conversationId), conversation.createdAt)',
+        'updated_at',
+      )
+      .addSelect(
+        'ROW_NUMBER() OVER (PARTITION BY message.conversationId ORDER BY message.createdAt ASC, message.id ASC)',
+        'message_index',
+      )
+      .where('conversation.userId = :userId', { userId })
+      .andWhere('conversation.tenantId = :tenantId', { tenantId })
+      .andWhere('message.tenantId = :tenantId', { tenantId })
+      .andWhere('message.role IN (:...roles)', { roles: ['human', 'ai'] });
+
+    const rows = await this.messageRepo.manager
+      .createQueryBuilder()
+      .select('ranked.thread_id', 'thread_id')
+      .addSelect('ranked.title', 'title')
+      .addSelect('ranked.message_index', 'message_index')
+      .addSelect('ranked.role', 'role')
+      .addSelect('ranked.content', 'content')
+      .addSelect('ranked.created_at', 'created_at')
+      .addSelect('ranked.updated_at', 'updated_at')
+      .from(`(${rankedMessages.getQuery()})`, 'ranked')
+      .setParameters(rankedMessages.getParameters())
+      .where("LOWER(ranked.content) LIKE :query ESCAPE '!'")
+      .setParameter(
+        'query',
+        `%${escapeLikePattern(normalizedQuery).toLowerCase()}%`,
+      )
+      .orderBy('ranked.created_at', 'DESC')
+      .addOrderBy('ranked.thread_id', 'ASC')
+      .addOrderBy('ranked.message_index', 'ASC')
+      .take(safeLimit)
+      .getRawMany<{
+        thread_id: string;
+        title: string;
+        message_index: number | string;
+        role: 'human' | 'ai';
+        content: string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>();
+
+    return rows.flatMap((row) => {
+      const decoded = decodeMessage({
+        id: '',
+        tenantId,
+        conversationId: row.thread_id,
+        role: row.role,
+        content: row.content,
+        createdAt: new Date(row.created_at),
+      });
+      if (
+        !decoded.content.toLowerCase().includes(normalizedQuery.toLowerCase())
+      ) {
+        return [];
+      }
+      return [
+        {
+          threadId: row.thread_id,
+          title: row.title,
+          messageIndex: Math.max(0, Number(row.message_index) - 1),
+          role: row.role,
+          createdAt: decoded.createdAt,
+          updatedAt: new Date(row.updated_at).toISOString(),
+          snippet: createSearchSnippet(decoded.content, normalizedQuery),
+        },
+      ];
+    });
+  }
+
+  async renameConversation(
+    threadId: string,
+    title: string,
+    userId: string,
+    tenantId: string,
+  ): Promise<{ threadId: string; title: string } | null> {
+    const normalizedTitle = title.trim();
+    if (!normalizedTitle || normalizedTitle.length > 100) {
+      throw new BadRequestException(
+        'Conversation title must be between 1 and 100 characters.',
+      );
+    }
+    const normalizedTenantId = tenantId.trim();
+    const updated = await this.conversationRepo.manager.transaction(
+      async (manager) => {
+        const conversationRepo = manager.getRepository(ConversationEntity);
+        const scope = {
+          id: threadId,
+          userId,
+          tenantId: normalizedTenantId,
+        };
+        const result = await conversationRepo.update(scope, {
+          title: normalizedTitle,
+        });
+        const updated =
+          result.affected === 1 ||
+          (result.affected === 0 &&
+            (
+              await conversationRepo.findOne({
+                where: scope,
+                select: { id: true, title: true },
+              })
+            )?.title === normalizedTitle);
+        if (!updated) return false;
+
+        await this.domainEvents.emitInTransaction(manager, {
+          tenantId: normalizedTenantId,
+          eventType: 'conversation.cache_invalidate',
+          aggregateType: 'conversation',
+          aggregateId: threadId,
+          payload: { userId },
+          idempotencyKey: `conversation-title-cache-invalidate:${threadId}:${randomUUID()}`,
+        });
+        return true;
+      },
+    );
+    if (!updated) return null;
+
+    const cacheKeys = this.conversationCacheKeys(
+      threadId,
+      normalizedTenantId,
+      userId,
+    );
+    await Promise.all([...cacheKeys].map((key) => this.redisProvider.del(key)));
+    return { threadId, title: normalizedTitle };
+  }
+
   /**
    * 列出所有对话摘要（不含消息体）
    */
@@ -672,6 +863,9 @@ export class ConversationService {
       event.tenantId?.trim() || 'legacy',
       userId,
     );
+    if (userId) {
+      await this.conversationAttachments.removeAll(userId, threadId);
+    }
   }
 
   private async cleanupConversationArtifacts(

@@ -90,6 +90,34 @@ export class RagAdminAnalyticsWorkflow {
     };
   }
 
+  searchConversationMessages(
+    query: string,
+    userId: string,
+    tenantId: string,
+    limit: number,
+  ) {
+    return this.context.conversationService.searchMessages(
+      query,
+      userId,
+      tenantId,
+      limit,
+    );
+  }
+
+  renameConversation(
+    threadId: string,
+    title: string,
+    userId: string,
+    tenantId: string,
+  ) {
+    return this.context.conversationService.renameConversation(
+      threadId,
+      title,
+      userId,
+      tenantId,
+    );
+  }
+
   async deleteConversation(
     threadId: string,
     userId: string,

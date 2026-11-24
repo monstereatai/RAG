@@ -5,14 +5,18 @@ import type { WorkspaceFile } from './workspace-data';
 
 const mocks = vi.hoisted(() => ({
   canDownloadWorkspaceFile: vi.fn(),
+  invalidateWorkspacePreviewCache: vi.fn(),
   loadWorkspacePreviewBlob: vi.fn(),
   loadWorkspacePreviewContent: vi.fn(),
+  workspacePreviewKey: vi.fn(),
 }));
 
 vi.mock('./workspace-data', () => ({
   canDownloadWorkspaceFile: mocks.canDownloadWorkspaceFile,
+  invalidateWorkspacePreviewCache: mocks.invalidateWorkspacePreviewCache,
   loadWorkspacePreviewBlob: mocks.loadWorkspacePreviewBlob,
   loadWorkspacePreviewContent: mocks.loadWorkspacePreviewContent,
+  workspacePreviewKey: mocks.workspacePreviewKey,
 }));
 
 const makeFile = (overrides: Partial<WorkspaceFile> = {}): WorkspaceFile => ({
@@ -32,6 +36,9 @@ const makeFile = (overrides: Partial<WorkspaceFile> = {}): WorkspaceFile => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.canDownloadWorkspaceFile.mockReturnValue(true);
+  mocks.workspacePreviewKey.mockImplementation(
+    (file: WorkspaceFile) => `${file.source}:${file.id}:${file.revision ?? ''}:${file.mimeType ?? ''}`,
+  );
   mocks.loadWorkspacePreviewContent.mockResolvedValue('# Report body');
   mocks.loadWorkspacePreviewBlob.mockResolvedValue(new Blob(['file']));
 });
@@ -41,6 +48,33 @@ describe('ArtifactPreview', () => {
     render(<ArtifactPreview file={makeFile()} />);
     await waitFor(() => expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalled());
     expect(await screen.findByText('Report body')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['contract.pdf', 'application/pdf'],
+    ['diagram.png', 'image/png'],
+    ['policy.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  ])('shows parsed text for %s without requesting the original file', async (filename, mimeType) => {
+    mocks.loadWorkspacePreviewContent.mockResolvedValue('parsed attachment text');
+    render(
+      <ArtifactPreview
+        file={makeFile({
+          key: `attachment:${filename}`,
+          id: filename,
+          source: 'attachment',
+          title: filename,
+          filename,
+          mimeType,
+          contentSource: 'parsed-content',
+          content: 'parsed attachment text',
+        })}
+      />,
+    );
+
+    expect(await screen.findByText('parsed attachment text')).toBeInTheDocument();
+    expect(screen.getByText('仅提供解析结果，无原始文件')).toBeInTheDocument();
+    expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledOnce();
+    expect(mocks.loadWorkspacePreviewBlob).not.toHaveBeenCalled();
   });
 
   it('does not attempt to render unknown binary formats and offers download', () => {
@@ -68,6 +102,22 @@ describe('ArtifactPreview', () => {
     expect(mocks.loadWorkspacePreviewContent).not.toHaveBeenCalled();
   });
 
+  it('offers download instead of loading an oversized artifact into memory', () => {
+    const onDownload = vi.fn();
+    render(
+      <ArtifactPreview
+        file={makeFile({ size: 9 * 1024 * 1024 })}
+        onDownload={onDownload}
+      />,
+    );
+
+    expect(screen.getByText('文件超过在线预览上限')).toBeInTheDocument();
+    expect(mocks.loadWorkspacePreviewContent).not.toHaveBeenCalled();
+    expect(mocks.loadWorkspacePreviewBlob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '下载文件' }));
+    expect(onDownload).toHaveBeenCalledOnce();
+  });
+
   it('loads an image using an object URL and revokes it after switching', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
     const revokeObjectURL = vi.fn();
@@ -84,5 +134,47 @@ describe('ArtifactPreview', () => {
     );
     rerender(<ArtifactPreview file={undefined} />);
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview'));
+  });
+
+  it('does not reload when the same file revision is rebuilt as a new object', async () => {
+    const file = makeFile();
+    const { rerender } = render(<ArtifactPreview file={file} />);
+    await waitFor(() => expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledOnce());
+    rerender(<ArtifactPreview file={{ ...file }} />);
+    expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an older preview response after switching files', async () => {
+    let resolveOld!: (value: string) => void;
+    mocks.loadWorkspacePreviewContent.mockImplementation((file: WorkspaceFile) =>
+      file.id === 'old'
+        ? new Promise((resolve) => { resolveOld = resolve; })
+        : Promise.resolve('new file content'),
+    );
+    const { rerender } = render(<ArtifactPreview file={makeFile({ id: 'old' })} />);
+    rerender(<ArtifactPreview file={makeFile({ id: 'new', filename: 'new.md' })} />);
+    expect(await screen.findByText('new file content')).toBeInTheDocument();
+    resolveOld('old file content');
+    await waitFor(() => expect(screen.queryByText('old file content')).not.toBeInTheDocument());
+    expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledTimes(2);
+  });
+
+  it('highlights code safely, supports line search, and memoizes syntax highlighting', async () => {
+    const highlighter = await import('highlight.js/lib/core');
+    const spy = vi.spyOn(highlighter.default, 'highlight');
+    mocks.loadWorkspacePreviewContent.mockResolvedValue('const first = 1;\nconst second = "<img onerror=alert(1)>";');
+    render(<ArtifactPreview file={makeFile({ filename: 'sample.ts', mimeType: 'text/typescript' })} />);
+
+    await waitFor(() =>
+      expect(document.getElementById('workspace-code-line-1')).toHaveTextContent('2'),
+    );
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    const highlightCalls = spy.mock.calls.length;
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索代码' }), {
+      target: { value: 'second' },
+    });
+    expect(screen.getByText('1 行匹配')).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledTimes(highlightCalls);
+    spy.mockRestore();
   });
 });

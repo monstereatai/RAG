@@ -123,7 +123,7 @@ export class AguiService {
               query,
               mode: options.mode,
               model: selectedModel,
-              rolePresetId: roleContext.preset.id,
+              rolePresetId: roleContext.preset?.id,
               pluginKeys: options.pluginKeys ?? [],
             },
             runState: { ...runState },

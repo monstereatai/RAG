@@ -1,0 +1,73 @@
+{
+  "schema_version": 2,
+  "base_commit": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+  "initial_snapshots": {
+    "ROADMAP.md": {
+      "kind": "file",
+      "sha256": "db603241c35d024ba2278ff7a8173d1397849ff86c6e4670de40439c3c61ed1e"
+    },
+    "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts": {
+      "kind": "file",
+      "sha256": "b1a7b6a84bb3c7eac6417bb8af045f6d5895fb1550d38f00a330d02883ce2bda"
+    },
+    "apps/rag-api/src/modules/workflow/coding-task.service.ts": {
+      "kind": "file",
+      "sha256": "e2504481467cb5a34d4fae2960f8a5b1bb8499a188021900cb33168e4a3bbbbf"
+    },
+    "apps/rag-api/src/modules/workflow/fullstack-road/": {
+      "kind": "directory"
+    },
+    "apps/rag-api/src/modules/workflow/production-workflow-queue.service.spec.ts": {
+      "kind": "file",
+      "sha256": "6a7d823fbeba65e6dd6eae716711609394f2f00390d429c3e118b47698f44935"
+    },
+    "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts": {
+      "kind": "file",
+      "sha256": "d949a0d18c9875fa1373576de7577f5d218d1f6f8a45f95de1af5c07ec1c22a1"
+    },
+    "specs/005-issue-driven-fix-workflow/plan.md": {
+      "kind": "file",
+      "sha256": "da2111f627649b773d3554b25d5626c309071dcbf08780e89066a73d77b7ad2d"
+    },
+    "specs/005-issue-driven-fix-workflow/spec.md": {
+      "kind": "file",
+      "sha256": "3408f610b08744447661e76da7e431dcf1ec29291aefcad973d3453f2ed114f3"
+    },
+    "specs/005-issue-driven-fix-workflow/state.json": {
+      "kind": "file",
+      "sha256": "758a3ab55d7bc5880919e020343e2e74f93a4eccd096a816f4885be35a7ec9a4"
+    },
+    "specs/005-issue-driven-fix-workflow/tasks.md": {
+      "kind": "file",
+      "sha256": "db9055ab0af2fd7a2fdb8332e80cb79a7fe7e9b6e9cfb44afbbae8fe9a85688d"
+    },
+    "specs/005-issue-driven-fix-workflow/verify.md": {
+      "kind": "file",
+      "sha256": "74bfdaae43d443b099a63e3656e86c143e3f8fc7a7b29855076e756b864f12f2"
+    },
+    "specs/006-desktop-agent-workbench/plan.md": {
+      "kind": "file",
+      "sha256": "3c3d380e29f40e40b900628e861fb3c64faf6d6a71050fa73079b525c585976a"
+    },
+    "specs/006-desktop-agent-workbench/roadmap.md": {
+      "kind": "file",
+      "sha256": "a25597504020ac9dc842a78576009fc00705db25542d066af4fd9a76c86ae7c5"
+    },
+    "specs/006-desktop-agent-workbench/spec.md": {
+      "kind": "file",
+      "sha256": "9c7f665572db84ca272b28114bf41ab438050bd53cf493fa00352fbf3c081696"
+    },
+    "specs/006-desktop-agent-workbench/tasks.md": {
+      "kind": "file",
+      "sha256": "a02bad4546d0e2d6b4049ff781dcceaaf732307203f2c92db6a79270df1ad22e"
+    },
+    "workspace/bm25-index.json": {
+      "kind": "file",
+      "sha256": "390bc91334ea28e7a04833ab4e78679498fe9f341498db679e5937135c99e653"
+    }
+  },
+  "internal_patterns": [
+    "specs/007-qa-desktop-workbench/**",
+    "specs/007-qa-desktop-workbench/scope-baseline-T001.json"
+  ]
+}

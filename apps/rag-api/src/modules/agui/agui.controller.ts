@@ -28,12 +28,14 @@ import { TenantQuotaGuard } from '../../common/guards/tenant-quota.guard';
 import { ApiScopes } from '../../common/decorators/api-scopes.decorator';
 import { ConversationAttachmentService } from './conversation-attachment.service';
 import { Public } from '../../common/decorators/public.decorator';
+import { ConversationService } from '../chat/conversation.service';
 
 @Controller('agui')
 export class AguiController {
   constructor(
     private readonly aguiService: AguiService,
     private readonly attachments: ConversationAttachmentService,
+    private readonly conversations: ConversationService,
   ) {}
 
   @Post('admin/attachments')
@@ -42,54 +44,61 @@ export class AguiController {
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }),
   )
-  uploadAdminAttachment(
+  async uploadAdminAttachment(
     @UploadedFile() file: Express.Multer.File,
     @Body('userId') userId?: string,
     @Body('threadId') threadId?: string,
+    @Body('tenantId') tenantId?: string,
   ) {
     if (!file) throw new BadRequestException('请选择有效文件');
     if (!userId?.trim()) throw new BadRequestException('userId is required');
     if (!threadId || !this.isUuid(threadId)) {
       throw new BadRequestException('有效的 threadId 是必需的');
     }
+    await this.assertAttachmentConversation(threadId, userId.trim(), tenantId);
     return this.attachments.upload(file, userId.trim(), threadId);
   }
 
   @Get('admin/attachments')
   @Public()
   @UseGuards(ServiceTokenGuard)
-  listAdminAttachments(
+  async listAdminAttachments(
     @Query('userId') userId?: string,
     @Query('threadId') threadId?: string,
+    @Query('tenantId') tenantId?: string,
   ) {
     if (!userId?.trim()) throw new BadRequestException('userId is required');
     if (!threadId || !this.isUuid(threadId)) {
       throw new BadRequestException('有效的 threadId 是必需的');
     }
+    await this.assertAttachmentConversation(threadId, userId.trim(), tenantId);
     return this.attachments.list(userId.trim(), threadId);
   }
 
   @Delete('admin/attachments')
   @Public()
   @UseGuards(ServiceTokenGuard)
-  removeAllAdminAttachments(
+  async removeAllAdminAttachments(
     @Query('userId') userId?: string,
     @Query('threadId') threadId?: string,
+    @Query('tenantId') tenantId?: string,
   ) {
     if (!userId?.trim()) throw new BadRequestException('userId is required');
     if (!threadId || !this.isUuid(threadId)) {
       throw new BadRequestException('有效的 threadId 是必需的');
     }
+    await this.assertAttachmentConversation(threadId, userId.trim(), tenantId);
     return this.attachments.removeAll(userId.trim(), threadId);
   }
 
   @Delete('admin/attachments/:attachmentId')
   @Public()
   @UseGuards(ServiceTokenGuard)
-  removeAdminAttachment(
+  async removeAdminAttachment(
     @Param('attachmentId') attachmentId: string,
     @Query('userId') userId?: string,
     @Query('threadId') threadId?: string,
+    @Query('tenantId') tenantId?: string,
   ) {
     if (!userId?.trim()) throw new BadRequestException('userId is required');
     if (!threadId || !this.isUuid(threadId)) {
@@ -98,7 +107,23 @@ export class AguiController {
     if (!this.isUuid(attachmentId)) {
       throw new BadRequestException('有效的 attachmentId 是必需的');
     }
+    await this.assertAttachmentConversation(threadId, userId.trim(), tenantId);
     return this.attachments.remove(userId.trim(), threadId, attachmentId);
+  }
+
+  private assertAttachmentConversation(
+    threadId: string,
+    userId: string,
+    tenantId?: string,
+  ) {
+    if (!tenantId?.trim()) {
+      throw new BadRequestException('tenantId is required');
+    }
+    return this.conversations.assertAccessible(
+      threadId,
+      userId,
+      tenantId.trim(),
+    );
   }
 
   @Sse('stream')

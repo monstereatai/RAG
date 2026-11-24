@@ -1,0 +1,1669 @@
+{
+  "schema_version": 2,
+  "change_id": "007-qa-desktop-workbench",
+  "mode": "roadmap",
+  "status": "accepted",
+  "current_task": null,
+  "waiting_for": null,
+  "artifacts": {
+    "spec": "specs/007-qa-desktop-workbench/spec.md",
+    "plan": "specs/007-qa-desktop-workbench/plan.md",
+    "tasks": "specs/007-qa-desktop-workbench/tasks.md",
+    "verify": "specs/007-qa-desktop-workbench/verify.md"
+  },
+  "controls": {
+    "commit_strategy": "none",
+    "branch": null,
+    "independent_review": "plan"
+  },
+  "approvals": {
+    "spec": {
+      "at": "2026-11-24T05:49:43Z",
+      "approver": "主人",
+      "evidence": "用户当前请求：“帮我开启多Agent完成这里任务”，并指定工作台实施说明作为需求来源。",
+      "review_report": null
+    },
+    "plan": {
+      "at": "2026-11-24T06:12:13Z",
+      "approver": "主人",
+      "evidence": "用户明确要求：“你直接做，不要写什么计划”。",
+      "review_report": "specs/007-qa-desktop-workbench/plan-review.md"
+    },
+    "acceptance": {
+      "at": "2026-11-24T08:30:02Z",
+      "approver": "主人",
+      "evidence": "用户回复“可以，帮我提交下代码，然后启动下项目”，确认当前实现与记录的自动化验收结果；浏览器级验收受本地登录/API 环境阻塞，已在 verify.md 如实记录。",
+      "review_report": null
+    }
+  },
+  "acceptance_criteria": {
+    "AC-01": {
+      "description": "Responsive three-column workbench with persisted panel preferences and no overlap at target widths."
+    },
+    "AC-02": {
+      "description": "Chat keeps current capabilities, follows new messages only when already at bottom, supports genuine stop and safe keyboard/copy/attachment actions."
+    },
+    "AC-03": {
+      "description": "Workspace displays only real current-thread files and artifacts, previews supported types, and avoids fake Diff."
+    },
+    "AC-04": {
+      "description": "Tasks recover from existing thread-scoped APIs, map real statuses, use real operations, clean polling and redact event details."
+    },
+    "AC-05": {
+      "description": "Supported P1 shortcuts and current-thread artifact search/filter use only already-loaded real data."
+    }
+  },
+  "tasks": {
+    "T001": {
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AC-01"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.module.less",
+        "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T001-unit"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T001.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T001.json",
+        "sha256": "823ecc21f738c38a940cb1df61d07b917f20bfcedce37209df1a926217761e7c"
+      }
+    },
+    "T002": {
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AC-02"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-controller.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-controller.spec.tsx"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T002-unit"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T002.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T002.json",
+        "sha256": "52c2518dc4dde29b935b56bfbdeb5c9d43f7cd4129af7ad86be064da9e80c875"
+      }
+    },
+    "T003": {
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AC-03"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/service.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+        "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.spec.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T003-unit-final"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T003.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T003.json",
+        "sha256": "821151a5d9921b936e35bbec11f3a3ab3be1a2ca17793f6fbe2499bac61a6135"
+      }
+    },
+    "T004": {
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AC-04"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-tasks.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.module.less",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-tasks.spec.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T004-unit-final"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T004.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T004.json",
+        "sha256": "29570c1bd7c83dbc35c8cf469d20c1beb54b4838e25087c6cc4ab5ca113b217b"
+      }
+    },
+    "T005": {
+      "depends_on": [
+        "T001",
+        "T002",
+        "T003",
+        "T004"
+      ],
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+        "apps/admin-web/src/global.less",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-controller.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.spec.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T005-unit-final"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T005.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T005.json",
+        "sha256": "765879a33973b8bd1868c5355b5f4267aa2b583c95455ea73e5c8d098abde5d7"
+      }
+    },
+    "T006": {
+      "depends_on": [
+        "T005"
+      ],
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.module.less",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T006-unit-pass"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T006.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T006.json",
+        "sha256": "5d91dd23f098138df594739c02edf876237215a902569023fd5ebf255eae264e"
+      }
+    },
+    "T007": {
+      "depends_on": [
+        "T001",
+        "T002",
+        "T003",
+        "T004",
+        "T005",
+        "T006"
+      ],
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+        "apps/admin-web/src/typings.d.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-tasks.spec.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-tasks.ts",
+        "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+        "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+        "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.spec.tsx",
+        "ROADMAP.md",
+        "specs/007-qa-desktop-workbench/**"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-web run test -- src/pages/qa-ops",
+        "pnpm --dir apps/admin-web run lint",
+        "pnpm --dir apps/admin-web exec antd lint ./src",
+        "pnpm --dir apps/admin-web run build",
+        "git diff --check"
+      ],
+      "status": "done",
+      "check_ids": [
+        "T007-qa-tests",
+        "T007-lint-final2",
+        "T007-antd-final",
+        "T007-build-final",
+        "T007-diff-final"
+      ],
+      "scope": {
+        "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T007.json",
+        "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+        "internal_patterns": [
+          "specs/007-qa-desktop-workbench/**"
+        ]
+      },
+      "scope_report": {
+        "path": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-report-T007.json",
+        "sha256": "c2dcc9bf629b667183aa500bc29f5806a76d46feadbdf5d9756d2c9e8689798d"
+      }
+    }
+  },
+  "checks": [
+    {
+      "id": "T001-unit",
+      "type": "command",
+      "kind": "unit",
+      "task": "T001",
+      "acceptance_criteria": [
+        "AC-01"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T06:23:25Z",
+      "duration_ms": 2753,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T001-unit.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T001-unit.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "99ae5521f8f993ae752a6ff4eb985827d1749a216255a82bd0a62eec94ca4e9b"
+      }
+    },
+    {
+      "id": "T002-unit",
+      "type": "command",
+      "kind": "unit",
+      "task": "T002",
+      "acceptance_criteria": [
+        "AC-02"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-controller.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T06:32:33Z",
+      "duration_ms": 2337,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T002-unit.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T002-unit.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "9e154b00fb0fffaf2cbf022c41d104189d263faec002734d1d2ba0e82018feeb"
+      }
+    },
+    {
+      "id": "T003-unit",
+      "type": "command",
+      "kind": "unit",
+      "task": "T003",
+      "acceptance_criteria": [
+        "AC-03"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T06:48:49Z",
+      "duration_ms": 2789,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T003-unit.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T003-unit.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T003-unit-rerun",
+      "type": "command",
+      "kind": "unit",
+      "task": "T003",
+      "acceptance_criteria": [
+        "AC-03"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T06:51:01Z",
+      "duration_ms": 2515,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T003-unit-rerun.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T003-unit-rerun.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T003-unit-final",
+      "type": "command",
+      "kind": "unit",
+      "task": "T003",
+      "acceptance_criteria": [
+        "AC-03"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T06:51:39Z",
+      "duration_ms": 2476,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T003-unit-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T003-unit-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T004-unit",
+      "type": "command",
+      "kind": "unit",
+      "task": "T004",
+      "acceptance_criteria": [
+        "AC-04"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:02:33Z",
+      "duration_ms": 3683,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T004-unit.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T004-unit.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T004-unit-rerun",
+      "type": "command",
+      "kind": "unit",
+      "task": "T004",
+      "acceptance_criteria": [
+        "AC-04"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:03:02Z",
+      "duration_ms": 3350,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T004-unit-rerun.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T004-unit-rerun.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T004-unit-final",
+      "type": "command",
+      "kind": "unit",
+      "task": "T004",
+      "acceptance_criteria": [
+        "AC-04"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:03:21Z",
+      "duration_ms": 3208,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T004-unit-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T004-unit-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "e21bbb816c87a9ddc7c52f4dd61d1e0f65b15bf17c24207bd6c63e3dff9ae4c3"
+      }
+    },
+    {
+      "id": "T005-unit",
+      "type": "command",
+      "kind": "unit",
+      "task": "T005",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:23:31Z",
+      "duration_ms": 5243,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T005-unit.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T005-unit.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "432e3fd6a20b05d06793487b77caeb158d75aee0e54aef7662f69c66ff235d40"
+      }
+    },
+    {
+      "id": "T005-unit-final",
+      "type": "command",
+      "kind": "unit",
+      "task": "T005",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:23:56Z",
+      "duration_ms": 3734,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T005-unit-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T005-unit-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "432e3fd6a20b05d06793487b77caeb158d75aee0e54aef7662f69c66ff235d40"
+      }
+    },
+    {
+      "id": "T006-unit-final",
+      "type": "command",
+      "kind": "unit",
+      "task": "T006",
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:36:06Z",
+      "duration_ms": 4897,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "fe68f29a3cfd5d1ad903ca76288889b3822bba1508ebda001bd9c3a207acc54f"
+      }
+    },
+    {
+      "id": "T006-unit-rerun",
+      "type": "command",
+      "kind": "unit",
+      "task": "T006",
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:36:35Z",
+      "duration_ms": 4022,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-rerun.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-rerun.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "0a6028cff6a09266185dafed1fdd879148154937d4994f0fed46d00188b27c33"
+      }
+    },
+    {
+      "id": "T006-unit-final2",
+      "type": "command",
+      "kind": "unit",
+      "task": "T006",
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:37:08Z",
+      "duration_ms": 4578,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final2.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final2.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "0a6028cff6a09266185dafed1fdd879148154937d4994f0fed46d00188b27c33"
+      }
+    },
+    {
+      "id": "T006-unit-final3",
+      "type": "command",
+      "kind": "unit",
+      "task": "T006",
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:37:43Z",
+      "duration_ms": 3932,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final3.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-final3.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "0a6028cff6a09266185dafed1fdd879148154937d4994f0fed46d00188b27c33"
+      }
+    },
+    {
+      "id": "T006-unit-pass",
+      "type": "command",
+      "kind": "unit",
+      "task": "T006",
+      "acceptance_criteria": [
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:38:12Z",
+      "duration_ms": 4005,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-pass.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T006-unit-pass.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "0a6028cff6a09266185dafed1fdd879148154937d4994f0fed46d00188b27c33"
+      }
+    },
+    {
+      "id": "T007-lint",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run lint",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:40:12Z",
+      "duration_ms": 793,
+      "exit_code": 1,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-lint.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-lint.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "0a6028cff6a09266185dafed1fdd879148154937d4994f0fed46d00188b27c33"
+      }
+    },
+    {
+      "id": "T007-lint-rerun",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run lint",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:43:00Z",
+      "duration_ms": 6893,
+      "exit_code": 2,
+      "result": "fail",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-rerun.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-rerun.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "219792e769944c843f8ad4f0ced4c35a6ece56a3b72ecc8a718e95e2cfcdccbe"
+      }
+    },
+    {
+      "id": "T007-lint-final",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run lint",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:44:43Z",
+      "duration_ms": 5687,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-antd",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web exec antd lint ./src",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:44:54Z",
+      "duration_ms": 552,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-antd.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-antd.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-build",
+      "type": "command",
+      "kind": "build",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run build",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:45:00Z",
+      "duration_ms": 12573,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-build.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-build.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-diff-check",
+      "type": "command",
+      "kind": "static",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "git diff --check",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:45:21Z",
+      "duration_ms": 102,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-diff-check.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-diff-check.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-qa-tests",
+      "type": "command",
+      "kind": "unit",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run test -- src/pages/qa-ops",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:46:43Z",
+      "duration_ms": 4980,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-qa-tests.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-qa-tests.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-lint-final2",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run lint",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:47:45Z",
+      "duration_ms": 6330,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-final2.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-lint-final2.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-antd-final",
+      "type": "command",
+      "kind": "lint",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web exec antd lint ./src",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:47:59Z",
+      "duration_ms": 513,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-antd-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-antd-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-build-final",
+      "type": "command",
+      "kind": "build",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "pnpm --dir apps/admin-web run build",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:48:05Z",
+      "duration_ms": 4670,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-build-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-build-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-diff-final",
+      "type": "command",
+      "kind": "static",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "command": "git diff --check",
+      "cwd": "/Users/monster/Documents/GitHub/code/RAG",
+      "started_at": "2026-11-24T07:48:17Z",
+      "duration_ms": 92,
+      "exit_code": 0,
+      "result": "pass",
+      "stdout_log": "specs/007-qa-desktop-workbench/evidence/T007-diff-final.stdout.log",
+      "stderr_log": "specs/007-qa-desktop-workbench/evidence/T007-diff-final.stderr.log",
+      "git": {
+        "head": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+        "changed_files": [
+          "ROADMAP.md",
+          "apps/admin-web/src/global.less",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller-utils.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-controller.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-types.ts",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view-utils.tsx",
+          "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+          "apps/admin-web/src/pages/qa-ops/service.ts",
+          "apps/admin-web/src/typings.d.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+          "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+          "apps/rag-api/src/modules/workflow/production-workflow-queue.service.ts",
+          "workspace/bm25-index.json"
+        ],
+        "diff_sha256": "abe95760442e21baf7ce0b3ce22c4fbf01045c55fe850bd6d423b7644e2d7d67"
+      }
+    },
+    {
+      "id": "T007-browser",
+      "type": "observation",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "observer": "Codex",
+      "evidence": "已在 Chrome 打开本地 Admin Web http://localhost:8000/qa-ops；页面跳转至 /user/login?redirect=%2Fqa-ops。登录页面自动填充的密码未提交；/api/users/me 代理到 localhost:3001 返回 ECONNREFUSED，说明本地 Admin API 未运行。当前未获得已授权的登录态和真实任务数据，AC-01 至 AC-05 的浏览器级验证未完成。",
+      "result": "fail",
+      "at": "2026-11-24T07:52:53Z"
+    },
+    {
+      "id": "T007-final-review",
+      "type": "observation",
+      "task": "T007",
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "observer": "Codex",
+      "evidence": "最终复核发现执行任务面板若一直隐藏挂载会让普通问答每 2.5 秒轮询；现改为仅执行页签或 Cmd/Ctrl+K 搜索打开时挂载，并新增回归测试。随后 pnpm --dir apps/admin-web run test -- src/pages/qa-ops：15 files / 77 tests 全通过；pnpm --dir apps/admin-web run lint 通过（Biome + tsc）；pnpm --dir apps/admin-web exec antd lint ./src 通过；pnpm --dir apps/admin-web run build 通过；git diff --check 通过；T007 范围门禁通过。",
+      "result": "pass",
+      "at": "2026-11-24T07:59:54Z"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-11-24T05:47:57Z",
+      "action": "init",
+      "status": "initialized",
+      "note": "State created."
+    },
+    {
+      "at": "2026-11-24T05:48:27Z",
+      "action": "set_draft",
+      "status": "spec_draft",
+      "note": "基于用户指定的 RAG 桌面端 AI 工作台优化说明整理范围；并行只读审计已完成。"
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-01."
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-02."
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-03."
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-04."
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-05."
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "approve",
+      "status": "spec_approved",
+      "note": "spec approved by 主人: 用户当前请求：“帮我开启多Agent完成这里任务”，并指定工作台实施说明作为需求来源。"
+    },
+    {
+      "at": "2026-11-24T05:49:43Z",
+      "action": "set_draft",
+      "status": "plan_draft",
+      "note": "只读审计完成；开始整理基于现有页面与真实 API 的文件白名单、任务依赖和验证方案。"
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T001."
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T002."
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T003."
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T004."
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T005."
+    },
+    {
+      "at": "2026-11-24T05:55:06Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T006."
+    },
+    {
+      "at": "2026-11-24T05:55:07Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T007."
+    },
+    {
+      "at": "2026-11-24T06:12:13Z",
+      "action": "approve",
+      "status": "plan_approved",
+      "note": "plan approved by 主人: 用户明确要求：“你直接做，不要写什么计划”。"
+    },
+    {
+      "at": "2026-11-24T06:12:13Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T001."
+    },
+    {
+      "at": "2026-11-24T06:23:28Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T001-unit: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T06:23:45Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T001 with T001-unit."
+    },
+    {
+      "at": "2026-11-24T06:25:04Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T002."
+    },
+    {
+      "at": "2026-11-24T06:32:35Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T002-unit: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-controller.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T06:32:48Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T002 with T002-unit."
+    },
+    {
+      "at": "2026-11-24T06:33:18Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T003."
+    },
+    {
+      "at": "2026-11-24T06:48:52Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T003-unit: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T06:51:04Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T003-unit-rerun: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T06:51:41Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T003-unit-final: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workspace-data.spec.ts src/pages/qa-ops/workbench/artifact-preview.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T06:51:54Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T003 with T003-unit-final."
+    },
+    {
+      "at": "2026-11-24T06:52:03Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T004."
+    },
+    {
+      "at": "2026-11-24T07:02:37Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T004-unit: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:03:06Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T004-unit-rerun: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:03:25Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T004-unit-final: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/workbench/workbench-tasks.spec.ts src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:04:16Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T004 with T004-unit-final."
+    },
+    {
+      "at": "2026-11-24T07:06:23Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T005."
+    },
+    {
+      "at": "2026-11-24T07:23:37Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T005-unit: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops)"
+    },
+    {
+      "at": "2026-11-24T07:24:00Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T005-unit-final: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops)"
+    },
+    {
+      "at": "2026-11-24T07:24:14Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T005 with T005-unit-final."
+    },
+    {
+      "at": "2026-11-24T07:25:43Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T006."
+    },
+    {
+      "at": "2026-11-24T07:36:11Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T006-unit-final: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:36:40Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T006-unit-rerun: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:37:13Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T006-unit-final2: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:37:47Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T006-unit-final3: fail (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:38:16Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T006-unit-pass: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops/qa-ops-view.spec.tsx src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts src/pages/qa-ops/workbench/workspace-panel.spec.tsx src/pages/qa-ops/workbench/task-progress-panel.spec.tsx)"
+    },
+    {
+      "at": "2026-11-24T07:39:07Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T006 with T006-unit-pass."
+    },
+    {
+      "at": "2026-11-24T07:39:55Z",
+      "action": "start_task",
+      "status": "executing",
+      "note": "Started T007."
+    },
+    {
+      "at": "2026-11-24T07:40:13Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-lint: fail (pnpm --dir apps/admin-web run lint)"
+    },
+    {
+      "at": "2026-11-24T07:43:07Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-lint-rerun: fail (pnpm --dir apps/admin-web run lint)"
+    },
+    {
+      "at": "2026-11-24T07:44:49Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-lint-final: pass (pnpm --dir apps/admin-web run lint)"
+    },
+    {
+      "at": "2026-11-24T07:44:55Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-antd: pass (pnpm --dir apps/admin-web exec antd lint ./src)"
+    },
+    {
+      "at": "2026-11-24T07:45:13Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-build: pass (pnpm --dir apps/admin-web run build)"
+    },
+    {
+      "at": "2026-11-24T07:45:22Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-diff-check: pass (git diff --check)"
+    },
+    {
+      "at": "2026-11-24T07:46:49Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-qa-tests: pass (pnpm --dir apps/admin-web run test -- src/pages/qa-ops)"
+    },
+    {
+      "at": "2026-11-24T07:47:52Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-lint-final2: pass (pnpm --dir apps/admin-web run lint)"
+    },
+    {
+      "at": "2026-11-24T07:48:00Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-antd-final: pass (pnpm --dir apps/admin-web exec antd lint ./src)"
+    },
+    {
+      "at": "2026-11-24T07:48:10Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-build-final: pass (pnpm --dir apps/admin-web run build)"
+    },
+    {
+      "at": "2026-11-24T07:48:17Z",
+      "action": "run_check",
+      "status": "executing",
+      "note": "T007-diff-final: pass (git diff --check)"
+    },
+    {
+      "at": "2026-11-24T07:52:53Z",
+      "action": "record_observation",
+      "status": "executing",
+      "note": "T007-browser: fail by Codex"
+    },
+    {
+      "at": "2026-11-24T07:54:20Z",
+      "action": "complete_task",
+      "status": "executing",
+      "note": "Completed T007 with T007-qa-tests, T007-lint-final2, T007-antd-final, T007-build-final, T007-diff-final."
+    },
+    {
+      "at": "2026-11-24T07:55:30Z",
+      "action": "begin_verify",
+      "status": "verifying",
+      "note": "All registered tasks are complete."
+    },
+    {
+      "at": "2026-11-24T07:59:54Z",
+      "action": "record_observation",
+      "status": "verifying",
+      "note": "T007-final-review: pass by Codex"
+    },
+    {
+      "at": "2026-11-24T08:30:02Z",
+      "action": "approve",
+      "status": "accepted",
+      "note": "acceptance approved by 主人: 用户回复“可以，帮我提交下代码，然后启动下项目”，确认当前实现与记录的自动化验收结果；浏览器级验收受本地登录/API 环境阻塞，已在 verify.md 如实记录。"
+    }
+  ],
+  "created_at": "2026-11-24T05:47:57Z",
+  "updated_at": "2026-11-24T08:30:02Z"
+}

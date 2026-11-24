@@ -132,6 +132,17 @@ export abstract class RagClientDocumentsBase extends RagClientArtifactsBase {
     );
   }
 
+  searchConversationMessages(userId: string, query: string, limit = 20) {
+    return this.getJson<Record<string, unknown>[]>(
+      `/rag/admin/conversations/messages/search${this.toQueryString({
+        userId: this.mapAdminUserId(userId),
+        q: query,
+        limit,
+      })}`,
+      LIST_READ_TIMEOUT_MS,
+    );
+  }
+
   getConversation(threadId: string, userId: string) {
     const mappedUserId = this.mapAdminUserId(userId);
     const params = mappedUserId ? `?userId=${encodeURIComponent(mappedUserId)}` : "";
@@ -148,6 +159,15 @@ export abstract class RagClientDocumentsBase extends RagClientArtifactsBase {
         threadId
       )}/delete${params}`,
       {}
+    );
+  }
+
+  renameConversation(threadId: string, userId: string, title: string) {
+    const mappedUserId = this.mapAdminUserId(userId);
+    const params = mappedUserId ? `?userId=${encodeURIComponent(mappedUserId)}` : "";
+    return this.patchJson<Record<string, unknown>>(
+      `/rag/admin/conversations/${encodeURIComponent(threadId)}/title${params}`,
+      { title },
     );
   }
 

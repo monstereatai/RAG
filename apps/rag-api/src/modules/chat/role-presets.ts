@@ -266,8 +266,12 @@ export function buildRoleSystemMessage(preset: RolePreset): string {
 export function resolveRoleContext(
   rolePresetId?: string,
   explicitRole?: string,
-): { preset: RolePreset; systemMessage: string; role?: string } {
-  const preset = resolveRolePreset(rolePresetId);
+): { preset?: RolePreset; systemMessage?: string; role?: string } {
+  const requestedPresetId = rolePresetId?.trim();
+  if (!requestedPresetId) {
+    return { role: explicitRole?.trim() || undefined };
+  }
+  const preset = resolveRolePreset(requestedPresetId);
   return {
     preset,
     systemMessage: buildRoleSystemMessage(preset),

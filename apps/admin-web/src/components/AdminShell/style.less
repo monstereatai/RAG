@@ -1,7 +1,21 @@
 .rag-admin-shell {
+  --rag-color-text: #344054;
+  --rag-color-muted: #667085;
+  --rag-color-border: #e8edf5;
+  --rag-color-surface: #fff;
+  --rag-color-surface-subtle: #f5f7fb;
+  --rag-color-primary: #1677ff;
+  --rag-color-focus: #0958d9;
+  --rag-color-danger: #b42318;
+  --rag-radius-sm: 6px;
+  --rag-radius-md: 8px;
+  --rag-space-1: 4px;
+  --rag-space-2: 8px;
+  --rag-space-3: 12px;
+  --rag-space-4: 16px;
   min-height: 100vh;
-  background: #f5f7fb;
-  color: #111827;
+  background: var(--rag-color-surface-subtle);
+  color: var(--rag-color-text);
 }
 
 .rag-admin-topbar {
@@ -88,6 +102,11 @@
   display: inline-flex;
   align-items: center;
   gap: 22px;
+}
+
+.rag-admin-mobile-nav-btn {
+  display: none;
+  color: var(--rag-color-text);
 }
 
 .rag-admin-bell-btn {
@@ -209,9 +228,21 @@
 }
 
 .rag-admin-avatar {
-  color: #1f2937;
-  cursor: pointer;
+  height: auto;
+  padding: 4px 8px;
+  color: var(--rag-color-text);
   font-weight: 600;
+}
+
+.rag-admin-mobile-nav-btn:focus-visible,
+.rag-admin-avatar:focus-visible,
+.rag-admin-brand:focus-visible,
+.rag-admin-main-nav a:focus-visible,
+.rag-module-side-list a:focus-visible,
+.rag-module-side-list button:focus-visible,
+.rag-collapse-btn:focus-visible {
+  outline: 3px solid var(--rag-color-focus);
+  outline-offset: 2px;
 }
 
 .rag-admin-main {
@@ -221,7 +252,12 @@
 .rag-module-page {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
+  min-width: 0;
   min-height: calc(100vh - 68px);
+}
+
+.rag-module-page-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
 }
 
 .rag-module-side {
@@ -230,6 +266,7 @@
   display: flex;
   flex-direction: column;
   height: calc(100vh - 68px);
+  min-width: 0;
   padding: 28px 14px 18px;
   background: #fff;
   border-right: 1px solid #e8edf5;
@@ -245,6 +282,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .rag-module-side-list a,
@@ -278,6 +317,30 @@
   color: #4b5563;
 }
 
+.rag-module-page-collapsed .rag-module-side {
+  padding-right: 8px;
+  padding-left: 8px;
+}
+
+.rag-module-page-collapsed .rag-module-side-list a,
+.rag-module-page-collapsed .rag-module-side-list button,
+.rag-module-page-collapsed .rag-collapse-btn {
+  justify-content: center;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.rag-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .rag-module-content {
   min-width: 0;
   padding: 16px 24px;
@@ -304,14 +367,12 @@
     display: none;
   }
 
-  .rag-module-page {
-    grid-template-columns: 1fr;
+  .rag-admin-mobile-nav-btn {
+    display: inline-flex;
   }
 
-  .rag-module-side {
-    position: relative;
-    top: 0;
-    height: auto;
+  .rag-module-page {
+    grid-template-columns: 220px minmax(0, 1fr);
   }
 }
 
@@ -329,6 +390,85 @@
   }
 
   .rag-module-content {
-    padding: 16px;
+    padding: 12px;
   }
+
+  .rag-module-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .rag-module-side {
+    position: relative;
+    top: 0;
+    height: auto;
+    padding: 8px 12px;
+  }
+
+  .rag-module-side h2,
+  .rag-collapse-btn {
+    display: none;
+  }
+
+  .rag-module-side-list {
+    flex-direction: row;
+    gap: 4px;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .rag-module-side-list a,
+  .rag-module-side-list button {
+    width: auto;
+    min-width: 48px;
+    flex: none;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 600px) {
+  .rag-module-page-collapsed {
+    grid-template-rows: 48px minmax(0, 1fr);
+  }
+
+  .rag-module-page-collapsed .rag-module-side {
+    height: 48px;
+  }
+
+  .rag-module-page-collapsed .rag-module-side-list {
+    display: none;
+  }
+
+  .rag-module-page-collapsed .rag-collapse-btn {
+    display: inline-flex;
+    margin: 0;
+  }
+}
+
+.rag-admin-focused > .rag-admin-topbar {
+  display: none;
+}
+
+.rag-admin-focused > .rag-admin-main {
+  min-height: 100vh;
+}
+
+.rag-admin-focused .rag-module-page {
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.rag-admin-focused .rag-module-side {
+  display: none;
+}
+
+.rag-admin-focused .rag-module-content {
+  min-width: 0;
+  padding: 0;
+}
+
+.rag-admin-focused .qa-workbench-layout {
+  height: calc(100vh - 16px);
+  min-height: 0;
 }

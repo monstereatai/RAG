@@ -1,0 +1,38 @@
+{
+  "base_commit": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+  "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T003.json",
+  "new_files": [
+    "apps/admin-web/src/pages/qa-ops/service.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx"
+  ],
+  "modified_preexisting_files": [],
+  "touched_files": [
+    "apps/admin-web/src/pages/qa-ops/service.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx"
+  ],
+  "allow_patterns": [
+    "apps/admin-web/src/pages/qa-ops/service.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-data.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/artifact-preview.spec.tsx"
+  ],
+  "internal_patterns": [
+    "specs/007-qa-desktop-workbench/**",
+    "specs/007-qa-desktop-workbench/scope-baseline-T003.json"
+  ],
+  "outside_scope": [],
+  "passed": true
+}

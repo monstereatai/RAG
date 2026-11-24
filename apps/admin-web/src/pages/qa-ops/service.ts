@@ -16,21 +16,6 @@ export interface QaRecord {
 export type ChatMode = 'simple' | 'agentic' | 'auto';
 export type ChatModel = 'qwen' | 'deepseek' | 'zhipu';
 
-export interface RolePreset {
-  id: string;
-  name: string;
-  shortName: string;
-  summary: string;
-  responsibilities: string[];
-  starterTasks: string[];
-  suggestedQuestions: string[];
-}
-
-export interface RolePresetCatalog {
-  defaultRolePresetId: string;
-  roles: RolePreset[];
-}
-
 export type ArtifactKind =
   | 'markdown'
   | 'word'
@@ -62,6 +47,11 @@ export interface ArtifactShare {
   downloadCount: number;
   revokedAt?: string | null;
 }
+
+export const QA_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const QA_ATTACHMENT_MAX_PER_THREAD = 5;
+export const QA_ATTACHMENT_ACCEPT =
+  '.png,.jpg,.jpeg,.gif,.webp,.bmp,.md,.markdown,.txt,.docx,.pdf';
 
 const QA_MODEL_CONFIG_KEY = 'qa_ops_model_config';
 
@@ -187,6 +177,7 @@ export interface ConversationAttachment {
   mimeType: string;
   size: number;
   content: string;
+  contentSource: 'parsed-content';
   truncated: boolean;
   createdAt: string;
   status?: 'uploading' | 'ready' | 'error';
@@ -223,6 +214,16 @@ export interface ConversationSummary {
   updatedAt: string;
 }
 
+export interface ConversationMessageSearchResult {
+  threadId: string;
+  title: string;
+  messageIndex: number;
+  role: 'human' | 'ai';
+  createdAt: string;
+  updatedAt: string;
+  snippet: string;
+}
+
 export interface ConversationMessage {
   role: 'human' | 'ai';
   content: string;
@@ -242,6 +243,17 @@ export interface ConversationDetail {
 export async function getConversations() {
   return authRequest<{ data: ConversationSummary[] }>(
     '/api/admin/qa-ops/conversations',
+  );
+}
+
+export async function searchConversationMessages(
+  query: string,
+  limit = 20,
+  signal?: AbortSignal,
+) {
+  return authRequest<{ data: ConversationMessageSearchResult[] }>(
+    '/api/admin/qa-ops/conversations/messages/search',
+    { params: { q: query, limit }, signal },
   );
 }
 
@@ -275,10 +287,13 @@ export async function deleteConversation(threadId: string) {
   );
 }
 
-export async function getRolePresets() {
-  return authRequest<{ data: RolePresetCatalog }>(
-    '/api/admin/qa-ops/role-presets',
-  );
+export async function renameConversation(threadId: string, title: string) {
+  return authRequest<{
+    data: { threadId: string; title: string };
+  }>(`/api/admin/qa-ops/conversations/${encodeURIComponent(threadId)}/title`, {
+    method: 'PATCH',
+    data: { title },
+  });
 }
 
 export async function createArtifact(input: {
@@ -321,9 +336,14 @@ export async function downloadArtifact(id: string, filename: string) {
   const url = URL.createObjectURL(await getArtifactDownloadBlob(id));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = filename;
+  anchor.download = Array.from(filename, (character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return character === '/' || character === String.fromCharCode(92) || codePoint <= 0x1f || codePoint === 0x7f
+      ? '_'
+      : character;
+  }).join('').slice(0, 180) || 'artifact';
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 export async function createArtifactShare(
@@ -337,6 +357,25 @@ export async function createArtifactShare(
   return authRequest<{ data: ArtifactShare; available: boolean; error?: string }>(
     `/api/admin/qa-ops/artifacts/${encodeURIComponent(id)}/shares`,
     { method: 'POST', data: input },
+  );
+}
+
+export async function getArtifactShares(id: string) {
+  return authRequest<{
+    data: ArtifactShare[];
+    available: boolean;
+    error?: string;
+  }>(`/api/admin/qa-ops/artifacts/${encodeURIComponent(id)}/shares`);
+}
+
+export async function revokeArtifactShare(id: string, shareId: string) {
+  return authRequest<{
+    data: ArtifactShare;
+    available: boolean;
+    error?: string;
+  }>(
+    `/api/admin/qa-ops/artifacts/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}/revoke`,
+    { method: 'POST', data: {} },
   );
 }
 
@@ -486,7 +525,7 @@ export async function streamAguiAnswer(
 }
 
 export async function uploadConversationAttachment(file: File, threadId: string) {
-  if (file.size > 10 * 1024 * 1024) {
+  if (file.size > QA_ATTACHMENT_MAX_BYTES) {
     throw new Error('单个附件不能超过 10 MB');
   }
   const data = new FormData();

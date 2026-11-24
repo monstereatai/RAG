@@ -7,26 +7,28 @@ const mocks = vi.hoisted(() => ({
   getConversation: vi.fn(),
   getConversationAttachments: vi.fn(),
   getConversations: vi.fn(),
+  deleteConversation: vi.fn(),
+  deleteConversationAttachment: vi.fn(),
   getArtifacts: vi.fn(),
   getQaPlugins: vi.fn(),
-  getRolePresets: vi.fn(),
   streamAguiAnswer: vi.fn(),
   uploadConversationAttachment: vi.fn(),
 }));
 
 vi.mock('./service', () => ({
+  QA_ATTACHMENT_MAX_BYTES: 10 * 1024 * 1024,
+  QA_ATTACHMENT_MAX_PER_THREAD: 5,
   getConversation: mocks.getConversation,
   getConversationAttachments: mocks.getConversationAttachments,
   getConversations: mocks.getConversations,
   getQaPlugins: mocks.getQaPlugins,
-  getRolePresets: mocks.getRolePresets,
   streamAguiAnswer: mocks.streamAguiAnswer,
   uploadConversationAttachment: mocks.uploadConversationAttachment,
   createArtifact: vi.fn(),
   createArtifactShare: vi.fn(),
   createTtsWebSocket: vi.fn(),
-  deleteConversation: vi.fn(),
-  deleteConversationAttachment: vi.fn(),
+  deleteConversation: mocks.deleteConversation,
+  deleteConversationAttachment: mocks.deleteConversationAttachment,
   deleteConversationAttachments: vi.fn(),
   getArtifacts: mocks.getArtifacts,
   getEnabledQaModelOptions: vi.fn().mockReturnValue([]),
@@ -37,11 +39,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   mocks.getConversations.mockResolvedValue({ data: [] });
+  mocks.deleteConversation.mockResolvedValue({ success: true });
+  mocks.deleteConversationAttachment.mockResolvedValue({
+    data: { deleted: true },
+  });
   mocks.getArtifacts.mockResolvedValue({ data: [] });
   mocks.getQaPlugins.mockResolvedValue({ data: [] });
-  mocks.getRolePresets.mockResolvedValue({
-    data: { defaultRolePresetId: 'business-owner', roles: [] },
-  });
   mocks.getConversationAttachments.mockResolvedValue({ data: [] });
 });
 
@@ -95,9 +98,6 @@ describe('QA conversation lifecycle', () => {
       request = result.current.handleSelectConversation({
         threadId: 'old-thread',
         title: 'Old conversation',
-        messageCount: 1,
-        createdAt: '',
-        updatedAt: '',
       });
     });
     act(() => result.current.handleNewConversation());
@@ -127,6 +127,7 @@ describe('QA conversation lifecycle', () => {
           mimeType: 'text/plain',
           size: file.size,
           content: 'content',
+          contentSource: 'parsed-content',
           truncated: false,
           createdAt: new Date().toISOString(),
         },
@@ -144,5 +145,131 @@ describe('QA conversation lifecycle', () => {
       id: 'server-attachment',
       status: 'ready',
     });
+  });
+
+  it('rejects oversized attachments before making an upload request', async () => {
+    const file = new File(['content'], 'large.pdf', {
+      type: 'application/pdf',
+    });
+    Object.defineProperty(file, 'size', { value: 10 * 1024 * 1024 + 1 });
+    const { result } = renderHook(() => useQaOpsController());
+
+    await act(async () => result.current.handleAttachmentFiles([file]));
+
+    expect(mocks.uploadConversationAttachment).not.toHaveBeenCalled();
+    expect(result.current.attachments).toEqual([]);
+  });
+
+  it('keeps the current conversation state when deletion fails', async () => {
+    mocks.getConversations.mockResolvedValue({
+      data: [
+        {
+          threadId: 'thread-1',
+          title: 'Current conversation',
+          messageCount: 1,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    });
+    mocks.deleteConversation.mockRejectedValueOnce(new Error('permission denied'));
+    const { result } = renderHook(() => useQaOpsController());
+
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    act(() => {
+      result.current.setThreadId('thread-1');
+      result.current.setActiveTitle('Current conversation');
+      result.current.setMessages([
+        { id: 'message-1', role: 'user', content: 'keep me', createdAt: '' },
+      ]);
+      result.current.setAttachments([
+        {
+          id: 'attachment-1',
+          filename: 'notes.md',
+          mimeType: 'text/markdown',
+          size: 4,
+          content: 'keep',
+          contentSource: 'parsed-content',
+          truncated: false,
+          createdAt: '',
+          status: 'ready',
+        },
+      ]);
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.handleDeleteConversation('thread-1'),
+      ).resolves.toBe(false);
+    });
+
+    expect(result.current.threadId).toBe('thread-1');
+    expect(result.current.activeTitle).toBe('Current conversation');
+    expect(result.current.messages[0]?.content).toBe('keep me');
+    expect(result.current.attachments[0]?.id).toBe('attachment-1');
+    expect(result.current.conversations).toHaveLength(1);
+  });
+
+  it('clears the selected conversation only after successful deletion', async () => {
+    mocks.getConversations.mockResolvedValue({
+      data: [
+        {
+          threadId: 'thread-1',
+          title: 'Current conversation',
+          messageCount: 1,
+          createdAt: '',
+          updatedAt: '',
+        },
+      ],
+    });
+    const { result } = renderHook(() => useQaOpsController());
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    act(() => {
+      result.current.setThreadId('thread-1');
+      result.current.setMessages([
+        { id: 'message-1', role: 'user', content: 'remove me', createdAt: '' },
+      ]);
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.handleDeleteConversation('thread-1'),
+      ).resolves.toBe(true);
+    });
+
+    expect(mocks.deleteConversation).toHaveBeenCalledWith('thread-1');
+    expect(result.current.threadId).toBeUndefined();
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.conversations).toEqual([]);
+  });
+
+  it('keeps an attachment visible when its delete request fails', async () => {
+    mocks.deleteConversationAttachment.mockRejectedValueOnce(
+      new Error('attachment delete failed'),
+    );
+    const { result } = renderHook(() => useQaOpsController());
+    act(() => {
+      result.current.setThreadId('thread-1');
+      result.current.setAttachments([
+        {
+          id: 'attachment-1',
+          filename: 'notes.md',
+          mimeType: 'text/markdown',
+          size: 4,
+          content: 'keep',
+          contentSource: 'parsed-content',
+          truncated: false,
+          createdAt: '',
+          status: 'ready',
+        },
+      ]);
+    });
+
+    await act(async () => {
+      await result.current.handleRemoveAttachment(result.current.attachments[0]);
+    });
+
+    expect(result.current.attachments).toHaveLength(1);
+    expect(result.current.attachments[0]?.id).toBe('attachment-1');
   });
 });

@@ -1,4 +1,4 @@
-import { authRequest } from '@/services/rag-admin/api';
+import { authFetch, authRequest } from '@/services/rag-admin/api';
 import type { ProductionArtifactTarget } from './service';
 
 const productionWorkspacePath = (threadId: string) =>
@@ -249,21 +249,22 @@ export const getProductionArtifactPreview = (
 export const getProductionArtifactSource = (
   threadId: string,
   artifactId: string,
+  signal?: AbortSignal,
 ) =>
   authRequest<unknown>(
     `/api/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/source`,
+    { signal },
   );
 
 export const downloadProductionArtifact = (
   threadId: string,
   artifactId: string,
+  signal?: AbortSignal,
 ) =>
-  fetch(
+  authFetch(
     `/api/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/artifacts/${encodeURIComponent(artifactId)}/download`,
     {
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('access_token') ?? ''}`,
-      },
+      signal,
     },
   );
 

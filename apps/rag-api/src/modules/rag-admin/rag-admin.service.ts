@@ -645,6 +645,34 @@ export class RagAdminService implements OnModuleInit {
     return this.analyticsWorkflow.getConversation(threadId, userId, tenantId);
   }
 
+  searchConversationMessages(
+    query: string,
+    userId: string,
+    tenantId: string,
+    limit: number,
+  ) {
+    return this.analyticsWorkflow.searchConversationMessages(
+      query,
+      userId,
+      tenantId,
+      limit,
+    );
+  }
+
+  renameConversation(
+    threadId: string,
+    title: string,
+    userId: string,
+    tenantId: string,
+  ) {
+    return this.analyticsWorkflow.renameConversation(
+      threadId,
+      title,
+      userId,
+      tenantId,
+    );
+  }
+
   async deleteConversation(
     threadId: string,
     userId: string,

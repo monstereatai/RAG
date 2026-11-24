@@ -8,13 +8,12 @@ import {
 } from './role-presets';
 
 describe('role presets', () => {
-  it('uses business owner as the default full-chain role', () => {
+  it('does not apply a role preset when none is selected', () => {
     const context = resolveRoleContext();
 
-    expect(context.preset.id).toBe('business-owner');
+    expect(context.preset).toBeUndefined();
     expect(context.role).toBeUndefined();
-    expect(context.systemMessage).toContain('业务负责人');
-    expect(context.systemMessage).toContain('全流程');
+    expect(context.systemMessage).toBeUndefined();
   });
 
   it('provides usable tasks and questions for every role', () => {

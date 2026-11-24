@@ -5,7 +5,6 @@ import {
   isNearScrollBottom,
   mergeArtifacts,
   mergeMedia,
-  ROLE_PRESET_STORAGE_KEY,
   toAnswerArtifacts,
   toAnswerMedia,
 } from './qa-ops-controller-utils';
@@ -29,7 +28,6 @@ import {
   createTtsWebSocket,
   deleteConversation,
   deleteConversationAttachment,
-  deleteConversationAttachments,
   type GeneratedArtifact,
   getConversation,
   getConversationAttachments,
@@ -37,9 +35,9 @@ import {
   getEnabledQaModelOptions,
   getQaModelConfig,
   getQaPlugins,
-  getRolePresets,
+  QA_ATTACHMENT_MAX_BYTES,
+  QA_ATTACHMENT_MAX_PER_THREAD,
   type ReferenceChunk,
-  type RolePreset,
   streamAguiAnswer,
   uploadConversationAttachment,
 } from './service';
@@ -72,14 +70,6 @@ export function useQaOpsController() {
   );
   const [model, setModel] = React.useState<ChatModel>(modelConfig.defaultModel);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
-  const [rolePresets, setRolePresets] = React.useState<RolePreset[]>([]);
-  const [rolePresetId, setRolePresetId] = React.useState(() =>
-    typeof window === 'undefined'
-      ? 'business-owner'
-      : window.localStorage.getItem(ROLE_PRESET_STORAGE_KEY) ||
-        'business-owner',
-  );
-  const [rolePresetsLoading, setRolePresetsLoading] = React.useState(true);
   const [activeTitle, setActiveTitle] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [threadId, setThreadId] = React.useState<string | undefined>(undefined);
@@ -107,12 +97,25 @@ export function useQaOpsController() {
     scrollTop: number;
     scrollHeight: number;
   }>({ messageCount: 0, scrollTop: 0, scrollHeight: 0 });
+  const chatScrollPositionsRef = React.useRef(new Map<string, number>());
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const ttsRef = React.useRef<WebSocket | null>(null);
   const [ttsStatusByMessageId, setTtsStatusByMessageId] = React.useState<
     Record<string, TtsStatus>
   >({});
   const chatBodyRef = React.useRef<HTMLDivElement>(null);
+
+  const rememberChatScroll = (targetThreadId: string | undefined, scrollTop?: number) => {
+    if (!targetThreadId || scrollTop === undefined) return;
+    const positions = chatScrollPositionsRef.current;
+    positions.delete(targetThreadId);
+    positions.set(targetThreadId, scrollTop);
+    while (positions.size > 50) {
+      const oldestThreadId = positions.keys().next().value;
+      if (oldestThreadId === undefined) break;
+      positions.delete(oldestThreadId);
+    }
+  };
   const [artifactForm] = Form.useForm<ArtifactFormValues>();
   const [shareForm] = Form.useForm<ShareFormValues>();
   const [artifactModalOpen, setArtifactModalOpen] = React.useState(false);
@@ -254,6 +257,7 @@ export function useQaOpsController() {
   const handleChatScroll = () => {
     const element = chatBodyRef.current;
     if (!element) return;
+    rememberChatScroll(threadIdRef.current, element.scrollTop);
     shouldFollowChatRef.current = isNearScrollBottom(element);
     chatLayoutRef.current = {
       firstMessageId: messages[0]?.id,
@@ -313,45 +317,6 @@ export function useQaOpsController() {
   }, [availableQaPlugins]);
 
   React.useEffect(() => {
-    let active = true;
-    void getRolePresets()
-      .then((res) => {
-        if (!active) return;
-        const catalog = res.data;
-        const roles = Array.isArray(catalog?.roles) ? catalog.roles : [];
-        setRolePresets(roles);
-        setRolePresetId((currentRolePresetId) => {
-          if (roles.some((role) => role.id === currentRolePresetId)) {
-            return currentRolePresetId;
-          }
-          const nextRolePresetId =
-            catalog?.defaultRolePresetId || 'business-owner';
-          window.localStorage.setItem(
-            ROLE_PRESET_STORAGE_KEY,
-            nextRolePresetId,
-          );
-          return nextRolePresetId;
-        });
-      })
-      .finally(() => {
-        if (active) setRolePresetsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const activeRolePreset = React.useMemo(
-    () => rolePresets.find((role) => role.id === rolePresetId),
-    [rolePresetId, rolePresets],
-  );
-
-  const handleRolePresetChange = (nextRolePresetId: string) => {
-    setRolePresetId(nextRolePresetId);
-    window.localStorage.setItem(ROLE_PRESET_STORAGE_KEY, nextRolePresetId);
-  };
-
-  React.useEffect(() => {
     return () => {
       conversationGenerationRef.current += 1;
       chatRequestIdRef.current += 1;
@@ -377,6 +342,7 @@ export function useQaOpsController() {
 
   const handleNewConversation = () => {
     if (attachmentUploading) return;
+    rememberChatScroll(threadIdRef.current, chatBodyRef.current?.scrollTop);
     conversationGenerationRef.current += 1;
     chatRequestIdRef.current += 1;
     cancelRequestedRef.current = null;
@@ -395,38 +361,62 @@ export function useQaOpsController() {
     setLoading(false);
   };
 
-  const handleClearConversation = async () => {
-    if (attachmentUploading) return;
-    const previousThreadId = threadIdRef.current;
-    conversationGenerationRef.current += 1;
-    chatRequestIdRef.current += 1;
-    cancelRequestedRef.current = null;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    attachmentFilesRef.current.clear();
-    ttsRef.current?.close();
-    setTtsStatusByMessageId({});
-    setMessages([]);
-    shouldFollowChatRef.current = true;
-    chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
-    setThreadId(undefined);
-    threadIdRef.current = undefined;
-    setAttachments([]);
-    setActiveTitle('');
-    setLoading(false);
-    if (previousThreadId) {
-      try {
-        await deleteConversationAttachments(previousThreadId);
-        await deleteConversation(previousThreadId);
-        await loadConversations();
-      } catch {
-        // 静默失败
+  const handleDeleteConversation = async (targetThreadId: string) => {
+    if (!targetThreadId) return false;
+    if (targetThreadId === threadIdRef.current && attachmentUploading) {
+      antdMessage.error('附件仍在解析，请完成或移除附件后再删除会话');
+      return false;
+    }
+    if (targetThreadId === threadIdRef.current && loading) {
+      antdMessage.error('请先停止当前生成，再删除会话');
+      return false;
+    }
+
+    try {
+      const result = await deleteConversation(targetThreadId);
+      if (!result.success) throw new Error('删除会话失败，请重试');
+      chatScrollPositionsRef.current.delete(targetThreadId);
+
+      setConversations((current) =>
+        current.filter((item) => item.threadId !== targetThreadId),
+      );
+      if (threadIdRef.current === targetThreadId) {
+        conversationGenerationRef.current += 1;
+        chatRequestIdRef.current += 1;
+        cancelRequestedRef.current = null;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        attachmentFilesRef.current.clear();
+        ttsRef.current?.close();
+        setTtsStatusByMessageId({});
+        setMessages([]);
+        shouldFollowChatRef.current = true;
+        chatLayoutRef.current = {
+          messageCount: 0,
+          scrollTop: 0,
+          scrollHeight: 0,
+        };
+        setThreadId(undefined);
+        threadIdRef.current = undefined;
+        setAttachments([]);
+        setActiveTitle('');
+        setLoading(false);
       }
+      return true;
+    } catch (error) {
+      antdMessage.error(
+        error instanceof Error ? error.message : '删除会话失败，请重试',
+      );
+      return false;
     }
   };
 
-  const handleSelectConversation = async (item: ConversationSummary) => {
+  const handleSelectConversation = async (
+    item: Pick<ConversationSummary, 'threadId' | 'title'>,
+  ) => {
     if (attachmentUploading) return;
+    rememberChatScroll(threadIdRef.current, chatBodyRef.current?.scrollTop);
+    const targetScrollTop = chatScrollPositionsRef.current.get(item.threadId);
     conversationGenerationRef.current += 1;
     const requestGeneration = conversationGenerationRef.current;
     chatRequestIdRef.current += 1;
@@ -437,7 +427,7 @@ export function useQaOpsController() {
     ttsRef.current?.close();
     setTtsStatusByMessageId({});
     setMessages([]);
-    shouldFollowChatRef.current = true;
+    shouldFollowChatRef.current = targetScrollTop === undefined;
     chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
     setThreadId(item.threadId);
     threadIdRef.current = item.threadId;
@@ -522,6 +512,26 @@ export function useQaOpsController() {
       });
       if (requestGeneration !== conversationGenerationRef.current) return;
       setMessages(chatMessages);
+      if (targetScrollTop !== undefined) {
+        window.requestAnimationFrame(() => {
+          const element = chatBodyRef.current;
+          if (
+            !element ||
+            requestGeneration !== conversationGenerationRef.current ||
+            threadIdRef.current !== item.threadId
+          ) {
+            return;
+          }
+          element.scrollTop = Math.min(targetScrollTop, element.scrollHeight);
+          shouldFollowChatRef.current = isNearScrollBottom(element);
+          chatLayoutRef.current = {
+            firstMessageId: chatMessages[0]?.id,
+            messageCount: chatMessages.length,
+            scrollTop: element.scrollTop,
+            scrollHeight: element.scrollHeight,
+          };
+        });
+      }
     } catch {
       // 加载失败
     } finally {
@@ -610,12 +620,14 @@ export function useQaOpsController() {
     };
   };
 
-  const handleSend = () => {
+  const handleSend = (queryOverride?: string) => {
     const hasReadyAttachment = attachments.some(
       (item) => item.status === 'ready',
     );
     const query =
-      input.trim() || (hasReadyAttachment ? '请基于当前会话附件回答。' : '');
+      queryOverride?.trim() ||
+      input.trim() ||
+      (hasReadyAttachment ? '请基于当前会话附件回答。' : '');
     if (!query || loading || attachmentUploading) return;
 
     chatRequestIdRef.current += 1;
@@ -625,7 +637,7 @@ export function useQaOpsController() {
     abortRef.current?.abort();
     abortRef.current = null;
     shouldFollowChatRef.current = true;
-    setInput('');
+    if (queryOverride === undefined) setInput('');
     if (!activeTitle) {
       setActiveTitle(query);
     }
@@ -699,7 +711,7 @@ export function useQaOpsController() {
         }
       },
       threadId,
-      rolePresetId,
+      undefined,
       pluginKeys,
       attachments
         .filter((item) => item.status === 'ready')
@@ -746,8 +758,16 @@ export function useQaOpsController() {
   const handleAttachmentFiles = async (files: File[]) => {
     if (!files.length) return;
     if (attachmentUploading) return;
-    if (attachments.length + files.length > 5) {
-      antdMessage.error('一个会话最多上传 5 个附件');
+    const acceptedFiles = files.filter((file) => {
+      if (file.size > QA_ATTACHMENT_MAX_BYTES) {
+        antdMessage.error(`${file.name} 超过 10 MB，请选择较小的文件`);
+        return false;
+      }
+      return true;
+    });
+    if (!acceptedFiles.length) return;
+    if (attachments.length + acceptedFiles.length > QA_ATTACHMENT_MAX_PER_THREAD) {
+      antdMessage.error(`一个会话最多上传 ${QA_ATTACHMENT_MAX_PER_THREAD} 个附件`);
       return;
     }
 
@@ -761,7 +781,7 @@ export function useQaOpsController() {
     const requestGeneration = conversationGenerationRef.current;
     setAttachmentUploading(true);
     try {
-      for (const file of files) {
+      for (const file of acceptedFiles) {
         if (requestGeneration !== conversationGenerationRef.current) return;
         const localId = `uploading-${window.crypto.randomUUID()}`;
         attachmentFilesRef.current.set(localId, file);
@@ -773,6 +793,7 @@ export function useQaOpsController() {
             mimeType: file.type,
             size: file.size,
             content: '',
+            contentSource: 'parsed-content',
             truncated: false,
             createdAt: new Date().toISOString(),
             status: 'uploading',
@@ -1107,7 +1128,6 @@ export function useQaOpsController() {
 
   return {
     PAGE_SIZE,
-    activeRolePreset,
     activeTitle,
     artifactForm,
     artifactKindLabel,
@@ -1128,13 +1148,12 @@ export function useQaOpsController() {
     handleAttachmentFiles,
     handleAttachmentSelection,
     handleChatScroll,
-    handleClearConversation,
+    handleDeleteConversation,
     handleCreateArtifact,
     handleCreateShare,
     handleNewConversation,
     handlePlayTts,
     handleRemoveAttachment,
-    handleRolePresetChange,
     handleRetryAttachment,
     handleSelectConversation,
     handleSend,
@@ -1148,9 +1167,6 @@ export function useQaOpsController() {
     modelOptions,
     openArtifactModal,
     pluginKeys,
-    rolePresetId,
-    rolePresets,
-    rolePresetsLoading,
     selectedArtifact,
     setActiveTitle,
     setArtifactModalOpen,

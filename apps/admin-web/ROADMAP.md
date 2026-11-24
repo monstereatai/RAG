@@ -68,11 +68,11 @@
 - [x] 个人中心重做为个人资料、密码修改、登录记录、权限查询布局
 - [x] 系统用户管理重做为批量操作、筛选栏、用户表格与分页布局
 - [x] AI 问答页面接入 AG-UI 流式协议：`/api/admin/qa-ops/agui/stream` → admin-backend → rag-backend，支持 agentic/auto/simple 模式、事件轨迹、引用、路由、检索充分性、置信度与错误态
-- [x] AI 问答岗位预设：从 RAG 服务代理八个岗位目录，展示职责、常用任务和示例问题，本地记忆岗位选择并在 AG-UI 请求中透传 `rolePresetId`；与系统 RBAC 角色保持分离
+- [x] AI 问答普通回答：管理端默认不展示岗位工作台且不注入岗位预设；显式传入 `rolePresetId` 的客户端仍可使用岗位目录，和系统 RBAC 角色保持分离
 - [x] AI 问答产物中心：从当前输入或最近回答生成 Markdown、Word、Excel、SVG 架构图和 PNG，支持任务状态轮询、下载、内部／外部分享
 - [x] AI 问答直接生成附件：对话请求明确文件类型时，解析 AG-UI `output.artifacts`，在回答卡片内轮询状态并提供下载、分享按钮
 - [x] 外部分享页：`/shared/artifacts/:token` 无需登录，展示文件信息、有效期、下载次数并预览 PNG／SVG；390px 移动端无横向溢出
-- [x] Agent 运营工作台：`/agent-ops` 支持产研运工作流启动与人工审批、Agent 单案例评测、Bad Case 审核回灌和调用轨迹查询
+- [x] 产研中台入口：顶栏“产研中台”进入 `/agent-ops`，首屏展示产研运工作流，并提供人工审批、Agent 单案例评测、Bad Case 审核回灌和调用轨迹查询
 - [x] Agent 运营菜单补齐：Agent Evals 和调用轨迹新增独立路由及左侧菜单入口，仍复用原有评测和 Trace 接口
 - [x] Agent 运营移动端：390px 下隐藏冗长品牌文字，表单、页签、按钮无横向溢出
 

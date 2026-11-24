@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import type { Response } from 'express';
 import { RagAdminController } from './rag-admin.controller';
 
@@ -11,6 +12,8 @@ describe('RagAdminController permission contract', () => {
     searchImages: jest.fn(),
     searchImagesByImage: jest.fn(),
     getImageAsset: jest.fn(),
+    searchConversationMessages: jest.fn(),
+    renameConversation: jest.fn(),
   };
   const controller = new RagAdminController(
     service as never,
@@ -214,5 +217,77 @@ describe('RagAdminController permission contract', () => {
       'private, no-store',
     );
     expect(sendMock).toHaveBeenCalledWith(image.buffer);
+  });
+
+  it('rejects empty message searches and scopes valid searches to the mapped owner and tenant', async () => {
+    const originalTenantId = process.env.RAG_ADMIN_TENANT_ID;
+    process.env.RAG_ADMIN_TENANT_ID = 'tenant-a';
+    const adminUserId = `admin:${'c'.repeat(58)}`;
+    try {
+      await expect(
+        controller.searchConversationMessages('   ', undefined, adminUserId),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.searchConversationMessages).not.toHaveBeenCalled();
+
+      service.searchConversationMessages.mockResolvedValue([
+        { threadId: 'thread-1' },
+      ]);
+      await expect(
+        controller.searchConversationMessages(
+          '  keyword  ',
+          '1000',
+          adminUserId,
+        ),
+      ).resolves.toEqual([{ threadId: 'thread-1' }]);
+      expect(service.searchConversationMessages).toHaveBeenCalledWith(
+        'keyword',
+        adminUserId,
+        'tenant-a',
+        50,
+      );
+    } finally {
+      if (originalTenantId === undefined) {
+        delete process.env.RAG_ADMIN_TENANT_ID;
+      } else {
+        process.env.RAG_ADMIN_TENANT_ID = originalTenantId;
+      }
+    }
+  });
+
+  it('validates title input and treats an owner or tenant mismatch as not found', async () => {
+    const originalTenantId = process.env.RAG_ADMIN_TENANT_ID;
+    process.env.RAG_ADMIN_TENANT_ID = 'tenant-a';
+    const adminUserId = `admin:${'d'.repeat(58)}`;
+    try {
+      await expect(
+        controller.renameConversation(
+          'thread-1',
+          { title: ' '.repeat(101) },
+          adminUserId,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(service.renameConversation).not.toHaveBeenCalled();
+
+      service.renameConversation.mockResolvedValue(null);
+      await expect(
+        controller.renameConversation(
+          'thread-1',
+          { title: 'Renamed' },
+          adminUserId,
+        ),
+      ).rejects.toThrow(NotFoundException);
+      expect(service.renameConversation).toHaveBeenCalledWith(
+        'thread-1',
+        'Renamed',
+        adminUserId,
+        'tenant-a',
+      );
+    } finally {
+      if (originalTenantId === undefined) {
+        delete process.env.RAG_ADMIN_TENANT_ID;
+      } else {
+        process.env.RAG_ADMIN_TENANT_ID = originalTenantId;
+      }
+    }
   });
 });

@@ -1,0 +1,29 @@
+{
+  "base_commit": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+  "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T001.json",
+  "new_files": [
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx"
+  ],
+  "modified_preexisting_files": [],
+  "touched_files": [
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx"
+  ],
+  "allow_patterns": [
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-layout.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx"
+  ],
+  "internal_patterns": [
+    "specs/007-qa-desktop-workbench/**",
+    "specs/007-qa-desktop-workbench/scope-baseline-T001.json"
+  ],
+  "outside_scope": [],
+  "passed": true
+}

@@ -33,13 +33,23 @@ import {
 } from 'antd';
 import React from 'react';
 import { ModulePage, qaNav } from '@/components/AdminShell';
+import {
+  getAgentTasks,
+  getProductionWorkflow,
+  unwrapData,
+} from '../agent-ops/service';
+import { getProductionWorkspaceCodingTask } from '../agent-ops/workspace-service';
 import type { QaOpsController } from './qa-ops-controller';
 import { TaskProgressPanel } from './workbench/task-progress-panel';
-import type { WorkbenchTask } from './workbench/workbench-tasks';
+import type {
+  WorkbenchTask,
+  WorkbenchTaskPanelViewState,
+} from './workbench/workbench-tasks';
 import { WorkbenchLayout } from './workbench/workbench-layout';
 import {
   WorkspacePanel,
   type WorkspaceSearchSelection,
+  type WorkspaceViewState,
 } from './workbench/workspace-panel';
 import type { WorkspaceFile } from './workbench/workspace-data';
 import {
@@ -60,16 +70,174 @@ import {
 } from './qa-ops-view-utils';
 import {
   type ChatModel,
-  deleteConversation,
-  deleteConversationAttachments,
+  type ConversationMessageSearchResult,
+  QA_ATTACHMENT_ACCEPT,
+  QA_ATTACHMENT_MAX_BYTES,
+  QA_ATTACHMENT_MAX_PER_THREAD,
   downloadArtifact,
+  renameConversation,
+  searchConversationMessages,
   submitConversationBadCase,
 } from './service';
+
+function responseStatus(value: unknown) {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  return typeof record.status === 'number' ? record.status : undefined;
+}
+
+function isNotFoundResponse(value: unknown) {
+  const root = value && typeof value === 'object'
+    ? (value as Record<string, unknown>)
+    : undefined;
+  const response = root?.response && typeof root.response === 'object'
+    ? (root.response as Record<string, unknown>)
+    : undefined;
+  return responseStatus(value) === 404 || responseStatus(response) === 404;
+}
+
+function responseError(value: unknown) {
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (typeof record.error === 'string' && record.error) return record.error;
+  }
+  return '任务状态读取失败，请稍后重试';
+}
+
+async function getThreadTaskStatuses(threadId: string) {
+  const [agentResponse, workflowResponse] = await Promise.all([
+    getAgentTasks(threadId),
+    getProductionWorkflow(threadId).catch((error: unknown) => {
+      if (isNotFoundResponse(error)) return null;
+      throw error;
+    }),
+  ]);
+
+  const agentRoot = agentResponse && typeof agentResponse === 'object'
+    ? (agentResponse as Record<string, unknown>)
+    : undefined;
+  if (agentRoot?.available === false) throw new Error(responseError(agentRoot));
+  const agentData = unwrapData<unknown>(agentResponse);
+  const agentRows = Array.isArray(agentData)
+    ? agentData
+    : agentData && typeof agentData === 'object' &&
+        Array.isArray((agentData as { tasks?: unknown }).tasks)
+      ? (agentData as { tasks: unknown[] }).tasks
+      : undefined;
+  if (!agentRows) throw new Error('Agent 任务状态读取失败，已取消删除');
+  if (agentRows.some((task) => !task || typeof task !== 'object')) {
+    throw new Error('Agent 任务归属无法确认，已取消删除');
+  }
+  const ownedAgentRows = agentRows.map((task) => {
+    const row = task as Record<string, unknown>;
+    if (row.threadId !== threadId) {
+      throw new Error('Agent 任务归属无法确认，已取消删除');
+    }
+    return {
+      id: typeof row.id === 'string' ? row.id : '',
+      threadId,
+      taskType: typeof row.taskType === 'string' ? row.taskType : undefined,
+      status: typeof row.status === 'string' ? row.status.toLowerCase() : 'unknown',
+    };
+  }) as Array<{
+    id: string;
+    threadId: string;
+    taskType?: string;
+    status: string;
+  }>;
+
+  const codingRows = ownedAgentRows.filter(
+    (task) => task.taskType === 'coding_task',
+  );
+  if (codingRows.some((task) => !task.id)) {
+    throw new Error('工作区任务编号缺失，已取消删除');
+  }
+  const codingResponses = await Promise.all(
+    codingRows.map((task) => getProductionWorkspaceCodingTask(threadId, task.id)),
+  );
+  const statuses = ownedAgentRows
+    .filter((task) => task.taskType !== 'coding_task')
+    .map((task) => task.status.toLowerCase());
+  for (const response of codingResponses) {
+    const root = response && typeof response === 'object'
+      ? (response as Record<string, unknown>)
+      : undefined;
+    if (root?.available === false) throw new Error(responseError(root));
+    const task = unwrapData<unknown>(response);
+    if (!task || typeof task !== 'object') {
+      throw new Error('工作区任务状态读取失败，请稍后重试');
+    }
+    const row = task as Record<string, unknown>;
+    if (row.threadId !== threadId || typeof row.status !== 'string') {
+      throw new Error('工作区任务归属无法确认，已取消删除');
+    }
+    statuses.push(row.status.toLowerCase());
+  }
+
+  if (workflowResponse) {
+    const workflowRoot = workflowResponse && typeof workflowResponse === 'object'
+      ? (workflowResponse as Record<string, unknown>)
+      : undefined;
+    if (workflowRoot?.available === false) {
+      if (workflowRoot.status !== 404) {
+        throw new Error(responseError(workflowRoot));
+      }
+    } else {
+      const workflow = unwrapData<unknown>(workflowResponse);
+      if (workflow && typeof workflow === 'object') {
+        const row = workflow as Record<string, unknown>;
+        if (row.threadId !== threadId) {
+          throw new Error('Workflow 归属无法确认，已取消删除');
+        }
+        statuses.push(
+          typeof row.status === 'string' ? row.status.toLowerCase() : 'unknown',
+        );
+      }
+    }
+  }
+
+  return statuses;
+}
+
+const terminalTaskStatuses = new Set([
+  'completed',
+  'approved',
+  'failed',
+  'verification_failed',
+  'budget_exceeded',
+  'rejected',
+  'cancelled',
+  'canceled',
+]);
+
+const NEW_THREAD_KEY = '__new-thread__';
+type SearchMode = 'all' | 'files';
+
+const DEFAULT_WORKSPACE_VIEW_STATE: WorkspaceViewState = { activeTab: 'files' };
+const DEFAULT_TASK_PANEL_VIEW_STATE: WorkbenchTaskPanelViewState = {
+  openTaskKeys: [],
+  lastSeenAtByTask: {},
+};
+
+function isEditableTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+      Boolean(target.closest('[role="textbox"]')))
+  );
+}
+
+function messageSearchSnippet(content: string, query: string) {
+  const index = content.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
+  const start = Math.max(0, index - 48);
+  const end = Math.min(content.length, index + query.length + 96);
+  return `${start > 0 ? '…' : ''}${content.slice(start, end)}${end < content.length ? '…' : ''}`;
+}
 
 export function QaOpsView(props: QaOpsController) {
   const {
     PAGE_SIZE,
-    activeRolePreset,
     activeTitle,
     artifactForm,
     artifactKindLabel,
@@ -90,14 +258,13 @@ export function QaOpsView(props: QaOpsController) {
     handleAttachmentFiles,
     handleAttachmentSelection,
     handleChatScroll,
-    handleClearConversation,
+    handleDeleteConversation,
     handleCreateArtifact,
     handleCreateShare,
-    handleNewConversation,
+    handleNewConversation: startNewConversation,
     handlePlayTts,
     handleRemoveAttachment,
-    handleRolePresetChange,
-    handleSelectConversation,
+    handleSelectConversation: loadConversation,
     handleSend,
     handleStopGeneration,
     handleRetryAttachment,
@@ -109,24 +276,18 @@ export function QaOpsView(props: QaOpsController) {
     modelOptions,
     openArtifactModal,
     pluginKeys,
-    rolePresetId,
-    rolePresets,
-    rolePresetsLoading,
     selectedArtifact,
     setActiveTitle,
     setArtifactModalOpen,
-    setAttachments,
     setBadCaseMessage,
     setBadCaseSubmitting,
     setConvPage,
-    setConversations,
     setInput,
-    setMessages,
     setModel,
+    setConversations,
     setPluginKeys,
     setSelectedArtifact,
     setShareModalOpen,
-    setThreadId,
     shareForm,
     shareModalOpen,
     sidebarLoading,
@@ -138,25 +299,53 @@ export function QaOpsView(props: QaOpsController) {
   const [isWorkflow, setIsWorkflow] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchMode, setSearchMode] = React.useState<SearchMode>('all');
+  const [selectedSearchResult, setSelectedSearchResult] = React.useState(0);
+  const [historicalMessageResults, setHistoricalMessageResults] = React.useState<
+    ConversationMessageSearchResult[]
+  >([]);
+  const [messageSearchLoading, setMessageSearchLoading] = React.useState(false);
+  const [messageSearchError, setMessageSearchError] = React.useState<string>();
+  const pendingMessageFocusRef = React.useRef<
+    { threadId: string; messageId: string } | undefined
+  >(undefined);
+  const [renameTarget, setRenameTarget] = React.useState<
+    (typeof conversations)[number] | undefined
+  >();
+  const [renameTitle, setRenameTitle] = React.useState('');
+  const [renameSubmitting, setRenameSubmitting] = React.useState(false);
+  const [conversationQuery, setConversationQuery] = React.useState('');
+  const [conversationSort, setConversationSort] = React.useState<
+    'recent' | 'messages'
+  >('recent');
   const [workspaceFiles, setWorkspaceFiles] = React.useState<WorkspaceFile[]>([]);
-  const [workbenchTasks, setWorkbenchTasks] = React.useState<WorkbenchTask[]>([]);
+  const [workbenchTasksByThread, setWorkbenchTasksByThread] = React.useState<
+    Record<string, WorkbenchTask[]>
+  >({});
+  const [workspaceViewStateByContext, setWorkspaceViewStateByContext] =
+    React.useState<Record<string, WorkspaceViewState>>({});
+  const [taskViewStateByThread, setTaskViewStateByThread] = React.useState<
+    Record<string, WorkbenchTaskPanelViewState>
+  >({});
   const [searchSelection, setSearchSelection] =
     React.useState<WorkspaceSearchSelection>();
   const searchRequestId = React.useRef(0);
+  const historicalSearchRequestId = React.useRef(0);
+  const draftsByThreadRef = React.useRef(new Map<string, string>());
+  const activeThreadKey = threadId ?? NEW_THREAD_KEY;
+  const workbenchTasks = workbenchTasksByThread[activeThreadKey] ?? [];
 
   React.useEffect(() => {
     setIsWorkflow(false);
     setWorkspaceFiles([]);
-    setWorkbenchTasks([]);
     setSearchSelection(undefined);
   }, [threadId]);
 
   React.useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (isWorkbenchSearchShortcut(event)) {
+      if (event.key === 'Escape' && searchOpen) {
         event.preventDefault();
-        setSearchQuery('');
-        setSearchOpen(true);
+        setSearchOpen(false);
         return;
       }
       if (
@@ -166,12 +355,62 @@ export function QaOpsView(props: QaOpsController) {
       ) {
         event.preventDefault();
         handleSend();
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
+      if (isWorkbenchSearchShortcut(event)) {
+        event.preventDefault();
+        setSearchMode('all');
+        setSearchQuery('');
+        setSelectedSearchResult(0);
+        setSearchOpen(true);
       }
     };
 
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [handleSend]);
+  }, [handleSend, searchOpen]);
+
+  React.useEffect(() => {
+    const query = searchQuery.trim();
+    if (!searchOpen || searchMode !== 'all' || query.length < 2) {
+      setHistoricalMessageResults([]);
+      setMessageSearchLoading(false);
+      setMessageSearchError(undefined);
+      return;
+    }
+
+    const requestId = ++historicalSearchRequestId.current;
+    const controller = new AbortController();
+    setMessageSearchLoading(true);
+    setMessageSearchError(undefined);
+    const timer = window.setTimeout(() => {
+      void searchConversationMessages(query, 50, controller.signal)
+        .then((result) => {
+          if (requestId !== historicalSearchRequestId.current) return;
+          setHistoricalMessageResults(result.data ?? []);
+        })
+        .catch((error: unknown) => {
+          if (requestId !== historicalSearchRequestId.current || controller.signal.aborted) {
+            return;
+          }
+          setMessageSearchError(
+            error instanceof Error ? error.message : '消息搜索失败，请重试',
+          );
+          setHistoricalMessageResults([]);
+        })
+        .finally(() => {
+          if (requestId === historicalSearchRequestId.current) {
+            setMessageSearchLoading(false);
+          }
+        });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchMode, searchOpen, searchQuery]);
 
   const handleWorkspaceFilesChange = React.useCallback(
     (receivedThreadId: string, files: WorkspaceFile[]) => {
@@ -182,17 +421,63 @@ export function QaOpsView(props: QaOpsController) {
 
   const handleWorkbenchTasksChange = React.useCallback(
     (receivedThreadId: string, tasks: WorkbenchTask[]) => {
-      if (threadIdRef.current === receivedThreadId) setWorkbenchTasks(tasks);
+      if (threadIdRef.current !== receivedThreadId) return;
+      setWorkbenchTasksByThread((current) => ({
+        ...current,
+        [receivedThreadId]: tasks,
+      }));
     },
     [threadIdRef],
+  );
+
+  const taskViewState =
+    taskViewStateByThread[activeThreadKey] ?? DEFAULT_TASK_PANEL_VIEW_STATE;
+  const activeWorkspaceStateKey = `${activeThreadKey}::${taskViewState.activeTaskKey ?? 'thread'}`;
+  const currentWorkspaceViewState =
+    workspaceViewStateByContext[activeWorkspaceStateKey] ??
+    DEFAULT_WORKSPACE_VIEW_STATE;
+  const activeTask = workbenchTasks.find(
+    (task) => `${task.source}:${task.id}` === taskViewState.activeTaskKey,
+  );
+  const handleWorkspaceViewStateChange = React.useCallback(
+    (state: WorkspaceViewState) => {
+      setWorkspaceViewStateByContext((current) => ({
+        ...current,
+        [activeWorkspaceStateKey]: state,
+      }));
+    },
+    [activeWorkspaceStateKey],
+  );
+  const handleTaskViewStateChange = React.useCallback(
+    (state: WorkbenchTaskPanelViewState) => {
+      setTaskViewStateByThread((current) => ({
+        ...current,
+        [activeThreadKey]: state,
+      }));
+    },
+    [activeThreadKey],
+  );
+  const handleSearchSelectionConsumed = React.useCallback(
+    (requestId: number) => {
+      setSearchSelection((current) =>
+        current?.requestId === requestId ? undefined : current,
+      );
+    },
+    [],
   );
 
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
   const matchesSearch = (value: string) =>
     value.toLocaleLowerCase().includes(normalizedSearchQuery);
-  const conversationResults = normalizedSearchQuery
+  const conversationResults = searchMode === 'all' && normalizedSearchQuery
     ? conversations.filter((conversation) =>
         matchesSearch(`${conversation.title} ${conversation.threadId}`),
+      )
+    : [];
+  const messageRows = messages.map((message, index) => ({ message, index }));
+  const messageResults = searchMode === 'all' && normalizedSearchQuery
+    ? messageRows.filter(
+        ({ message }) => message.content && matchesSearch(message.content),
       )
     : [];
   const fileResults = normalizedSearchQuery
@@ -200,7 +485,7 @@ export function QaOpsView(props: QaOpsController) {
         matchesSearch(`${file.title} ${file.filename} ${file.source}`),
       )
     : [];
-  const taskResults = normalizedSearchQuery
+  const taskResults = searchMode === 'all' && normalizedSearchQuery
     ? workbenchTasks.filter((task) =>
         matchesSearch(
           `${task.title} ${task.description ?? ''} ${task.summary ?? ''} ${task.rawStatus}`,
@@ -208,7 +493,64 @@ export function QaOpsView(props: QaOpsController) {
       )
     : [];
 
+  React.useEffect(() => {
+    setSelectedSearchResult(0);
+  }, [normalizedSearchQuery, searchMode]);
+
+  const visibleConversations = React.useMemo(() => {
+    const query = conversationQuery.trim().toLocaleLowerCase();
+    const filtered = conversations.filter((conversation) =>
+      `${conversation.title} ${conversation.threadId}`
+        .toLocaleLowerCase()
+        .includes(query),
+    );
+    return filtered.sort((left, right) =>
+      conversationSort === 'messages'
+        ? right.messageCount - left.messageCount
+        : new Date(right.updatedAt).getTime() -
+          new Date(left.updatedAt).getTime(),
+    );
+  }, [conversationQuery, conversationSort, conversations]);
+
+  React.useEffect(() => {
+    setConvPage(1);
+  }, [conversationQuery, setConvPage]);
+
+  const saveCurrentDraft = () => {
+    draftsByThreadRef.current.set(activeThreadKey, input);
+  };
+
+  const handleOpenConversation = (
+    conversation: Pick<(typeof conversations)[number], 'threadId' | 'title'>,
+  ) => {
+    if (attachmentUploading) {
+      antdMessage.warning('附件仍在解析，请完成或移除附件后再切换会话');
+      return;
+    }
+    saveCurrentDraft();
+    void loadConversation(conversation);
+    setInput(draftsByThreadRef.current.get(conversation.threadId) ?? '');
+  };
+
+  const handleOpenNewConversation = () => {
+    if (attachmentUploading) {
+      antdMessage.warning('附件仍在解析，请完成或移除附件后再切换会话');
+      return;
+    }
+    saveCurrentDraft();
+    startNewConversation();
+    setInput(draftsByThreadRef.current.get(NEW_THREAD_KEY) ?? '');
+  };
+
+  const openSearch = (mode: SearchMode = 'all') => {
+    setSearchMode(mode);
+    setSearchQuery('');
+    setSelectedSearchResult(0);
+    setSearchOpen(true);
+  };
+
   const selectSearchFile = (file: WorkspaceFile) => {
+    handleTaskViewStateChange({ ...taskViewState, activeTaskKey: undefined });
     searchRequestId.current += 1;
     setSearchSelection({
       requestId: searchRequestId.current,
@@ -228,6 +570,124 @@ export function QaOpsView(props: QaOpsController) {
     setSearchOpen(false);
   };
 
+  const selectSearchConversation = (conversation: (typeof conversations)[number]) => {
+    handleOpenConversation(conversation);
+    setSearchOpen(false);
+  };
+
+  const scrollToMessage = React.useCallback((messageId: string) => {
+    window.requestAnimationFrame(() => {
+      document
+        .getElementById(`qa-message-${encodeURIComponent(messageId)}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }, []);
+
+  React.useEffect(() => {
+    const pending = pendingMessageFocusRef.current;
+    if (!pending || threadId !== pending.threadId) return;
+    if (messages.some((message) => message.id === pending.messageId)) {
+      pendingMessageFocusRef.current = undefined;
+      scrollToMessage(pending.messageId);
+      return;
+    }
+    if (!loading) {
+      pendingMessageFocusRef.current = undefined;
+      antdMessage.info('该消息已不在当前会话中');
+    }
+  }, [loading, messages, scrollToMessage, threadId]);
+
+  const selectSearchMessage = (
+    targetThreadId: string | undefined,
+    messageId: string,
+    targetTitle?: string,
+  ) => {
+    if (targetThreadId && targetThreadId !== threadIdRef.current) {
+      if (attachmentUploading) {
+        antdMessage.error('附件仍在解析，请完成或移除附件后再切换会话');
+        return;
+      }
+      pendingMessageFocusRef.current = { threadId: targetThreadId, messageId };
+      const conversation = conversations.find(
+        (item) => item.threadId === targetThreadId,
+      );
+      handleOpenConversation(
+        conversation ?? {
+          threadId: targetThreadId,
+          title: targetTitle ?? targetThreadId,
+        },
+      );
+    } else {
+      scrollToMessage(messageId);
+    }
+    setSearchOpen(false);
+  };
+
+  const remoteMessageResults = historicalMessageResults.filter(
+    (result) => result.threadId !== threadId || !messageRows.some(
+      ({ message, index }) =>
+        index === result.messageIndex &&
+        message.role === (result.role === 'human' ? 'user' : 'assistant'),
+    ),
+  );
+  const searchResults = [
+    ...conversationResults.slice(0, 8).map((conversation) => ({
+      key: `conversation:${conversation.threadId}`,
+      label: `会话 · ${conversation.title}`,
+      detail: `${conversation.messageCount} 条消息 · ${formatTime(conversation.updatedAt)}`,
+      onSelect: () => selectSearchConversation(conversation),
+    })),
+    ...messageResults.slice(0, 8).map(({ message }) => ({
+      key: `message:${threadId ?? 'new'}:${message.id}`,
+      label: `消息 · ${message.role === 'user' ? '你' : 'AI'}`,
+      detail: `${activeTitle || '当前会话'} · ${message.createdAt} · ${messageSearchSnippet(message.content, normalizedSearchQuery)}`,
+      onSelect: () => selectSearchMessage(threadId, message.id),
+    })),
+    ...remoteMessageResults.slice(0, 20).map((result) => ({
+      key: `message:${result.threadId}:${result.role}:${result.messageIndex}`,
+      label: `消息 · ${result.role === 'human' ? '你' : 'AI'}`,
+      detail: `${result.title} · ${formatTime(result.updatedAt)} · ${messageSearchSnippet(result.snippet, normalizedSearchQuery)}`,
+      onSelect: () =>
+        selectSearchMessage(
+          result.threadId,
+          `${result.role}-${result.messageIndex}`,
+          result.title,
+        ),
+    })),
+    ...fileResults.slice(0, 8).map((file) => ({
+      key: `file:${file.key}`,
+      label: `${file.source === 'attachment' ? '文件' : '产物'} · ${file.title}`,
+      detail: `${activeTitle || '当前会话'} · ${file.filename} · ${file.source} · ${formatTime(file.updatedAt ?? file.createdAt)}`,
+      onSelect: () => selectSearchFile(file),
+    })),
+    ...taskResults.slice(0, 8).map((task) => ({
+      key: `task:${task.source}:${task.id}`,
+      label: `任务 · ${task.title}`,
+      detail: `${threadId ?? ''} · ${task.updatedAt ? formatTime(task.updatedAt) : ''} · ${task.summary ?? task.description ?? task.rawStatus}`,
+      onSelect: () => selectSearchTask(task),
+    })),
+  ];
+
+  const handleSearchResultKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'ArrowDown' && searchResults.length > 0) {
+      event.preventDefault();
+      setSelectedSearchResult((current) =>
+        Math.min(current + 1, searchResults.length - 1),
+      );
+    } else if (event.key === 'ArrowUp' && searchResults.length > 0) {
+      event.preventDefault();
+      setSelectedSearchResult((current) => Math.max(current - 1, 0));
+    } else if (event.key === 'Enter' && searchResults[selectedSearchResult]) {
+      event.preventDefault();
+      searchResults[selectedSearchResult].onSelect();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setSearchOpen(false);
+    }
+  };
+
   const copyText = (content: string, label: string) => {
     void copyTextToClipboard(content)
       .then(() => antdMessage.success(`${label}已复制`))
@@ -236,6 +696,14 @@ export function QaOpsView(props: QaOpsController) {
           error instanceof Error ? error.message : `${label}复制失败`,
         ),
       );
+  };
+
+  const handleRetryMessage = (messageIndex: number) => {
+    const previousUserMessage = messages
+      .slice(0, messageIndex)
+      .reverse()
+      .find((message) => message.role === 'user' && message.content.trim());
+    if (previousUserMessage) handleSend(previousUserMessage.content);
   };
 
   const handleFileDragOver = (event: React.DragEvent<HTMLElement>) => {
@@ -251,6 +719,89 @@ export function QaOpsView(props: QaOpsController) {
     void handleAttachmentFiles(files);
   };
 
+  const confirmDeleteConversation = (targetThreadId: string) => {
+    Modal.confirm({
+      title: '删除会话',
+      content: (
+        <div>
+          <p>删除后聊天记录和会话附件将无法从此工作台访问。</p>
+          <p>
+            删除前会读取该会话的 Agent、Workflow 和 Coding Task。仍在排队、执行或等待处理的任务会阻止删除。
+          </p>
+          <p>
+            任务检查基于本次 API 返回，不能与删除操作原子锁定；检查完成后新创建的任务不在覆盖范围内。
+          </p>
+        </div>
+      ),
+      okText: '删除会话',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        let statuses: string[];
+        try {
+          statuses = await getThreadTaskStatuses(targetThreadId);
+        } catch (error) {
+          antdMessage.error(
+            error instanceof Error ? error.message : '任务状态读取失败，已取消删除',
+          );
+          return;
+        }
+        const activeCount = statuses.filter(
+          (status) => !terminalTaskStatuses.has(status),
+        ).length;
+        if (activeCount > 0) {
+          antdMessage.error(
+            `该会话有 ${activeCount} 个尚未终态的任务，请先完成或取消任务`,
+          );
+          return;
+        }
+        if (await handleDeleteConversation(targetThreadId)) {
+          antdMessage.success('会话已删除');
+        }
+      },
+    });
+  };
+
+  const openRenameConversation = (conversation: (typeof conversations)[number]) => {
+    setRenameTarget(conversation);
+    setRenameTitle(conversation.title);
+  };
+
+  const handleRenameConversation = async () => {
+    if (!renameTarget) return;
+    const title = renameTitle.trim();
+    if (!title) {
+      antdMessage.error('会话名称不能为空');
+      return;
+    }
+    setRenameSubmitting(true);
+    try {
+      const result = await renameConversation(renameTarget.threadId, title);
+      if (
+        result.data?.threadId !== renameTarget.threadId ||
+        result.data.title !== title
+      ) {
+        throw new Error('会话名称更新失败');
+      }
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.threadId === renameTarget.threadId
+            ? { ...conversation, title }
+            : conversation,
+        ),
+      );
+      if (threadId === renameTarget.threadId) setActiveTitle(title);
+      setRenameTarget(undefined);
+      antdMessage.success('会话名称已更新');
+    } catch (error) {
+      antdMessage.error(
+        error instanceof Error ? error.message : '会话名称更新失败',
+      );
+    } finally {
+      setRenameSubmitting(false);
+    }
+  };
+
   return (
     <ModulePage activeKey="new" navItems={qaNav} title="AI问答">
       <WorkbenchLayout
@@ -258,17 +809,15 @@ export function QaOpsView(props: QaOpsController) {
           <div className="chat-head">
             <h2>{activeTitle || 'AI 智能问答'}</h2>
             <Space>
-              <Button
-                icon={<FileAddOutlined />}
-                onClick={() => openArtifactModal()}
-              >
-                生成文件
+              <Button onClick={() => openSearch()} type="text">
+                搜索工作台（Ctrl/⌘ + K）
               </Button>
               <Button
                 icon={<DeleteOutlined />}
-                onClick={handleClearConversation}
+                disabled={!threadId}
+                onClick={() => threadId && confirmDeleteConversation(threadId)}
               >
-                清空对话
+                删除会话
               </Button>
             </Space>
           </div>
@@ -282,37 +831,39 @@ export function QaOpsView(props: QaOpsController) {
                 items: [
                   {
                     key: 'sortNewest',
-                    label: '按时间排序',
+                      label: conversationSort === 'recent' ? '✓ 最近使用' : '最近使用',
                   },
                   {
                     key: 'sortCount',
-                    label: '按消息数排序',
+                      label: conversationSort === 'messages' ? '✓ 消息数' : '消息数',
                   },
                 ],
                 onClick: ({ key }) => {
-                  const sorted = [...conversations];
-                  if (key === 'sortNewest') {
-                    sorted.sort(
-                      (a, b) =>
-                        new Date(b.updatedAt).getTime() -
-                        new Date(a.updatedAt).getTime(),
-                    );
-                  } else if (key === 'sortCount') {
-                    sorted.sort((a, b) => b.messageCount - a.messageCount);
-                  }
-                  setConversations(sorted);
+                    setConversationSort(key === 'sortCount' ? 'messages' : 'recent');
                 },
               }}
               placement="bottomRight"
             >
-              <Button type="text" icon={<MenuOutlined />} />
+              <Button
+                aria-label="会话排序"
+                icon={<MenuOutlined />}
+                title="会话排序"
+                type="text"
+              />
             </Dropdown>
           </div>
+          <Input
+            allowClear
+            aria-label="搜索会话列表"
+            onChange={(event) => setConversationQuery(event.target.value)}
+            placeholder="搜索会话"
+            value={conversationQuery}
+          />
           <Button
             block
             ghost
             icon={<PlusOutlined />}
-            onClick={handleNewConversation}
+            onClick={handleOpenNewConversation}
             size="large"
             type="primary"
           >
@@ -321,25 +872,33 @@ export function QaOpsView(props: QaOpsController) {
           <div className="conversation-list">
             {sidebarLoading ? (
               <div className="empty-conversations">加载中...</div>
-            ) : conversations.length === 0 ? (
-              <div className="empty-conversations">暂无对话</div>
+            ) : visibleConversations.length === 0 ? (
+              <div className="empty-conversations">
+                {conversationQuery.trim() ? '没有匹配的会话' : '暂无对话'}
+              </div>
             ) : (
-              conversations.slice(0, convPage * PAGE_SIZE).map((item) => (
-                <button
+              visibleConversations.slice(0, convPage * PAGE_SIZE).map((item) => (
+                <div
                   className={`conv-item${item.threadId === threadId ? ' active' : ''}`}
                   key={item.threadId}
-                  onClick={() => handleSelectConversation(item)}
-                  type="button"
-                  onKeyDown={(e) =>
-                    e.key === 'Enter' && handleSelectConversation(item)
-                  }
                 >
-                  <strong>{item.title}</strong>
-                  <span>{formatTime(item.updatedAt)}</span>
-                  <p>{item.messageCount} 条消息</p>
+                  <button
+                    aria-pressed={item.threadId === threadId}
+                    className="conv-select-btn"
+                    onClick={() => handleOpenConversation(item)}
+                    type="button"
+                  >
+                    <strong>{item.title}</strong>
+                    <span>{formatTime(item.updatedAt)}</span>
+                    <p>{item.messageCount} 条消息</p>
+                  </button>
                   <Dropdown
                     menu={{
                       items: [
+                        {
+                          key: 'rename',
+                          label: '重命名会话',
+                        },
                         {
                           key: 'delete',
                           label: '删除会话',
@@ -347,46 +906,36 @@ export function QaOpsView(props: QaOpsController) {
                           icon: <DeleteOutlined />,
                         },
                       ],
-                      onClick: async ({ domEvent }) => {
+                      onClick: async ({ key, domEvent }) => {
                         domEvent.stopPropagation();
-                        try {
-                          await deleteConversationAttachments(item.threadId);
-                          await deleteConversation(item.threadId);
-                          setConversations((prev) =>
-                            prev.filter((c) => c.threadId !== item.threadId),
-                          );
-                          if (threadId === item.threadId) {
-                            setMessages([]);
-                            setThreadId(undefined);
-                            threadIdRef.current = undefined;
-                            setAttachments([]);
-                            setActiveTitle('');
-                          }
-                        } catch {
-                          // 删除失败
+                        if (key === 'rename') {
+                          openRenameConversation(item);
+                        } else if (key === 'delete') {
+                          confirmDeleteConversation(item.threadId);
                         }
                       },
                     }}
                     placement="bottomRight"
                     trigger={['click']}
                   >
-                    <span
+                    <Button
+                      aria-label={`更多操作：${item.title}`}
                       className="conv-more-btn"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <EllipsisOutlined />
-                    </span>
+                      icon={<EllipsisOutlined />}
+                      title={`更多操作：${item.title}`}
+                      type="text"
+                    />
                   </Dropdown>
-                </button>
+                </div>
               ))
             )}
-            {conversations.length > convPage * PAGE_SIZE && (
+            {visibleConversations.length > convPage * PAGE_SIZE && (
               <Button
                 block
                 type="link"
                 onClick={() => setConvPage((p) => p + 1)}
               >
-                查看更多会话（{conversations.length - convPage * PAGE_SIZE}）⌄
+                查看更多会话（{visibleConversations.length - convPage * PAGE_SIZE}）⌄
               </Button>
             )}
           </div>
@@ -399,21 +948,6 @@ export function QaOpsView(props: QaOpsController) {
             onDragOver={handleFileDragOver}
             onDrop={handleFileDrop}
           >
-          <div className="qa-role-toolbar">
-            <span>服务岗位</span>
-            <Select
-              aria-label="服务岗位"
-              loading={rolePresetsLoading}
-              onChange={handleRolePresetChange}
-              options={rolePresets.map((role) => ({
-                label: role.name,
-                value: role.id,
-              }))}
-              placeholder="选择岗位"
-              value={rolePresetId}
-            />
-            <p>{activeRolePreset?.summary ?? '正在加载岗位能力...'}</p>
-          </div>
           <div
             className="chat-body"
             onScroll={handleChatScroll}
@@ -421,7 +955,11 @@ export function QaOpsView(props: QaOpsController) {
           >
             {messages.map((message, messageIndex) =>
               message.role === 'user' ? (
-                <div className="message user" key={message.id}>
+                <div
+                  className="message user"
+                  id={`qa-message-${encodeURIComponent(message.id)}`}
+                  key={message.id}
+                >
                   <div>
                     <p>{message.content}</p>
                     <span>{message.createdAt}</span>
@@ -439,7 +977,11 @@ export function QaOpsView(props: QaOpsController) {
                   </Avatar>
                 </div>
               ) : (
-                <div className="message assistant" key={message.id}>
+                <div
+                  className="message assistant"
+                  id={`qa-message-${encodeURIComponent(message.id)}`}
+                  key={message.id}
+                >
                   <Avatar>AI</Avatar>
                   <div className="answer-card">
                     {message.content ? (
@@ -456,6 +998,15 @@ export function QaOpsView(props: QaOpsController) {
                           {getStreamingStatusText(message.runState?.phase)}
                         </p>
                       )
+                    )}
+                    {message.status === 'error' && (
+                      <Button
+                        disabled={loading || attachmentUploading}
+                        onClick={() => handleRetryMessage(messageIndex)}
+                        size="small"
+                      >
+                        重试上一个问题
+                      </Button>
                     )}
                     {message.status === 'done' && message.content && (
                       <Space className="answer-copy-actions" wrap>
@@ -756,51 +1307,15 @@ export function QaOpsView(props: QaOpsController) {
             )}
           </div>
           {messages.length === 0 && (
-            <div className="qa-role-workspace">
-              <div className="qa-role-intro">
-                <span className="qa-role-mark">
-                  {activeRolePreset?.shortName ?? '岗位'}
-                </span>
-                <div>
-                  <strong>{activeRolePreset?.name ?? '岗位能力加载中'}</strong>
-                  <p>{activeRolePreset?.summary}</p>
-                </div>
-              </div>
-              <div className="qa-role-responsibilities">
-                {activeRolePreset?.responsibilities.map((item) => (
-                  <span key={item}>{item}</span>
-                ))}
-              </div>
-              <div className="qa-role-actions">
-                <strong>常用任务</strong>
-                <div>
-                  {activeRolePreset?.starterTasks.map((item) => (
-                    <Button key={item} onClick={() => setInput(item)}>
-                      {item}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <div className="qa-role-questions">
-                <strong>直接开始</strong>
-                <div>
-                  {activeRolePreset?.suggestedQuestions.map((item) => (
-                    <button
-                      key={item}
-                      onClick={() => setInput(item)}
-                      type="button"
-                    >
-                      {item}
-                    </button>
-                  ))}
-                </div>
-              </div>
+            <div className="qa-empty-state">
+              <strong>有什么可以帮您？</strong>
+              <p>直接提问，我会结合知识库资料回答并标注来源。</p>
             </div>
           )}
           <div className="chat-input">
             <input
               ref={attachmentInputRef}
-              accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.md,.markdown,.docx,.pdf"
+              accept={QA_ATTACHMENT_ACCEPT}
               aria-label="上传对话附件"
               hidden
               multiple
@@ -828,6 +1343,11 @@ export function QaOpsView(props: QaOpsController) {
               placeholder="请输入问题，Shift + Enter 换行"
               value={input}
             />
+            <span className="qa-attachment-note">
+              支持 PDF、DOCX、MD、TXT 和图片；单个不超过{' '}
+              {QA_ATTACHMENT_MAX_BYTES / (1024 * 1024)} MB，每会话最多{' '}
+              {QA_ATTACHMENT_MAX_PER_THREAD} 个。服务端仅暂存解析文本/识别结果，不保存原文件。
+            </span>
             {attachments.length > 0 && (
               <div className="qa-attachment-list" aria-live="polite">
                 {attachments.map((attachment) => (
@@ -845,13 +1365,22 @@ export function QaOpsView(props: QaOpsController) {
                         ? '解析中…'
                         : attachment.status === 'error'
                           ? '解析失败'
-                          : `${Math.ceil(attachment.size / 1024)} KB`}
+                        : `${Math.ceil(attachment.size / 1024)} KB${attachment.truncated ? ' · 内容已截断' : ''}`}
                     </span>
                     <Button
                       aria-label={`移除 ${attachment.filename}`}
                       disabled={attachment.status === 'uploading'}
                       icon={<CloseOutlined />}
-                      onClick={() => void handleRemoveAttachment(attachment)}
+                      onClick={() =>
+                        Modal.confirm({
+                          title: '移除附件',
+                          content: `确定从当前会话移除“${attachment.filename}”吗？`,
+                          okText: '移除',
+                          okButtonProps: { danger: true },
+                          cancelText: '取消',
+                          onOk: () => handleRemoveAttachment(attachment),
+                        })
+                      }
                       size="small"
                       type="text"
                     />
@@ -867,44 +1396,55 @@ export function QaOpsView(props: QaOpsController) {
                     )}
                   </div>
                 ))}
-                <span className="qa-attachment-note">
-                  附件只用于当前会话，不会进入长期知识库
-                </span>
               </div>
             )}
             <div>
-              <select
-                aria-label="模型"
-                onChange={(event) => setModel(event.target.value as ChatModel)}
-                value={model}
-              >
-                {modelOptions.map((item) => (
-                  <option key={item.key} value={item.key}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <span className="chat-plugin-label">插件</span>
-              <Select
-                aria-label="插件能力包"
-                className="chat-plugin-control"
-                mode="multiple"
-                allowClear
-                maxTagCount="responsive"
-                placeholder={
-                  availableQaPlugins.length
-                    ? '选择插件能力包（可多选）'
-                    : '当前链路暂无可用插件'
-                }
-                value={pluginKeys}
-                disabled={!availableQaPlugins.length}
-                options={availableQaPlugins.map((plugin) => ({
-                  label: plugin.displayName ?? plugin.key,
-                  value: plugin.key,
-                  title: plugin.key,
-                }))}
-                onChange={(values) => setPluginKeys(values)}
-              />
+              <span className="qa-model-summary">
+                模型 · {modelOptions.find((item) => item.key === model)?.label ?? model}
+              </span>
+              <details className="qa-advanced-settings">
+                <summary>模型与工具设置</summary>
+                <div>
+                  <label>
+                    模型
+                    <select
+                      aria-label="模型"
+                      onChange={(event) => setModel(event.target.value as ChatModel)}
+                      value={model}
+                    >
+                      {modelOptions.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label htmlFor="qa-plugin-capabilities">
+                    插件能力包
+                    <Select
+                      aria-label="插件能力包"
+                      className="chat-plugin-control"
+                      id="qa-plugin-capabilities"
+                      mode="multiple"
+                      allowClear
+                      maxTagCount="responsive"
+                      placeholder={
+                        availableQaPlugins.length
+                          ? '选择插件能力包（可多选）'
+                          : '当前链路暂无可用插件'
+                      }
+                      value={pluginKeys}
+                      disabled={!availableQaPlugins.length}
+                      options={availableQaPlugins.map((plugin) => ({
+                        label: plugin.displayName ?? plugin.key,
+                        value: plugin.key,
+                        title: plugin.key,
+                      }))}
+                      onChange={(values) => setPluginKeys(values)}
+                    />
+                  </label>
+                </div>
+              </details>
               <span>{input.length} / 2000</span>
               <Button
                 disabled={
@@ -943,7 +1483,7 @@ export function QaOpsView(props: QaOpsController) {
                     attachmentUploading
                   }
                   icon={<SendOutlined />}
-                  onClick={handleSend}
+                  onClick={() => handleSend()}
                   type="primary"
                 >
                   发送
@@ -959,15 +1499,22 @@ export function QaOpsView(props: QaOpsController) {
             executionPanel={
               <TaskProgressPanel
                 onTasksChange={handleWorkbenchTasksChange}
+                onSearchSelectionConsumed={handleSearchSelectionConsumed}
                 onWorkflowDetected={setIsWorkflow}
+                onViewStateChange={handleTaskViewStateChange}
+                searchRequestId={searchSelection?.requestId}
                 selectedTaskKey={searchSelection?.taskKey}
                 threadId={threadId}
+                viewState={taskViewState}
               />
             }
+            activeTask={activeTask}
+            activeTaskKey={taskViewState.activeTaskKey}
             isWorkflow={isWorkflow}
             mountExecutionPanel={searchOpen}
             onArtifactsChange={handleWorkspaceArtifactsChange}
             onFilesChange={handleWorkspaceFilesChange}
+            onSearchSelectionConsumed={handleSearchSelectionConsumed}
             onShareArtifact={(artifact) => {
               setSelectedArtifact(artifact);
               shareForm.setFieldsValue({
@@ -976,12 +1523,31 @@ export function QaOpsView(props: QaOpsController) {
               });
               setShareModalOpen(true);
             }}
+            onViewStateChange={handleWorkspaceViewStateChange}
             refreshKey={workspaceRefreshKey}
             searchSelection={searchSelection}
             threadId={threadId}
+            viewState={currentWorkspaceViewState}
           />
         }
       />
+      <Modal
+        confirmLoading={renameSubmitting}
+        okText="保存名称"
+        onCancel={() => setRenameTarget(undefined)}
+        onOk={handleRenameConversation}
+        open={Boolean(renameTarget)}
+        title="重命名会话"
+      >
+        <Input
+          aria-label="会话名称"
+          autoFocus
+          maxLength={100}
+          onChange={(event) => setRenameTitle(event.target.value)}
+          onPressEnter={() => void handleRenameConversation()}
+          value={renameTitle}
+        />
+      </Modal>
       <Modal
         footer={null}
         onCancel={() => setSearchOpen(false)}
@@ -991,17 +1557,45 @@ export function QaOpsView(props: QaOpsController) {
       >
         <Input
           autoFocus
+          onKeyDown={handleSearchResultKeyDown}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="搜索会话、文件或任务"
+          placeholder="搜索会话、消息、文件或任务"
           value={searchQuery}
         />
+        <Space aria-label="搜索范围" role="group" size="small" style={{ marginTop: 8 }}>
+          <Button
+            aria-pressed={searchMode === 'all'}
+            onClick={() => setSearchMode('all')}
+            size="small"
+            type={searchMode === 'all' ? 'primary' : 'default'}
+          >
+            全部
+          </Button>
+          <Button
+            aria-pressed={searchMode === 'files'}
+            onClick={() => setSearchMode('files')}
+            size="small"
+            type={searchMode === 'files' ? 'primary' : 'default'}
+          >
+            文件
+          </Button>
+        </Space>
         <section
           aria-label="工作台搜索结果"
+          className="qa-global-search-results"
           style={{ maxHeight: 420, overflowY: 'auto', paddingTop: 12 }}
         >
           {!normalizedSearchQuery ? (
-            <p>输入关键词，搜索已加载的会话、当前会话文件和任务。</p>
-          ) : conversationResults.length + fileResults.length + taskResults.length === 0 ? (
+            <p>
+              输入关键词搜索已加载的会话、消息、当前会话文件和任务。使用 ↑ ↓ 选择，Enter 打开，Esc 关闭。
+            </p>
+          ) : searchResults.length === 0 && messageSearchLoading ? (
+            <p aria-live="polite">正在搜索已授权会话的历史消息…</p>
+          ) : searchResults.length === 0 && messageSearchError ? (
+            <p role="alert">历史消息搜索失败：{messageSearchError}</p>
+          ) : searchResults.length === 0 && normalizedSearchQuery.length < 2 ? (
+            <p>历史消息搜索至少需要 2 个字符；会话、文件和任务仍可按当前关键词筛选。</p>
+          ) : searchResults.length === 0 ? (
             <p>没有找到匹配项。</p>
           ) : (
             <Space
@@ -1009,45 +1603,31 @@ export function QaOpsView(props: QaOpsController) {
               size="small"
               style={{ alignItems: 'stretch', width: '100%' }}
             >
-              {conversationResults.slice(0, 8).map((conversation) => (
+              {searchResults.map((result, index) => (
                 <Button
                   block
-                  key={`conversation:${conversation.threadId}`}
-                  onClick={() => {
-                    void handleSelectConversation(conversation);
-                    setSearchOpen(false);
-                  }}
-                  style={{ textAlign: 'left' }}
+                  className={
+                    index === selectedSearchResult
+                      ? 'qa-global-search-result active'
+                      : 'qa-global-search-result'
+                  }
+                  key={result.key}
+                  onClick={result.onSelect}
+                  onMouseEnter={() => setSelectedSearchResult(index)}
+                  title={result.detail}
                   type="text"
                 >
-                  会话 · {conversation.title}
-                </Button>
-              ))}
-              {fileResults.slice(0, 8).map((file) => (
-                <Button
-                  block
-                  key={`file:${file.key}`}
-                  onClick={() => selectSearchFile(file)}
-                  style={{ textAlign: 'left' }}
-                  title={file.filename}
-                  type="text"
-                >
-                  文件 · {file.title}
-                </Button>
-              ))}
-              {taskResults.slice(0, 8).map((task) => (
-                <Button
-                  block
-                  key={`task:${task.source}:${task.id}`}
-                  onClick={() => selectSearchTask(task)}
-                  style={{ textAlign: 'left' }}
-                  title={task.description ?? task.summary}
-                  type="text"
-                >
-                  任务 · {task.title}
+                  <span>{result.label}</span>
+                  {result.detail && <small>{result.detail}</small>}
                 </Button>
               ))}
             </Space>
+          )}
+          {searchResults.length > 0 && messageSearchLoading && (
+            <p aria-live="polite">正在搜索其他会话中的历史消息…</p>
+          )}
+          {searchResults.length > 0 && messageSearchError && (
+            <p role="alert">历史消息搜索失败：{messageSearchError}</p>
           )}
         </section>
       </Modal>

@@ -12,6 +12,7 @@ import { VisionProvider } from '../../providers/vision/vision.provider';
 import {
   detectDocumentKind,
   extractDocumentText,
+  validateDocumentFormat,
   type SupportedDocumentKind,
 } from '../document/document-parser.util';
 import type { RetrievedChunk } from '../../rag/evidence/retrieval.types';
@@ -53,6 +54,7 @@ export interface ConversationAttachment {
   mimeType: string;
   size: number;
   content: string;
+  contentSource: 'parsed-content';
   truncated: boolean;
   createdAt: string;
 }
@@ -124,6 +126,9 @@ export class ConversationAttachmentService {
     }
 
     const kind = this.resolveAllowedKind(file.originalname);
+    if (kind === 'image') {
+      await validateDocumentFormat(file.buffer, kind, file.originalname);
+    }
     const content =
       kind === 'image'
         ? await this.extractImage(file)
@@ -147,9 +152,10 @@ export class ConversationAttachmentService {
     const attachment: ConversationAttachment = {
       id: randomUUID(),
       filename: this.safeFilename(file.originalname),
-      mimeType: file.mimetype || 'application/octet-stream',
+      mimeType: this.mimeTypeForFile(file.originalname, kind),
       size: file.size,
       content: text,
+      contentSource: 'parsed-content',
       truncated,
       createdAt: new Date().toISOString(),
     };
@@ -169,7 +175,7 @@ export class ConversationAttachmentService {
       }
     } catch (error) {
       this.logger.warn(
-        `Attachment embedding failed, storing lexical-only v2 data: ${error instanceof Error ? error.message : String(error)}`,
+        `Attachment embedding failed, storing lexical-only v2 data: errorType=${error instanceof Error ? error.name : 'UnknownError'}`,
       );
     }
 
@@ -448,21 +454,27 @@ export class ConversationAttachmentService {
       );
     }
     const sections = [`# 图片附件：${this.safeFilename(file.originalname)}`];
-    const errors: string[] = [];
+    let failed = false;
     if (capabilities.ocr) {
       try {
-        const result = await this.vision.ocr(file.buffer, file.mimetype);
+        const result = await this.vision.ocr(
+          file.buffer,
+          this.mimeTypeForFile(file.originalname, 'image'),
+        );
         if (result.text?.trim())
           sections.push(`## OCR 文字\n${result.text.trim()}`);
       } catch (error) {
-        errors.push(error instanceof Error ? error.message : 'OCR 失败');
+        failed = true;
+        this.logger.warn(
+          `Attachment OCR failed: errorType=${error instanceof Error ? error.name : 'UnknownError'}`,
+        );
       }
     }
     if (capabilities.imageUnderstanding) {
       try {
         const result = await this.vision.describeImage(
           file.buffer,
-          file.mimetype,
+          this.mimeTypeForFile(file.originalname, 'image'),
         );
         if (result.description?.trim()) {
           sections.push(`## 图片内容\n${result.description.trim()}`);
@@ -470,12 +482,17 @@ export class ConversationAttachmentService {
         if (result.tags?.length)
           sections.push(`标签：${result.tags.join('、')}`);
       } catch (error) {
-        errors.push(error instanceof Error ? error.message : '图片理解失败');
+        failed = true;
+        this.logger.warn(
+          `Attachment image understanding failed: errorType=${error instanceof Error ? error.name : 'UnknownError'}`,
+        );
       }
     }
     if (sections.length === 1) {
       throw new BadRequestException(
-        `图片解析失败${errors.length ? `：${errors.join('；')}` : '，没有识别到文字或图像内容'}`,
+        failed
+          ? '图片解析失败，请确认文件有效或稍后重试'
+          : '图片解析失败，没有识别到文字或图像内容',
       );
     }
     return sections.join('\n\n');
@@ -486,10 +503,10 @@ export class ConversationAttachmentService {
     try {
       kind = detectDocumentKind(filename);
     } catch {
-      throw new BadRequestException('只支持图片、MD、DOCX 和 PDF 文件');
+      throw new BadRequestException('只支持图片、MD、TXT、DOCX 和 PDF 文件');
     }
-    if (!['image', 'markdown', 'docx', 'pdf'].includes(kind)) {
-      throw new BadRequestException('只支持图片、MD、DOCX 和 PDF 文件');
+    if (!['image', 'markdown', 'text', 'docx', 'pdf'].includes(kind)) {
+      throw new BadRequestException('只支持图片、MD、TXT、DOCX 和 PDF 文件');
     }
     if (
       kind === 'image' &&
@@ -507,6 +524,20 @@ export class ConversationAttachmentService {
   private imageSubtype(filename: string) {
     const extension = filename.split('.').pop()?.toLowerCase();
     return extension === 'jpg' ? 'jpeg' : (extension ?? '');
+  }
+
+  private mimeTypeForFile(
+    filename: string,
+    kind: SupportedDocumentKind,
+  ): string {
+    if (kind === 'image') return `image/${this.imageSubtype(filename)}`;
+    if (kind === 'pdf') return 'application/pdf';
+    if (kind === 'docx') {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    if (kind === 'markdown') return 'text/markdown';
+    if (kind === 'text') return 'text/plain';
+    return 'application/octet-stream';
   }
 
   private splitIntoChunks(attachment: ConversationAttachment) {
@@ -776,6 +807,7 @@ export class ConversationAttachmentService {
       mimeType: attachment.mimeType,
       size: attachment.size,
       content: attachment.content,
+      contentSource: 'parsed-content',
       truncated: attachment.truncated,
       createdAt: attachment.createdAt,
     };

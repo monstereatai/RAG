@@ -3,6 +3,7 @@ import { QaOpsController } from './qa-ops.controller';
 import { QaOpsAguiStreamProxyService } from './qa-ops-agui-stream-proxy.service';
 import { RagClientService } from '../rag-client/rag-client.service';
 import type { Response } from 'express';
+import { REQUIRE_PERMISSION_KEY } from '../../common/decorators/require-permission.decorator';
 
 describe('QaOpsController — SSE Streaming', () => {
   let controller: QaOpsController;
@@ -18,6 +19,13 @@ describe('QaOpsController — SSE Streaming', () => {
       getQaCostSummary: jest.fn(),
       getRolePresets: jest.fn(),
       getConversations: jest.fn(),
+      uploadQaConversationAttachment: jest.fn(),
+      listQaConversationAttachments: jest.fn(),
+      deleteQaConversationAttachment: jest.fn(),
+      deleteQaConversationAttachments: jest.fn(),
+      searchConversationMessages: jest.fn(),
+      renameConversation: jest.fn(),
+      deleteConversation: jest.fn(),
       listPlatformPlugins: jest.fn(),
     } as any;
 
@@ -51,6 +59,142 @@ describe('QaOpsController — SSE Streaming', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('requires write permission for conversation deletion', async () => {
+    expect(
+      Reflect.getMetadata(REQUIRE_PERMISSION_KEY, controller.deleteConversation),
+    ).toEqual(['admin:qa-ops:write']);
+
+    ragClient.deleteConversation.mockResolvedValue({
+      available: true,
+      status: 200,
+      data: { success: true },
+    } as any);
+    await expect(
+      controller.deleteConversation('thread-1', mockReq as any),
+    ).resolves.toEqual({ success: true });
+    expect(ragClient.deleteConversation).toHaveBeenCalledWith(
+      'thread-1',
+      'test-user',
+    );
+  });
+
+  it('does not report success when the RAG delete request fails', async () => {
+    ragClient.deleteConversation.mockResolvedValue({
+      available: false,
+      status: 503,
+      error: 'upstream failed',
+    } as any);
+    await expect(
+      controller.deleteConversation('thread-1', mockReq as any),
+    ).rejects.toThrow('upstream failed');
+  });
+
+  it('requires tenant context and scopes attachment reads to it', async () => {
+    const tenantRequest = {
+      ...mockReq,
+      user: { userId: 'test-user', tenantId: 'tenant-a' },
+    };
+    ragClient.listQaConversationAttachments.mockResolvedValue({
+      available: true,
+      status: 200,
+      data: [],
+    } as any);
+
+    await expect(
+      controller.listConversationAttachments('thread-1', tenantRequest as any),
+    ).resolves.toEqual({ data: [], available: true });
+    expect(ragClient.listQaConversationAttachments).toHaveBeenCalledWith(
+      'test-user',
+      'thread-1',
+      'tenant-a',
+    );
+
+    await expect(
+      controller.listConversationAttachments('thread-1', mockReq as any),
+    ).rejects.toThrow('authenticated tenant is required');
+    expect(ragClient.listQaConversationAttachments).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires read permission and caps conversation message search results', async () => {
+    expect(
+      Reflect.getMetadata(
+        REQUIRE_PERMISSION_KEY,
+        controller.searchConversationMessages,
+      ),
+    ).toEqual(['admin:qa-ops:read']);
+    ragClient.searchConversationMessages.mockResolvedValue({
+      available: true,
+      status: 200,
+      data: [
+        {
+          threadId: 'thread-1',
+          title: 'Conversation title',
+          messageIndex: 2,
+          role: 'human',
+          createdAt: '2026-01-02T03:04:05.000Z',
+          updatedAt: '2026-01-03T03:04:05.000Z',
+          snippet: 'match',
+        },
+      ],
+    } as any);
+
+    await expect(
+      controller.searchConversationMessages('  keyword  ', '1000', mockReq as any),
+    ).resolves.toEqual({
+      data: [
+        {
+          threadId: 'thread-1',
+          title: 'Conversation title',
+          messageIndex: 2,
+          role: 'human',
+          createdAt: '2026-01-02T03:04:05.000Z',
+          updatedAt: '2026-01-03T03:04:05.000Z',
+          snippet: 'match',
+        },
+      ],
+    });
+    expect(ragClient.searchConversationMessages).toHaveBeenCalledWith(
+      'test-user',
+      'keyword',
+      50,
+    );
+  });
+
+  it('rejects empty conversation search before calling RAG', async () => {
+    await expect(
+      controller.searchConversationMessages('   ', undefined, mockReq as any),
+    ).rejects.toThrow('Search query must be between 1 and 200 characters.');
+    expect(ragClient.searchConversationMessages).not.toHaveBeenCalled();
+  });
+
+  it('requires write permission and validates conversation titles before rename', async () => {
+    expect(
+      Reflect.getMetadata(REQUIRE_PERMISSION_KEY, controller.renameConversation),
+    ).toEqual(['admin:qa-ops:write']);
+    await expect(
+      controller.renameConversation('thread-1', { title: '  ' }, mockReq as any),
+    ).rejects.toThrow('Conversation title must be between 1 and 100 characters.');
+    expect(ragClient.renameConversation).not.toHaveBeenCalled();
+
+    ragClient.renameConversation.mockResolvedValue({
+      available: true,
+      status: 200,
+      data: { threadId: 'thread-1', title: 'Renamed' },
+    } as any);
+    await expect(
+      controller.renameConversation(
+        'thread-1',
+        { title: '  Renamed  ' },
+        mockReq as any,
+      ),
+    ).resolves.toEqual({ data: { threadId: 'thread-1', title: 'Renamed' } });
+    expect(ragClient.renameConversation).toHaveBeenCalledWith(
+      'thread-1',
+      'test-user',
+      'Renamed',
+    );
   });
 
   describe('query validation', () => {

@@ -406,8 +406,8 @@ sequenceDiagram
 - `rag_feedback` 保存真实用户反馈、错误归因、召回快照和回归集状态，未经审核不进入 Prompt 或 Few-Shot。
 - `AddGameProductionRagGovernance` migration 为上述业务元数据、生命周期、query log 快照和反馈表提供 schema；本地开发库已执行，生产环境仍需独立审批。
 - `role-presets.ts` 是岗位目录的唯一事实源，静态提供业务负责人、产品、设计、前端、后端、测试、运营和项目管理八个预设；前端通过 `GET /chat/role-presets` 获取，不重复维护角色 Prompt。
-- 岗位预设在统一“业务负责人”基础身份上注入当前服务对象、职责和回答结构，并将角色别名归一为 `roleScope`；它不替代 RBAC，不新增数据库表。
-- 用户端和管理后台 QA 工作台共用该目录：用户端调用 `/chat/role-presets`，管理后台经 `apps/admin-api` 代理 `/rag/admin/role-presets`；两条 AG-UI 链路都透传同一个 `rolePresetId`。
+- 仅在请求显式提供 `rolePresetId` 时，岗位预设才注入当前服务对象、职责和回答结构，并将角色别名归一为 `roleScope`；未提供时使用普通问答上下文。岗位预设不替代 RBAC，不新增数据库表。
+- 用户端通过 `/chat/role-presets` 读取目录并显式透传 `rolePresetId`；管理后台 QA 默认不指定岗位以提供普通回答，Admin API 仍兼容显式岗位参数。
 - Milvus 存储 dense vector，主 collection 默认 HNSW。
 - Elasticsearch 存储全文检索索引。
 - 内存 BM25 索引用于快速关键词召回和降级。

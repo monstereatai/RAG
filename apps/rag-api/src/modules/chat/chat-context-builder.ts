@@ -234,13 +234,17 @@ export class ChatContextBuilder {
         priority: Number.MAX_SAFE_INTEGER,
         required: true,
       },
-      {
-        source: 'role_preset',
-        role: 'system',
-        content: roleContext.systemMessage,
-        priority: Number.MAX_SAFE_INTEGER,
-        required: true,
-      },
+      ...(roleContext.systemMessage
+        ? [
+            {
+              source: 'role_preset' as const,
+              role: 'system' as const,
+              content: roleContext.systemMessage,
+              priority: Number.MAX_SAFE_INTEGER,
+              required: true,
+            },
+          ]
+        : []),
       ...memoryContextBlocks.map((block) => ({
         source: block.source,
         role: 'system' as const,
@@ -383,7 +387,7 @@ export class ChatContextBuilder {
         memoryCandidates: memoryResult.userMemories.length,
         sessionMemoryCandidates: memoryResult.sessionMemories.length,
         objectiveFactQuery,
-        role: roleContext.role ?? 'business-owner',
+        role: roleContext.role ?? 'general',
         hasSupplementalEvidence: Boolean(supplementalEvidence?.length),
       },
     };

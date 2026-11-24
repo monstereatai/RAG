@@ -1,0 +1,224 @@
+{
+  "schema_version": 2,
+  "change_id": "005-issue-driven-fix-workflow",
+  "mode": "standard",
+  "status": "plan_draft",
+  "current_task": null,
+  "waiting_for": null,
+  "artifacts": {
+    "spec": "specs/005-issue-driven-fix-workflow/spec.md",
+    "plan": "specs/005-issue-driven-fix-workflow/plan.md",
+    "tasks": "specs/005-issue-driven-fix-workflow/tasks.md",
+    "verify": "specs/005-issue-driven-fix-workflow/verify.md"
+  },
+  "controls": {
+    "commit_strategy": "none",
+    "branch": null,
+    "independent_review": "off"
+  },
+  "approvals": {
+    "spec": {
+      "at": "2026-11-21T02:36:02Z",
+      "approver": "主人",
+      "evidence": "用户明确回复：可以帮我加上；此前已讨论 QA 问题驱动修复、AI 提议并确认任务计划、完成后 QA 回归的交互。",
+      "review_report": null
+    },
+    "plan": null,
+    "acceptance": null
+  },
+  "acceptance_criteria": {
+    "AC-01": {
+      "description": "QA 报告可发起并持久关联一个修复问题。"
+    },
+    "AC-02": {
+      "description": "AI 生成经过校验、可编辑且未确认前不执行的修复任务计划。"
+    },
+    "AC-03": {
+      "description": "用户确认后按依赖串行执行任务并传递 Artifact。"
+    },
+    "AC-04": {
+      "description": "编码结束自动 QA 回归，失败可继续修复且不重跑原岗位 DAG。"
+    },
+    "AC-05": {
+      "description": "修复任务沿用 owner、tenant、thread、工具策略和审计边界。"
+    }
+  },
+  "tasks": {
+    "T001": {
+      "depends_on": [],
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "apps/rag-api/src/modules/agent-tasks/**",
+        "apps/rag-api/src/providers/db/entities/agent-task.entity.ts",
+        "apps/rag-api/src/modules/workflow/production-repair-plan*",
+        "apps/rag-api/src/modules/workflow/production-repair-workflow.service*",
+        "apps/rag-api/src/modules/workflow/production-project-workspace.dto.ts",
+        "apps/rag-api/src/modules/workflow/workflow.module.ts",
+        "apps/rag-api/src/modules/agent-ops-admin/agent-ops-admin.controller*"
+      ],
+      "commands": [
+        "cd apps/rag-api && npm test -- --runInBand src/modules/agent-tasks/agent-tasks.service.spec.ts src/modules/workflow/production-repair-plan.spec.ts src/modules/workflow/production-repair-workflow.service.spec.ts src/modules/agent-ops-admin/agent-ops-admin.controller.spec.ts"
+      ],
+      "status": "pending",
+      "check_ids": []
+    },
+    "T002": {
+      "depends_on": [
+        "T001"
+      ],
+      "acceptance_criteria": [
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "apps/rag-api/src/modules/workflow/coding-task.service.ts",
+        "apps/rag-api/src/modules/workflow/coding-task.service.spec.ts",
+        "apps/rag-api/src/modules/workflow/production-repair-workflow.service*",
+        "apps/rag-api/src/modules/agent-tasks/**"
+      ],
+      "commands": [
+        "cd apps/rag-api && npm test -- --runInBand src/modules/workflow/coding-task.service.spec.ts src/modules/workflow/production-repair-workflow.service.spec.ts"
+      ],
+      "status": "pending",
+      "check_ids": []
+    },
+    "T003": {
+      "depends_on": [
+        "T001",
+        "T002"
+      ],
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "apps/admin-api/src/modules/agent-ops/**",
+        "apps/admin-api/src/modules/rag-client/rag-client-workflows.ts",
+        "apps/admin-web/src/pages/agent-ops/workspace-service.ts",
+        "apps/admin-web/src/pages/agent-ops/workflow-detail/**"
+      ],
+      "commands": [
+        "pnpm --dir apps/admin-api exec tsc --noEmit",
+        "pnpm --dir apps/admin-web run lint",
+        "pnpm --dir apps/admin-web run build"
+      ],
+      "status": "pending",
+      "check_ids": []
+    },
+    "T004": {
+      "depends_on": [
+        "T001",
+        "T002",
+        "T003"
+      ],
+      "acceptance_criteria": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05"
+      ],
+      "allowed_paths": [
+        "ROADMAP.md",
+        "specs/005-issue-driven-fix-workflow/verify.md"
+      ],
+      "commands": [
+        "git diff --check"
+      ],
+      "status": "pending",
+      "check_ids": []
+    }
+  },
+  "checks": [],
+  "events": [
+    {
+      "at": "2026-11-21T02:35:12Z",
+      "action": "init",
+      "status": "initialized",
+      "note": "State created."
+    },
+    {
+      "at": "2026-11-21T02:36:01Z",
+      "action": "set_draft",
+      "status": "spec_draft",
+      "note": "开始编写测试问题驱动修复工作流 Spec。"
+    },
+    {
+      "at": "2026-11-21T02:36:01Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-01."
+    },
+    {
+      "at": "2026-11-21T02:36:01Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-02."
+    },
+    {
+      "at": "2026-11-21T02:36:01Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-03."
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-04."
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "add_criterion",
+      "status": "spec_draft",
+      "note": "Registered AC-05."
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "approve",
+      "status": "spec_approved",
+      "note": "spec approved by 主人: 用户明确回复：可以帮我加上；此前已讨论 QA 问题驱动修复、AI 提议并确认任务计划、完成后 QA 回归的交互。"
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "set_draft",
+      "status": "plan_draft",
+      "note": "Spec 已按用户确认范围批准，开始编写实施方案。"
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T001."
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T002."
+    },
+    {
+      "at": "2026-11-21T02:36:02Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T003."
+    },
+    {
+      "at": "2026-11-21T02:36:03Z",
+      "action": "add_task",
+      "status": "plan_draft",
+      "note": "Registered T004."
+    }
+  ],
+  "created_at": "2026-11-21T02:35:12Z",
+  "updated_at": "2026-11-21T02:36:03Z"
+}

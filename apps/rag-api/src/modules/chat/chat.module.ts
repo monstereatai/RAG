@@ -31,6 +31,7 @@ import { QueryPlanningModule } from '../../rag/planning/query-planning.module';
 import { ChatRunObservabilityService } from './chat-run-observability.service';
 import { DomainEventsModule } from '../domain-events/domain-events.module';
 import { ChatQueryLogService } from './chat-query-log.service';
+import { ConversationAttachmentService } from '../agui/conversation-attachment.service';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { ChatQueryLogService } from './chat-query-log.service';
     ChatLifecycleService,
     ChatRunObservabilityService,
     ChatQueryLogService,
+    ConversationAttachmentService,
     ConversationService,
     ConversationEmbeddingService,
     RagFeedbackService,
@@ -75,6 +77,7 @@ import { ChatQueryLogService } from './chat-query-log.service';
     ConversationService,
     ConversationEmbeddingService,
     RagFeedbackService,
+    ConversationAttachmentService,
   ],
 })
 export class ChatModule {}

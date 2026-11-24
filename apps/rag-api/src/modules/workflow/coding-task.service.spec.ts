@@ -2,6 +2,10 @@ import { ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { AgentLoopResumeError } from '../agent-loop/agent-loop.types';
 import { CodingTaskService } from './coding-task.service';
+import type {
+  ProductionWorkflowJob,
+  ProductionWorkflowJobAttempt,
+} from './production-workflow-queue.service';
 
 const taskId = '11111111-1111-4111-8111-111111111111';
 const runId = '22222222-2222-4222-8222-222222222222';
@@ -14,6 +18,10 @@ const body = {
   instruction: '修复 lint 并运行测试',
   requestId,
 };
+type CodingTaskProcessor = (
+  job: Extract<ProductionWorkflowJob, { operation: 'coding_task' }>,
+  attempt: ProductionWorkflowJobAttempt,
+) => Promise<void>;
 
 function createService() {
   const tasks = {
@@ -552,6 +560,129 @@ describe('CodingTaskService', () => {
     expect(runs.finish).toHaveBeenCalledWith(
       runId,
       expect.objectContaining({ status: 'completed' }),
+    );
+  });
+
+  it('restarts a queue retry when the earlier model call produced no tool result', async () => {
+    const { service, tasks, queue, workspaceAgent, runtimeEvents } =
+      createService();
+    const workerTask = {
+      id: taskId,
+      runId,
+      threadId,
+      tenantId,
+      ownerUserId,
+      taskType: 'coding_task',
+      status: 'running',
+      retryCount: 0,
+      codingContext: JSON.stringify({
+        source: 'zip',
+        artifactId: 'artifact-1',
+        instruction: '修复 lint',
+      }),
+    };
+    tasks.findById.mockResolvedValue(workerTask);
+    tasks.updateCodingTask.mockResolvedValue(workerTask);
+    workspaceAgent.runWithExecutionOptions.mockRejectedValue(
+      new Error('HTTP 429 rate limit'),
+    );
+    service.onModuleInit();
+    const processor = (
+      queue.registerCodingTaskProcessor.mock.calls[0] as unknown as [
+        CodingTaskProcessor,
+      ]
+    )[0];
+
+    await expect(
+      processor(
+        {
+          id: `production-workflow-coding_task-${taskId.replace(/-/g, '')}-r0`,
+          operation: 'coding_task',
+          taskId,
+          taskAttempt: 0,
+          resume: false,
+          threadId,
+          userId: ownerUserId,
+          tenantId,
+        },
+        { attempt: 2, finalAttempt: false },
+      ),
+    ).rejects.toThrow('HTTP 429');
+
+    expect(runtimeEvents.list).toHaveBeenCalledWith(
+      threadId,
+      runId,
+      tenantId,
+      undefined,
+      500,
+    );
+    expect(workspaceAgent.runWithExecutionOptions).toHaveBeenCalledWith(
+      threadId,
+      ownerUserId,
+      tenantId,
+      'artifact-1',
+      '修复 lint',
+      expect.objectContaining({ resume: false }),
+    );
+  });
+
+  it('requires reconciliation when tool work happened after the latest checkpoint', async () => {
+    const { service, tasks, runs, runtimeEvents, queue, workspaceAgent } =
+      createService();
+    const workerTask = {
+      id: taskId,
+      runId,
+      threadId,
+      tenantId,
+      ownerUserId,
+      taskType: 'coding_task',
+      status: 'running',
+      retryCount: 0,
+      codingContext: JSON.stringify({
+        source: 'zip',
+        artifactId: 'artifact-1',
+        instruction: '修复 lint',
+      }),
+    };
+    tasks.findById.mockResolvedValue(workerTask);
+    tasks.updateCodingTask
+      .mockResolvedValueOnce(workerTask)
+      .mockResolvedValueOnce({
+        ...workerTask,
+        status: 'waiting_reconciliation',
+      });
+    runtimeEvents.list.mockResolvedValue([
+      { eventType: 'agent.loop.checkpoint.saved' },
+      { eventType: 'tool.result' },
+    ]);
+    runs.finish.mockResolvedValue({ id: runId, status: 'failed' });
+    service.onModuleInit();
+    const processor = (
+      queue.registerCodingTaskProcessor.mock.calls[0] as unknown as [
+        CodingTaskProcessor,
+      ]
+    )[0];
+
+    await expect(
+      processor(
+        {
+          id: `production-workflow-coding_task-${taskId.replace(/-/g, '')}-r0`,
+          operation: 'coding_task',
+          taskId,
+          taskAttempt: 0,
+          resume: true,
+          threadId,
+          userId: ownerUserId,
+          tenantId,
+        },
+        { attempt: 3, finalAttempt: true },
+      ),
+    ).rejects.toThrow('最新工具调用没有对应的后续检查点');
+
+    expect(workspaceAgent.runWithExecutionOptions).not.toHaveBeenCalled();
+    expect(tasks.updateCodingTask).toHaveBeenLastCalledWith(
+      taskId,
+      expect.objectContaining({ status: 'waiting_reconciliation' }),
     );
   });
 

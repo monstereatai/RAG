@@ -1,0 +1,48 @@
+{
+  "base_commit": "0b8a99ff0c81519bc34a35270fc3c5408b805d5a",
+  "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/007-qa-desktop-workbench/scope-baseline-T006.json",
+  "new_files": [
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.spec.tsx"
+  ],
+  "modified_preexisting_files": [
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx"
+  ],
+  "touched_files": [
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx"
+  ],
+  "allow_patterns": [
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.tsx",
+    "apps/admin-web/src/pages/qa-ops/qa-ops-view.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workbench-shortcuts.spec.ts",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/workspace-panel.spec.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.tsx",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.module.less",
+    "apps/admin-web/src/pages/qa-ops/workbench/task-progress-panel.spec.tsx"
+  ],
+  "internal_patterns": [
+    "specs/007-qa-desktop-workbench/**",
+    "specs/007-qa-desktop-workbench/scope-baseline-T006.json"
+  ],
+  "outside_scope": [],
+  "passed": true
+}

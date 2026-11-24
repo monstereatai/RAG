@@ -37,6 +37,109 @@
   min-width: 0;
 }
 
+.taskTabs {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.taskFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.taskFilters label {
+  display: grid;
+  gap: 3px;
+  color: #667085;
+  font-size: 11px;
+}
+
+.taskFilters select,
+.taskFilters button {
+  min-height: 30px;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: #344054;
+  background: #fff;
+  font: inherit;
+}
+
+.taskFilters button {
+  cursor: pointer;
+}
+
+.taskFilters button[aria-pressed="true"] {
+  border-color: #91caff;
+  color: #0958d9;
+  background: #e6f4ff;
+}
+
+.taskTabItem {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  border: 1px solid #e8edf4;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.taskTab[aria-selected="true"] {
+  color: #0958d9;
+  background: #e6f4ff;
+}
+
+.taskTab {
+  display: grid;
+  gap: 2px;
+  min-width: 120px;
+  max-width: 240px;
+  border: 0;
+  padding: 7px 9px;
+  color: #344054;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.taskTab span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskTab small,
+.taskTab time {
+  color: #667085;
+  font-size: 10px;
+}
+
+.closeTaskTab {
+  align-self: start;
+  border: 0;
+  padding: 4px 6px;
+  color: #667085;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.unreadBadge,
+.unreadDot {
+  color: #b54708;
+  font-size: 11px;
+}
+
+.unreadDot {
+  font-weight: 600;
+}
+
 .taskCard {
   display: grid;
   gap: 8px;
@@ -98,6 +201,116 @@
 
 .error {
   color: #cf1322;
+}
+
+.verification {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid #dbe7f3;
+  border-radius: 8px;
+  background: #f8fbff;
+}
+
+.verificationHeading,
+.checkHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.verificationHeading time,
+.checkHeading small {
+  color: #667085;
+  font-size: 11px;
+}
+
+.checkList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkList > li {
+  display: grid;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid #eaecf0;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.checkList p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.checkList code,
+.checkList pre {
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.checkList pre {
+  max-height: 220px;
+  margin: 8px 0 0;
+  padding: 8px;
+  background: #f8fafc;
+  font-size: 11px;
+}
+
+.approvalPrompt {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #f3d19e;
+  border-radius: 8px;
+  background: #fffcf5;
+}
+
+.approvalPrompt p {
+  margin: 0;
+}
+
+.approvalPrompt label {
+  display: grid;
+  gap: 6px;
+}
+
+.approvalPrompt textarea {
+  min-height: 74px;
+  resize: vertical;
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+
+.evidenceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.evidenceActions button {
+  border: 1px solid #d0d5dd;
+  border-radius: 6px;
+  padding: 5px 9px;
+  color: #344054;
+  background: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+.evidenceActions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .actions {

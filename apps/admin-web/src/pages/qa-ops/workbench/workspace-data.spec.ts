@@ -2,12 +2,24 @@ import React from 'react';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspacePanel } from './workspace-panel';
-import { buildWorkspaceFiles, useWorkspaceData } from './workspace-data';
+import {
+  buildWorkspaceFiles,
+  getWorkspacePreviewCacheSize,
+  getWorkspacePreviewCacheBytes,
+  getWorkspacePollDelay,
+  invalidateWorkspacePreviewCache,
+  loadWorkspacePreviewContent,
+  safeWorkspaceFilename,
+  useWorkspaceData,
+  workspacePreviewKey,
+} from './workspace-data';
 
 const mocks = vi.hoisted(() => ({
   downloadArtifact: vi.fn(),
   getArtifactDownloadBlob: vi.fn(),
   getArtifacts: vi.fn(),
+  getArtifactShares: vi.fn(),
+  revokeArtifactShare: vi.fn(),
   getProductionArtifactSource: vi.fn(),
   getProductionWorkflowArtifacts: vi.fn(),
   downloadProductionArtifact: vi.fn(),
@@ -17,6 +29,8 @@ vi.mock('../service', () => ({
   downloadArtifact: mocks.downloadArtifact,
   getArtifactDownloadBlob: mocks.getArtifactDownloadBlob,
   getArtifacts: mocks.getArtifacts,
+  getArtifactShares: mocks.getArtifactShares,
+  revokeArtifactShare: mocks.revokeArtifactShare,
 }));
 
 vi.mock('../../agent-ops/service', () => ({
@@ -43,8 +57,12 @@ const qaArtifact = (id: string, threadId: string) => ({
 });
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.clearAllMocks();
+  invalidateWorkspacePreviewCache();
   mocks.getArtifacts.mockResolvedValue({ data: [] });
+  mocks.getArtifactShares.mockResolvedValue({ data: [], available: true });
+  mocks.revokeArtifactShare.mockResolvedValue({ data: {}, available: true });
   mocks.getProductionWorkflowArtifacts.mockResolvedValue({ data: [] });
   mocks.getArtifactDownloadBlob.mockResolvedValue(new Blob(['# Preview']));
   mocks.downloadArtifact.mockResolvedValue(undefined);
@@ -111,6 +129,8 @@ describe('workspace file data', () => {
   });
 
   it('opens a selected file and downloads it through the existing route', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
     render(
       React.createElement(WorkspacePanel, { attachments: [], threadId: 'thread-a' }),
@@ -120,10 +140,21 @@ describe('workspace file data', () => {
       name: /report\.md.*已就绪/,
     });
     fireEvent.click(screen.getByRole('button', { name: '下载 report.md' }));
-    await waitFor(() => expect(mocks.downloadArtifact).toHaveBeenCalledWith('report', 'report.md'));
+    await waitFor(() =>
+      expect(mocks.getArtifactDownloadBlob).toHaveBeenCalledWith(
+        'report',
+        expect.any(AbortSignal),
+      ),
+    );
 
     fireEvent.click(fileButton);
-    await waitFor(() => expect(mocks.getArtifactDownloadBlob).toHaveBeenCalledWith('report'));
+    await waitFor(() =>
+      expect(mocks.getArtifactDownloadBlob).toHaveBeenCalledWith(
+        'report',
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
     expect(mocks.getArtifacts).toHaveBeenCalledWith('thread-a', expect.any(AbortSignal));
   });
 
@@ -135,5 +166,162 @@ describe('workspace file data', () => {
       }),
     );
     expect(await screen.findByText('当前会话暂无附件或产物')).toBeInTheDocument();
+  });
+
+  it('consumes a search selection once and keeps the user-selected tab after refresh', async () => {
+    mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
+    const searchSelection = {
+      requestId: 41,
+      tab: 'preview' as const,
+      fileKey: 'qa-artifact:report',
+    };
+    const { rerender } = render(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        searchSelection,
+      }),
+    );
+    expect(await screen.findByText('Preview')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    rerender(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        searchSelection: { ...searchSelection },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '刷新工作区文件' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: '文件' })).toHaveAttribute('aria-selected', 'true'),
+    );
+  });
+
+  it('restores controlled file selection and reports view changes to the owner', async () => {
+    mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
+    const onViewStateChange = vi.fn();
+    render(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        viewState: { activeTab: 'preview', selectedFileKey: 'qa-artifact:report' },
+        onViewStateChange,
+      }),
+    );
+    expect(await screen.findByText('Preview')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    expect(onViewStateChange).toHaveBeenCalledWith(
+      expect.objectContaining({ activeTab: 'files', selectedFileKey: 'qa-artifact:report' }),
+    );
+  });
+
+  it('loads real share records and confirms before revoking one', async () => {
+    const activeShare = {
+      id: 'share-1',
+      artifactId: 'report',
+      visibility: 'external' as const,
+      token: 'share-token',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      maxDownloads: 10,
+      downloadCount: 2,
+      revokedAt: null,
+    };
+    mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
+    mocks.getArtifactShares.mockResolvedValue({ data: [activeShare], available: true });
+    mocks.revokeArtifactShare.mockResolvedValue({
+      data: { ...activeShare, revokedAt: '2026-11-24T00:00:00.000Z' },
+      available: true,
+    });
+    render(React.createElement(WorkspacePanel, { attachments: [], threadId: 'thread-a' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: '管理分享 report.md' }));
+    expect(await screen.findByText('外部分享 · 有效')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '撤销分享' }));
+    expect(screen.getByText('确认撤销这条分享链接？')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '确认撤销' }));
+    await waitFor(() => expect(mocks.revokeArtifactShare).toHaveBeenCalledWith('report', 'share-1'));
+    expect(await screen.findByText('外部分享 · 已撤销')).toBeInTheDocument();
+  });
+
+  it('caches the same file revision and bounds the preview cache', async () => {
+    const file = {
+      key: 'attachment:source',
+      id: 'source',
+      threadId: 'thread-a',
+      source: 'attachment' as const,
+      title: 'source.ts',
+      filename: 'source.ts',
+      mimeType: 'text/typescript',
+      size: 10,
+      createdAt: '2026-11-24T00:00:00.000Z',
+      previewRevision: 'r1',
+      content: 'const value = 1;',
+    };
+    expect(await loadWorkspacePreviewContent({ ...file })).toBe('const value = 1;');
+    expect(await loadWorkspacePreviewContent({ ...file })).toBe('const value = 1;');
+    expect(getWorkspacePreviewCacheSize()).toBe(1);
+    expect(workspacePreviewKey(file)).not.toBe(
+      workspacePreviewKey({ ...file, previewRevision: 'r2' }),
+    );
+    invalidateWorkspacePreviewCache(file);
+    expect(getWorkspacePreviewCacheSize()).toBe(0);
+
+    for (let index = 0; index < 20; index += 1) {
+      await loadWorkspacePreviewContent({
+        ...file,
+        id: `source-${index}`,
+        key: `attachment:source-${index}`,
+      });
+    }
+    expect(getWorkspacePreviewCacheSize()).toBeLessThanOrEqual(12);
+    expect(getWorkspacePreviewCacheBytes()).toBeLessThanOrEqual(64 * 1024 * 1024);
+    invalidateWorkspacePreviewCache();
+    await loadWorkspacePreviewContent({ ...file, id: 'oversized', content: 'x'.repeat(4_500_000) });
+    expect(getWorkspacePreviewCacheSize()).toBe(0);
+  });
+
+  it('ignores a preview response after its AbortSignal is aborted', async () => {
+    let resolveBlob!: (value: Blob) => void;
+    mocks.getArtifactDownloadBlob.mockImplementation(
+      () => new Promise((resolve) => { resolveBlob = resolve; }),
+    );
+    const file = buildWorkspaceFiles({
+      threadId: 'thread-a',
+      qaArtifacts: [qaArtifact('abortable', 'thread-a')],
+    })[0];
+    const controller = new AbortController();
+    const pending = loadWorkspacePreviewContent(file, controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    resolveBlob(new Blob(['late content']));
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getWorkspacePreviewCacheSize()).toBe(0);
+  });
+
+  it('sanitizes download file names without exposing path segments', () => {
+    expect(safeWorkspaceFilename('../../private/report.txt')).toBe('report.txt');
+    expect(safeWorkspaceFilename('..')).toBe('download');
+  });
+
+  it('polls pending artifacts quickly and terminal artifacts at a lower rate', () => {
+    const base = {
+      threadId: 'thread-a',
+      qaArtifacts: [],
+      productionArtifacts: [],
+    };
+    expect(getWorkspacePollDelay({
+      ...base,
+      qaArtifacts: [qaArtifact('pending', 'thread-a')],
+    }, 'visible')).toBe(30_000);
+    expect(getWorkspacePollDelay({
+      ...base,
+      qaArtifacts: [{ ...qaArtifact('pending', 'thread-a'), status: 'generating' }],
+    }, 'visible')).toBe(2_500);
+    expect(getWorkspacePollDelay({
+      ...base,
+      qaArtifacts: [{ ...qaArtifact('pending', 'thread-a'), status: 'generating' }],
+    }, 'hidden')).toBe(30_000);
   });
 });

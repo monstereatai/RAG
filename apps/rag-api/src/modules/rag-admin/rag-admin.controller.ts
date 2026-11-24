@@ -43,6 +43,27 @@ const DOCUMENT_UPLOAD_OPTIONS = {
   },
 };
 
+const MAX_CONVERSATION_SEARCH_RESULTS = 50;
+
+function parseConversationSearchQuery(query?: string): string {
+  const normalized = query?.trim() ?? '';
+  if (!normalized || normalized.length > 200) {
+    throw new BadRequestException(
+      'Search query must be between 1 and 200 characters.',
+    );
+  }
+  return normalized;
+}
+
+function parseConversationSearchLimit(limit?: string): number {
+  if (limit === undefined) return 20;
+  const parsed = Number(limit);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new BadRequestException('limit must be a positive integer.');
+  }
+  return Math.min(parsed, MAX_CONVERSATION_SEARCH_RESULTS);
+}
+
 @Public()
 @Controller('rag/admin')
 @UseGuards(ServiceTokenGuard)
@@ -727,6 +748,47 @@ export class RagAdminController {
       principal.userId,
       principal.tenantId,
     );
+  }
+
+  @Get('conversations/messages/search')
+  async searchConversationMessages(
+    @Query('q') query?: string,
+    @Query('limit') limit?: string,
+    @Query('userId') userId?: string,
+  ) {
+    const normalizedQuery = parseConversationSearchQuery(query);
+    const principal = this.requireAdminPrincipal(userId);
+    return this.ragAdminService.searchConversationMessages(
+      normalizedQuery,
+      principal.userId,
+      principal.tenantId,
+      parseConversationSearchLimit(limit),
+    );
+  }
+
+  @Patch('conversations/:threadId/title')
+  async renameConversation(
+    @Param('threadId') threadId: string,
+    @Body() body: { title?: unknown },
+    @Query('userId') userId?: string,
+  ) {
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    if (!title || title.length > 100) {
+      throw new BadRequestException(
+        'Conversation title must be between 1 and 100 characters.',
+      );
+    }
+    const principal = this.requireAdminPrincipal(userId);
+    const result = await this.ragAdminService.renameConversation(
+      threadId,
+      title,
+      principal.userId,
+      principal.tenantId,
+    );
+    if (!result) {
+      throw new NotFoundException(`conversation ${threadId} not found`);
+    }
+    return result;
   }
 
   @Get('conversations/:threadId')

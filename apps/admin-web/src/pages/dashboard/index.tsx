@@ -1,10 +1,14 @@
 import {
+  BranchesOutlined,
+  CommentOutlined,
   FileTextOutlined,
+  RightOutlined,
   ReloadOutlined,
   SearchOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import { Line } from '@ant-design/plots';
+import { history } from '@umijs/max';
 import { ModulePage, dashboardNav } from '@/components/AdminShell';
 import {
   Button,
@@ -44,6 +48,51 @@ type DashboardView =
   | 'users'
   | 'hot'
   | 'notice';
+
+function DashboardQuickStart() {
+  return (
+    <section aria-label="快捷开始" className="dashboard-quick-start-section">
+      <div className="dashboard-quick-start-heading">
+        <h2>开始使用</h2>
+        <p>选择你要开始的工作</p>
+      </div>
+      <div className="dashboard-quick-start">
+        <article className="rag-panel dashboard-quick-start-card">
+          <span className="dashboard-quick-start-icon">
+            <CommentOutlined />
+          </span>
+          <div className="dashboard-quick-start-content">
+            <h3>普通问答</h3>
+            <p>向知识库提问，查看回答和资料来源。</p>
+          </div>
+          <Button
+            icon={<RightOutlined />}
+            onClick={() => history.push('/qa-ops')}
+            type="primary"
+          >
+            开始提问
+          </Button>
+        </article>
+        <article className="rag-panel dashboard-quick-start-card">
+          <span className="dashboard-quick-start-icon production">
+            <BranchesOutlined />
+          </span>
+          <div className="dashboard-quick-start-content">
+            <h3>产研工作流</h3>
+            <p>组合产研岗位 Agent，推进需求、研发、测试与交付。</p>
+          </div>
+          <Button
+            icon={<RightOutlined />}
+            onClick={() => history.push('/agent-ops')}
+            type="primary"
+          >
+            创建工作流
+          </Button>
+        </article>
+      </div>
+    </section>
+  );
+}
 
 const getListPayload = (response: unknown): any[] => {
   if (Array.isArray(response)) return response;
@@ -469,6 +518,7 @@ const Dashboard: React.FC = () => {
         onNavChange={(key) => setActiveView(key as DashboardView)}
         title="首页大盘"
       >
+        <DashboardQuickStart />
         <div className="dashboard-summary">
           {[1, 2, 3, 4].map((i) => (
             <div className="metric-card rag-panel" key={i}>
@@ -494,6 +544,7 @@ const Dashboard: React.FC = () => {
         onNavChange={(key) => setActiveView(key as DashboardView)}
         title="首页大盘"
       >
+        <DashboardQuickStart />
         <div
           className="rag-panel"
           style={{ textAlign: 'center', padding: '80px 0' }}
@@ -539,6 +590,7 @@ const Dashboard: React.FC = () => {
         onNavChange={(key) => setActiveView(key as DashboardView)}
         title="首页大盘"
       >
+        <DashboardQuickStart />
         <div
           className="rag-panel"
           style={{ textAlign: 'center', padding: '80px 0' }}
@@ -587,6 +639,7 @@ const Dashboard: React.FC = () => {
         <DashboardSecondaryView activeView={activeView} />
       ) : (
         <>
+          <DashboardQuickStart />
           {showDemo && (
             <div
               className="rag-panel"

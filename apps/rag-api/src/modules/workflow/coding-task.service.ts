@@ -675,6 +675,7 @@ export class CodingTaskService implements OnModuleInit {
         'code',
         context.strictRole,
       );
+      const resume = await this.shouldResumeQueueRetry(task, job, attempt);
       output = await this.workspaceAgent.runWithExecutionOptions(
         task.threadId,
         task.ownerUserId!,
@@ -684,7 +685,7 @@ export class CodingTaskService implements OnModuleInit {
         {
           runId: task.runId!,
           taskId: task.id,
-          resume: job.resume || attempt.attempt > 1,
+          resume,
           role: context.role as 'frontend' | 'backend',
           strictRole: context.strictRole,
         },
@@ -1075,6 +1076,7 @@ export class CodingTaskService implements OnModuleInit {
       ReturnType<ProductionTestAgentService['runWithExecutionOptions']>
     >;
     try {
+      const resume = await this.shouldResumeQueueRetry(task, job, attempt);
       output = await this.testAgent.runWithExecutionOptions({
         threadId: task.threadId,
         userId: task.ownerUserId!,
@@ -1084,7 +1086,7 @@ export class CodingTaskService implements OnModuleInit {
         runId: task.runId!,
         taskId: task.id,
         parentRunId: context.parentRunId ?? undefined,
-        resume: job.resume || attempt.attempt > 1,
+        resume,
       });
     } catch (error) {
       if (error instanceof WorkspaceTaskLeaseLostError) throw error;
@@ -1101,10 +1103,13 @@ export class CodingTaskService implements OnModuleInit {
         const hasUnknownTool = events.some(
           (event) => event.eventType === 'tool.unknown',
         );
-        const status = hasUnknownTool
+        const needsReconciliation =
+          hasUnknownTool ||
+          (error instanceof AgentLoopResumeError &&
+            error.code !== 'budget_exceeded');
+        const status = needsReconciliation
           ? 'waiting_reconciliation'
-          : error instanceof AgentLoopResumeError &&
-              error.code === 'budget_exceeded'
+          : error instanceof AgentLoopResumeError
             ? 'budget_exceeded'
             : 'failed';
         const run = await this.runs.finish(task.runId!, {
@@ -1356,6 +1361,58 @@ export class CodingTaskService implements OnModuleInit {
       'approved',
       'rejected',
     ].includes(status);
+  }
+
+  private async shouldResumeQueueRetry(
+    task: AgentTaskEntity,
+    job: CodingTaskJob,
+    attempt: ProductionWorkflowJobAttempt,
+  ): Promise<boolean> {
+    if (attempt.attempt <= 1) return job.resume;
+
+    const events = await this.runtimeEvents.list(
+      task.threadId,
+      task.runId ?? undefined,
+      task.tenantId?.trim() || 'legacy',
+      undefined,
+      500,
+    );
+    const hasUnknownOrStaleRun = events.some(
+      (event) =>
+        event.eventType === 'tool.unknown' ||
+        (event.eventType === 'run.failed' &&
+          (event.payload as Record<string, unknown>)?.recovery ===
+            'stale_run_sweeper'),
+    );
+    if (hasUnknownOrStaleRun) {
+      throw new AgentLoopResumeError(
+        'missing_checkpoint',
+        '自动重试发现未确认的工具副作用，已停止重放并要求人工核对',
+      );
+    }
+
+    let lastCheckpointIndex = -1;
+    let lastToolEventIndex = -1;
+    events.forEach((event, index) => {
+      if (event.eventType === 'agent.loop.checkpoint.saved') {
+        lastCheckpointIndex = index;
+      }
+      if (event.eventType.startsWith('tool.')) lastToolEventIndex = index;
+    });
+    if (lastToolEventIndex > lastCheckpointIndex) {
+      throw new AgentLoopResumeError(
+        'missing_checkpoint',
+        '最新工具调用没有对应的后续检查点，已停止重放并要求人工核对',
+      );
+    }
+    if (lastCheckpointIndex >= 0) return true;
+    if (job.resume) {
+      throw new AgentLoopResumeError(
+        'missing_checkpoint',
+        '手动续跑任务的检查点已不可用，已停止执行并要求人工核对',
+      );
+    }
+    return false;
   }
 
   private async getQaArtifact(

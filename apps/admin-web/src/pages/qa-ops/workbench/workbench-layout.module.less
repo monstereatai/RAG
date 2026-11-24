@@ -1,44 +1,54 @@
 .workbench {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   height: calc(100vh - 150px);
-  min-height: 480px;
+  min-height: 360px;
   min-width: 0;
   overflow: hidden;
+  background: var(--rag-color-surface-subtle, #f5f7fb);
 }
 
 .header {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: var(--rag-space-3, 12px);
   min-height: 48px;
-  padding: 6px 12px;
-  border: 1px solid #e8e8e8;
+  padding: var(--rag-space-2, 8px) var(--rag-space-3, 12px);
+  border: 1px solid var(--rag-color-border, #e8edf5);
   border-bottom: 0;
-  border-radius: 8px 8px 0 0;
-  background: #fff;
+  border-radius: var(--rag-radius-md, 8px) var(--rag-radius-md, 8px) 0 0;
+  background: var(--rag-color-surface, #fff);
 }
 
 .headerContent {
-  flex: 1;
+  flex: 1 1 240px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .headerActions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--rag-space-1, 4px);
+  min-width: 0;
 }
 
 .headerButton,
-.switcherButton {
-  border: 0;
-  border-radius: 6px;
-  padding: 6px 10px;
-  color: #344054;
+.switcherButton,
+.panelCloseButton {
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--rag-radius-sm, 6px);
+  padding: 5px 9px;
+  color: var(--rag-color-text, #344054);
   background: transparent;
   cursor: pointer;
   font: inherit;
@@ -46,19 +56,40 @@
 }
 
 .headerButton:hover,
-.switcherButton:hover {
-  color: #1677ff;
+.switcherButton:hover,
+.panelCloseButton:hover {
+  color: var(--rag-color-primary, #1677ff);
   background: #f0f5ff;
 }
 
-.splitter {
+.headerButton:focus-visible,
+.switcherButton:focus-visible,
+.panelCloseButton:focus-visible,
+.overlayBackdrop:focus-visible {
+  outline: 3px solid var(--rag-color-focus, #1677ff);
+  outline-offset: 2px;
+}
+
+.body {
+  position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid #e8e8e8;
-  border-radius: 0 0 8px 8px;
-  background: #f5f7fa;
+  border: 1px solid var(--rag-color-border, #e8edf5);
+  border-radius: 0 0 var(--rag-radius-md, 8px) var(--rag-radius-md, 8px);
+  background: var(--rag-color-surface, #fff);
+}
+
+.splitter {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--rag-color-surface, #fff);
 }
 
 .splitter :global(.ant-splitter-panel) {
@@ -73,79 +104,207 @@
   overflow: hidden;
 }
 
-.panelContent {
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  overflow: auto;
-}
-
-.compactLayout,
-.narrowLayout {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  border: 1px solid #e8e8e8;
-  border-radius: 0 0 8px 8px;
-  background: #fff;
-}
-
-.compactChat,
-.narrowPanel {
+.panelFrame {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
   min-width: 0;
-  overflow: auto;
+  overflow: hidden;
+  background: var(--rag-color-surface, #fff);
 }
 
-.overlayBackdrop {
-  position: absolute;
-  z-index: 20;
-  inset: 0;
-  display: flex;
-  justify-content: flex-start;
-  background: rgb(16 24 40 / 28%);
-}
-
-.overlayPanel {
-  width: min(380px, calc(100vw - 48px));
-  height: 100%;
+.panelContent {
+  flex: 1;
+  min-height: 0;
   min-width: 0;
   overflow: auto;
-  border-right: 1px solid #e8e8e8;
-  background: #fff;
-  box-shadow: 8px 0 24px rgb(16 24 40 / 12%);
+  overscroll-behavior: contain;
 }
 
-.narrowLayout {
-  display: flex;
-  flex-direction: column;
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.panelCloseButton {
+  display: none;
+  flex: none;
+  align-self: flex-end;
+  margin: var(--rag-space-2, 8px);
+  border-color: var(--rag-color-border, #e8edf5);
 }
 
 .narrowSwitcher {
   display: flex;
   flex: none;
   justify-content: space-around;
-  gap: 4px;
-  padding: 6px;
-  border-bottom: 1px solid #e8e8e8;
+  gap: var(--rag-space-1, 4px);
+  padding: var(--rag-space-2, 8px);
+  border: 1px solid var(--rag-color-border, #e8edf5);
+  border-bottom: 0;
+  background: var(--rag-color-surface, #fff);
 }
 
 .switcherButton {
   flex: 1;
 }
 
-.switcherButton[aria-pressed="true"] {
-  color: #0958d9;
+.switcherButton[aria-selected="true"] {
+  color: var(--rag-color-focus, #0958d9);
   background: #e6f4ff;
+}
+
+.overlayBackdrop {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: rgb(16 24 40 / 28%);
+  cursor: pointer;
+}
+
+.layoutStatus {
+  position: absolute;
+  z-index: 40;
+  right: 12px;
+  bottom: 12px;
+  border: 1px solid var(--rag-color-border, #e8edf5);
+  border-radius: var(--rag-radius-sm, 6px);
+  padding: 8px 12px;
+  color: var(--rag-color-danger, #b42318);
+  background: var(--rag-color-surface, #fff);
+}
+
+.compact .splitter {
+  position: relative;
+  display: block !important;
+}
+
+.compact .splitter :global(.ant-splitter-bar) {
+  display: none !important;
+}
+
+.compact .splitterPanel {
+  position: absolute !important;
+  top: 0;
+  bottom: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  flex: none !important;
+  overflow: hidden;
+  transition:
+    transform 160ms ease,
+    visibility 160ms ease;
+}
+
+.compact .chatPanel {
+  z-index: 0;
+  right: 0;
+  left: 0;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+}
+
+.compact .navigationPanel,
+.compact .workspacePanel {
+  z-index: 2;
+  width: min(380px, calc(100% - 48px)) !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.compact .navigationPanel {
+  left: 0;
+  transform: translateX(-105%);
+}
+
+.compact .workspacePanel {
+  right: 0;
+  transform: translateX(105%);
+}
+
+.compact[data-compact-panel="navigation"] .navigationPanel,
+.compact[data-compact-panel="workspace"] .workspacePanel {
+  visibility: visible;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.compact[data-compact-panel="navigation"] .navigationPanel .panelCloseButton,
+.compact[data-compact-panel="workspace"] .workspacePanel .panelCloseButton {
+  display: block;
+}
+
+.narrow .narrowSwitcher {
+  flex: none;
+}
+
+.narrow .splitter {
+  position: relative;
+  display: block !important;
+}
+
+.narrow .splitter :global(.ant-splitter-bar) {
+  display: none !important;
+}
+
+.narrow .splitterPanel {
+  position: absolute !important;
+  inset: 0;
+  display: none;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  flex: none !important;
+}
+
+.narrow[data-narrow-panel="navigation"] .navigationPanel,
+.narrow[data-narrow-panel="chat"] .chatPanel,
+.narrow[data-narrow-panel="workspace"] .workspacePanel {
+  display: block;
+}
+
+.narrow .panelContent {
+  overflow: hidden;
+}
+
+.workbench:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--rag-color-surface, #fff);
+}
+
+.workbench:fullscreen .header,
+.workbench:fullscreen .body {
+  border-radius: 0;
 }
 
 @media (max-height: 680px) {
   .workbench {
     height: calc(100vh - 120px);
-    min-height: 400px;
+    min-height: 320px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compact .splitterPanel {
+    transition: none;
   }
 }

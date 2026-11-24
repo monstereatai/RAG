@@ -93,6 +93,36 @@ describe('RagClientService', () => {
     getJsonSpy.mockRestore();
   });
 
+  it('forwards bounded conversation search with the mapped Admin owner', async () => {
+    const getJsonSpy = jest
+      .spyOn(service as any, 'getJson')
+      .mockResolvedValue({ available: true, status: 200, data: [] });
+
+    await service.searchConversationMessages('42', 'risk & safety', 50);
+
+    const mappedUserId = (service as any).mapAdminUserId('42');
+    expect(getJsonSpy).toHaveBeenCalledWith(
+      `/rag/admin/conversations/messages/search?userId=${encodeURIComponent(mappedUserId)}&q=risk+%26+safety&limit=50`,
+      expect.any(Number),
+    );
+    getJsonSpy.mockRestore();
+  });
+
+  it('forwards conversation rename as a PATCH scoped to the mapped owner', async () => {
+    const patchJsonSpy = jest
+      .spyOn(service as any, 'patchJson')
+      .mockResolvedValue({ available: true, status: 200, data: {} });
+
+    await service.renameConversation('thread/a', '42', 'Renamed');
+
+    const mappedUserId = (service as any).mapAdminUserId('42');
+    expect(patchJsonSpy).toHaveBeenCalledWith(
+      `/rag/admin/conversations/thread%2Fa/title?userId=${encodeURIComponent(mappedUserId)}`,
+      { title: 'Renamed' },
+    );
+    patchJsonSpy.mockRestore();
+  });
+
   describe('HTTP request', () => {
     let mockFetch: jest.Mock;
 
