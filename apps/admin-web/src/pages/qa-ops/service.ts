@@ -294,21 +294,31 @@ export async function createArtifact(input: {
   );
 }
 
-export async function getArtifacts(threadId?: string) {
+export async function getArtifacts(
+  threadId?: string,
+  signal?: AbortSignal,
+) {
   return authRequest<{ data: GeneratedArtifact[]; available: boolean; error?: string }>(
     '/api/admin/qa-ops/artifacts',
-    { params: threadId ? { threadId } : undefined },
+    { params: threadId ? { threadId } : undefined, signal },
   );
 }
 
-export async function downloadArtifact(id: string, filename: string) {
+export async function getArtifactDownloadBlob(
+  id: string,
+  signal?: AbortSignal,
+) {
   const token = localStorage.getItem('access_token');
   const response = await fetch(
     `/api/admin/qa-ops/artifacts/${encodeURIComponent(id)}/download`,
-    { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal },
   );
   if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`);
-  const url = URL.createObjectURL(await response.blob());
+  return response.blob();
+}
+
+export async function downloadArtifact(id: string, filename: string) {
+  const url = URL.createObjectURL(await getArtifactDownloadBlob(id));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
@@ -488,10 +498,13 @@ export async function uploadConversationAttachment(file: File, threadId: string)
   );
 }
 
-export async function getConversationAttachments(threadId: string) {
+export async function getConversationAttachments(
+  threadId: string,
+  signal?: AbortSignal,
+) {
   return authRequest<{ data: ConversationAttachment[]; available: boolean }>(
     '/api/admin/qa-ops/attachments',
-    { params: { threadId } },
+    { params: { threadId }, signal },
   );
 }
 

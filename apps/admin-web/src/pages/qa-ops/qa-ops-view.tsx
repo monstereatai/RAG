@@ -1,25 +1,26 @@
 import {
   CloseOutlined,
+  CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
   EllipsisOutlined,
   FileAddOutlined,
   FileWordOutlined,
   FlagOutlined,
-  FolderOpenOutlined,
   MenuOutlined,
   PaperClipOutlined,
   PlusOutlined,
+  ReloadOutlined,
   SendOutlined,
   ShareAltOutlined,
   SoundOutlined,
+  StopOutlined,
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import {
   Avatar,
   message as antdMessage,
   Button,
-  Drawer,
   Dropdown,
   Form,
   Input,
@@ -33,7 +34,21 @@ import {
 import React from 'react';
 import { ModulePage, qaNav } from '@/components/AdminShell';
 import type { QaOpsController } from './qa-ops-controller';
+import { TaskProgressPanel } from './workbench/task-progress-panel';
+import type { WorkbenchTask } from './workbench/workbench-tasks';
+import { WorkbenchLayout } from './workbench/workbench-layout';
 import {
+  WorkspacePanel,
+  type WorkspaceSearchSelection,
+} from './workbench/workspace-panel';
+import type { WorkspaceFile } from './workbench/workspace-data';
+import {
+  isWorkbenchSearchShortcut,
+  isWorkbenchSendShortcut,
+} from './workbench/workbench-shortcuts';
+import {
+  copyTextToClipboard,
+  extractMarkdownCodeBlocks,
   formatEventTrace,
   getStreamingStatusText,
   insufficientEvidenceMessage,
@@ -56,13 +71,10 @@ export function QaOpsView(props: QaOpsController) {
     PAGE_SIZE,
     activeRolePreset,
     activeTitle,
-    artifactDrawerOpen,
     artifactForm,
     artifactKindLabel,
-    artifactLoading,
     artifactModalOpen,
     artifactSubmitting,
-    artifacts,
     attachmentInputRef,
     attachmentUploading,
     attachments,
@@ -75,7 +87,9 @@ export function QaOpsView(props: QaOpsController) {
     conversations,
     formatTime,
     getTtsButtonText,
+    handleAttachmentFiles,
     handleAttachmentSelection,
+    handleChatScroll,
     handleClearConversation,
     handleCreateArtifact,
     handleCreateShare,
@@ -85,6 +99,9 @@ export function QaOpsView(props: QaOpsController) {
     handleRolePresetChange,
     handleSelectConversation,
     handleSend,
+    handleStopGeneration,
+    handleRetryAttachment,
+    handleWorkspaceArtifactsChange,
     input,
     loading,
     messages,
@@ -97,7 +114,6 @@ export function QaOpsView(props: QaOpsController) {
     rolePresetsLoading,
     selectedArtifact,
     setActiveTitle,
-    setArtifactDrawerOpen,
     setArtifactModalOpen,
     setAttachments,
     setBadCaseMessage,
@@ -117,12 +133,148 @@ export function QaOpsView(props: QaOpsController) {
     threadId,
     threadIdRef,
     ttsStatusByMessageId,
+    workspaceRefreshKey,
   } = props;
+  const [isWorkflow, setIsWorkflow] = React.useState(false);
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState('');
+  const [workspaceFiles, setWorkspaceFiles] = React.useState<WorkspaceFile[]>([]);
+  const [workbenchTasks, setWorkbenchTasks] = React.useState<WorkbenchTask[]>([]);
+  const [searchSelection, setSearchSelection] =
+    React.useState<WorkspaceSearchSelection>();
+  const searchRequestId = React.useRef(0);
+
+  React.useEffect(() => {
+    setIsWorkflow(false);
+    setWorkspaceFiles([]);
+    setWorkbenchTasks([]);
+    setSearchSelection(undefined);
+  }, [threadId]);
+
+  React.useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (isWorkbenchSearchShortcut(event)) {
+        event.preventDefault();
+        setSearchQuery('');
+        setSearchOpen(true);
+        return;
+      }
+      if (
+        isWorkbenchSendShortcut(event) &&
+        event.target instanceof Element &&
+        event.target.closest('.chat-input textarea')
+      ) {
+        event.preventDefault();
+        handleSend();
+      }
+    };
+
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [handleSend]);
+
+  const handleWorkspaceFilesChange = React.useCallback(
+    (receivedThreadId: string, files: WorkspaceFile[]) => {
+      if (threadIdRef.current === receivedThreadId) setWorkspaceFiles(files);
+    },
+    [threadIdRef],
+  );
+
+  const handleWorkbenchTasksChange = React.useCallback(
+    (receivedThreadId: string, tasks: WorkbenchTask[]) => {
+      if (threadIdRef.current === receivedThreadId) setWorkbenchTasks(tasks);
+    },
+    [threadIdRef],
+  );
+
+  const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase();
+  const matchesSearch = (value: string) =>
+    value.toLocaleLowerCase().includes(normalizedSearchQuery);
+  const conversationResults = normalizedSearchQuery
+    ? conversations.filter((conversation) =>
+        matchesSearch(`${conversation.title} ${conversation.threadId}`),
+      )
+    : [];
+  const fileResults = normalizedSearchQuery
+    ? workspaceFiles.filter((file) =>
+        matchesSearch(`${file.title} ${file.filename} ${file.source}`),
+      )
+    : [];
+  const taskResults = normalizedSearchQuery
+    ? workbenchTasks.filter((task) =>
+        matchesSearch(
+          `${task.title} ${task.description ?? ''} ${task.summary ?? ''} ${task.rawStatus}`,
+        ),
+      )
+    : [];
+
+  const selectSearchFile = (file: WorkspaceFile) => {
+    searchRequestId.current += 1;
+    setSearchSelection({
+      requestId: searchRequestId.current,
+      tab: 'preview',
+      fileKey: file.key,
+    });
+    setSearchOpen(false);
+  };
+
+  const selectSearchTask = (task: WorkbenchTask) => {
+    searchRequestId.current += 1;
+    setSearchSelection({
+      requestId: searchRequestId.current,
+      tab: 'execution',
+      taskKey: `${task.source}:${task.id}`,
+    });
+    setSearchOpen(false);
+  };
+
+  const copyText = (content: string, label: string) => {
+    void copyTextToClipboard(content)
+      .then(() => antdMessage.success(`${label}已复制`))
+      .catch((error) =>
+        antdMessage.error(
+          error instanceof Error ? error.message : `${label}复制失败`,
+        ),
+      );
+  };
+
+  const handleFileDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (Array.from(event.dataTransfer.types).includes('Files')) {
+      event.preventDefault();
+    }
+  };
+
+  const handleFileDrop = (event: React.DragEvent<HTMLElement>) => {
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    void handleAttachmentFiles(files);
+  };
 
   return (
     <ModulePage activeKey="new" navItems={qaNav} title="AI问答">
-      <div className="qa-workspace">
-        <aside className="rag-panel qa-list">
+      <WorkbenchLayout
+        header={
+          <div className="chat-head">
+            <h2>{activeTitle || 'AI 智能问答'}</h2>
+            <Space>
+              <Button
+                icon={<FileAddOutlined />}
+                onClick={() => openArtifactModal()}
+              >
+                生成文件
+              </Button>
+              <Button
+                icon={<DeleteOutlined />}
+                onClick={handleClearConversation}
+              >
+                清空对话
+              </Button>
+            </Space>
+          </div>
+        }
+        navigation={
+          <aside className="rag-panel qa-list">
           <div className="panel-head">
             <h3>会话列表</h3>
             <Dropdown
@@ -238,25 +390,15 @@ export function QaOpsView(props: QaOpsController) {
               </Button>
             )}
           </div>
-        </aside>
-        <section className="rag-panel qa-chat">
-          <div className="chat-head">
-            <h2>{activeTitle || 'AI 智能问答'}</h2>
-            <Space>
-              <Button
-                icon={<FolderOpenOutlined />}
-                onClick={() => setArtifactDrawerOpen(true)}
-              >
-                文件
-              </Button>
-              <Button
-                icon={<DeleteOutlined />}
-                onClick={handleClearConversation}
-              >
-                清空对话
-              </Button>
-            </Space>
-          </div>
+          </aside>
+        }
+        chat={
+          <section
+            aria-label="聊天工作区"
+            className="rag-panel qa-chat"
+            onDragOver={handleFileDragOver}
+            onDrop={handleFileDrop}
+          >
           <div className="qa-role-toolbar">
             <span>服务岗位</span>
             <Select
@@ -272,7 +414,11 @@ export function QaOpsView(props: QaOpsController) {
             />
             <p>{activeRolePreset?.summary ?? '正在加载岗位能力...'}</p>
           </div>
-          <div className="chat-body" ref={chatBodyRef}>
+          <div
+            className="chat-body"
+            onScroll={handleChatScroll}
+            ref={chatBodyRef}
+          >
             {messages.map((message, messageIndex) =>
               message.role === 'user' ? (
                 <div className="message user" key={message.id}>
@@ -310,6 +456,33 @@ export function QaOpsView(props: QaOpsController) {
                           {getStreamingStatusText(message.runState?.phase)}
                         </p>
                       )
+                    )}
+                    {message.status === 'done' && message.content && (
+                      <Space className="answer-copy-actions" wrap>
+                        <Button
+                          icon={<CopyOutlined />}
+                          onClick={() => copyText(message.content, '回答')}
+                          size="small"
+                          type="text"
+                        >
+                          复制回答
+                        </Button>
+                        {extractMarkdownCodeBlocks(message.content).map(
+                          (block, codeIndex) => (
+                            <Button
+                              icon={<CopyOutlined />}
+                              key={`${message.id}-${block.id}`}
+                              onClick={() =>
+                                copyText(block.code, `代码块 ${codeIndex + 1}`)
+                              }
+                              size="small"
+                              type="text"
+                            >
+                              复制代码块 {codeIndex + 1}
+                            </Button>
+                          ),
+                        )}
+                      </Space>
                     )}
                     {message.status === 'done' && message.content && (
                       <Space>
@@ -639,10 +812,18 @@ export function QaOpsView(props: QaOpsController) {
               maxLength={2000}
               onChange={(event) => setInput(event.target.value)}
               onPressEnter={(event) => {
-                if (!event.shiftKey) {
-                  event.preventDefault();
-                  handleSend();
+                const nativeEvent = event.nativeEvent;
+                if (
+                  event.shiftKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  nativeEvent.isComposing ||
+                  nativeEvent.keyCode === 229
+                ) {
+                  return;
                 }
+                event.preventDefault();
+                handleSend();
               }}
               placeholder="请输入问题，Shift + Enter 换行"
               value={input}
@@ -674,6 +855,16 @@ export function QaOpsView(props: QaOpsController) {
                       size="small"
                       type="text"
                     />
+                    {attachment.status === 'error' && (
+                      <Button
+                        aria-label={`重试 ${attachment.filename}`}
+                        disabled={attachmentUploading}
+                        icon={<ReloadOutlined />}
+                        onClick={() => void handleRetryAttachment(attachment)}
+                        size="small"
+                        type="text"
+                      />
+                    )}
                   </div>
                 ))}
                 <span className="qa-attachment-note">
@@ -736,24 +927,130 @@ export function QaOpsView(props: QaOpsController) {
               >
                 生成文件
               </Button>
-              <Button
-                disabled={
-                  (!input.trim() &&
-                    !attachments.some((item) => item.status === 'ready')) ||
-                  loading ||
-                  attachmentUploading
-                }
-                icon={<SendOutlined />}
-                loading={loading}
-                onClick={handleSend}
-                type="primary"
-              >
-                发送
-              </Button>
+              {loading ? (
+                <Button
+                  danger
+                  icon={<StopOutlined />}
+                  onClick={handleStopGeneration}
+                >
+                  停止
+                </Button>
+              ) : (
+                <Button
+                  disabled={
+                    (!input.trim() &&
+                      !attachments.some((item) => item.status === 'ready')) ||
+                    attachmentUploading
+                  }
+                  icon={<SendOutlined />}
+                  onClick={handleSend}
+                  type="primary"
+                >
+                  发送
+                </Button>
+              )}
             </div>
           </div>
         </section>
-      </div>
+        }
+        workspace={
+          <WorkspacePanel
+            attachments={attachments}
+            executionPanel={
+              <TaskProgressPanel
+                onTasksChange={handleWorkbenchTasksChange}
+                onWorkflowDetected={setIsWorkflow}
+                selectedTaskKey={searchSelection?.taskKey}
+                threadId={threadId}
+              />
+            }
+            isWorkflow={isWorkflow}
+            mountExecutionPanel={searchOpen}
+            onArtifactsChange={handleWorkspaceArtifactsChange}
+            onFilesChange={handleWorkspaceFilesChange}
+            onShareArtifact={(artifact) => {
+              setSelectedArtifact(artifact);
+              shareForm.setFieldsValue({
+                visibility: 'external',
+                expiresInHours: 72,
+              });
+              setShareModalOpen(true);
+            }}
+            refreshKey={workspaceRefreshKey}
+            searchSelection={searchSelection}
+            threadId={threadId}
+          />
+        }
+      />
+      <Modal
+        footer={null}
+        onCancel={() => setSearchOpen(false)}
+        open={searchOpen}
+        title="搜索当前工作台"
+        width={640}
+      >
+        <Input
+          autoFocus
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="搜索会话、文件或任务"
+          value={searchQuery}
+        />
+        <section
+          aria-label="工作台搜索结果"
+          style={{ maxHeight: 420, overflowY: 'auto', paddingTop: 12 }}
+        >
+          {!normalizedSearchQuery ? (
+            <p>输入关键词，搜索已加载的会话、当前会话文件和任务。</p>
+          ) : conversationResults.length + fileResults.length + taskResults.length === 0 ? (
+            <p>没有找到匹配项。</p>
+          ) : (
+            <Space
+              orientation="vertical"
+              size="small"
+              style={{ alignItems: 'stretch', width: '100%' }}
+            >
+              {conversationResults.slice(0, 8).map((conversation) => (
+                <Button
+                  block
+                  key={`conversation:${conversation.threadId}`}
+                  onClick={() => {
+                    void handleSelectConversation(conversation);
+                    setSearchOpen(false);
+                  }}
+                  style={{ textAlign: 'left' }}
+                  type="text"
+                >
+                  会话 · {conversation.title}
+                </Button>
+              ))}
+              {fileResults.slice(0, 8).map((file) => (
+                <Button
+                  block
+                  key={`file:${file.key}`}
+                  onClick={() => selectSearchFile(file)}
+                  style={{ textAlign: 'left' }}
+                  title={file.filename}
+                  type="text"
+                >
+                  文件 · {file.title}
+                </Button>
+              ))}
+              {taskResults.slice(0, 8).map((task) => (
+                <Button
+                  block
+                  key={`task:${task.source}:${task.id}`}
+                  onClick={() => selectSearchTask(task)}
+                  style={{ textAlign: 'left' }}
+                  title={task.description ?? task.summary}
+                  type="text"
+                >
+                  任务 · {task.title}
+                </Button>
+              ))}
+            </Space>
+          )}
+        </section>
+      </Modal>
       <Modal
         open={Boolean(badCaseMessage)}
         title="提交 Bad Case"
@@ -815,82 +1112,6 @@ export function QaOpsView(props: QaOpsController) {
           </Form.Item>
         </Form>
       </Modal>
-      <Drawer
-        open={artifactDrawerOpen}
-        onClose={() => setArtifactDrawerOpen(false)}
-        size="large"
-        title="生成文件"
-        extra={
-          <Button
-            icon={<FileAddOutlined />}
-            type="primary"
-            onClick={() => openArtifactModal()}
-          >
-            新建
-          </Button>
-        }
-      >
-        <div className="artifact-list" aria-busy={artifactLoading}>
-          {!artifacts.length && !artifactLoading ? (
-            <p className="artifact-empty">暂无生成文件</p>
-          ) : (
-            artifacts.map((artifact) => (
-              <article className="artifact-item" key={artifact.id}>
-                <div className="artifact-item-main">
-                  <strong>{artifact.title}</strong>
-                  <span>{artifact.filename}</span>
-                  {artifact.errorMessage && <p>{artifact.errorMessage}</p>}
-                </div>
-                <div className="artifact-item-actions">
-                  <Tag>{artifactKindLabel[artifact.kind]}</Tag>
-                  <Tag
-                    color={
-                      artifact.status === 'ready'
-                        ? 'success'
-                        : artifact.status === 'failed'
-                          ? 'error'
-                          : 'processing'
-                    }
-                  >
-                    {
-                      {
-                        queued: '排队中',
-                        generating: '生成中',
-                        ready: '可下载',
-                        failed: '失败',
-                      }[artifact.status]
-                    }
-                  </Tag>
-                  <Button
-                    disabled={artifact.status !== 'ready'}
-                    icon={<DownloadOutlined />}
-                    onClick={() =>
-                      void downloadArtifact(
-                        artifact.id,
-                        artifact.filename,
-                      ).catch((error) => antdMessage.error(error.message))
-                    }
-                    title="下载"
-                  />
-                  <Button
-                    disabled={artifact.status !== 'ready'}
-                    icon={<ShareAltOutlined />}
-                    onClick={() => {
-                      setSelectedArtifact(artifact);
-                      shareForm.setFieldsValue({
-                        visibility: 'external',
-                        expiresInHours: 72,
-                      });
-                      setShareModalOpen(true);
-                    }}
-                    title="分享"
-                  />
-                </div>
-              </article>
-            ))
-          )}
-        </div>
-      </Drawer>
       <Modal
         open={artifactModalOpen}
         zIndex={1100}

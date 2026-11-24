@@ -94,6 +94,32 @@ export function TypewriterAnswer({
   );
 }
 
+export interface MarkdownCodeBlock {
+  id: string;
+  language?: string;
+  code: string;
+}
+
+export function extractMarkdownCodeBlocks(markdown: string): MarkdownCodeBlock[] {
+  const blocks: MarkdownCodeBlock[] = [];
+  const fencedBlock = /```([^\r\n`]*)\r?\n([\s\S]*?)```/g;
+  for (const match of markdown.matchAll(fencedBlock)) {
+    blocks.push({
+      id: `code-${match.index ?? blocks.length}`,
+      language: match[1].trim() || undefined,
+      code: match[2].replace(/\r?\n$/, ''),
+    });
+  }
+  return blocks;
+}
+
+export async function copyTextToClipboard(text: string) {
+  if (!navigator.clipboard?.writeText) {
+    throw new Error('当前浏览器不支持复制');
+  }
+  await navigator.clipboard.writeText(text);
+}
+
 export const formatEventTrace = (events: EventTraceItem[]) =>
   events
     .map((event) =>

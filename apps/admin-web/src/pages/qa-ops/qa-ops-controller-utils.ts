@@ -3,6 +3,12 @@ import type { GeneratedArtifact } from './service';
 
 export const ROLE_PRESET_STORAGE_KEY = 'qa_ops_role_preset';
 
+export const isNearScrollBottom = (
+  element: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>,
+  threshold = 120,
+) =>
+  element.scrollHeight - element.clientHeight - element.scrollTop <= threshold;
+
 export const toAnswerMedia = (value: unknown): AnswerMedia[] => {
   const items = Array.isArray(value) ? value : value ? [value] : [];
   return items

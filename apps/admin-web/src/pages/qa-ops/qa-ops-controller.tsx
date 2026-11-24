@@ -2,6 +2,7 @@ import { message as antdMessage, Form } from 'antd';
 import React from 'react';
 import {
   appendEventTrace,
+  isNearScrollBottom,
   mergeArtifacts,
   mergeMedia,
   ROLE_PRESET_STORAGE_KEY,
@@ -30,7 +31,6 @@ import {
   deleteConversationAttachment,
   deleteConversationAttachments,
   type GeneratedArtifact,
-  getArtifacts,
   getConversation,
   getConversationAttachments,
   getConversations,
@@ -96,6 +96,17 @@ export function useQaOpsController() {
   const [convPage, setConvPage] = React.useState(1);
   const PAGE_SIZE = 10;
   const abortRef = React.useRef<AbortController | null>(null);
+  const conversationGenerationRef = React.useRef(0);
+  const chatRequestIdRef = React.useRef(0);
+  const cancelRequestedRef = React.useRef<number | null>(null);
+  const attachmentFilesRef = React.useRef(new Map<string, File>());
+  const shouldFollowChatRef = React.useRef(true);
+  const chatLayoutRef = React.useRef<{
+    firstMessageId?: string;
+    messageCount: number;
+    scrollTop: number;
+    scrollHeight: number;
+  }>({ messageCount: 0, scrollTop: 0, scrollHeight: 0 });
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const ttsRef = React.useRef<WebSocket | null>(null);
   const [ttsStatusByMessageId, setTtsStatusByMessageId] = React.useState<
@@ -104,11 +115,9 @@ export function useQaOpsController() {
   const chatBodyRef = React.useRef<HTMLDivElement>(null);
   const [artifactForm] = Form.useForm<ArtifactFormValues>();
   const [shareForm] = Form.useForm<ShareFormValues>();
-  const [artifactDrawerOpen, setArtifactDrawerOpen] = React.useState(false);
   const [artifactModalOpen, setArtifactModalOpen] = React.useState(false);
   const [shareModalOpen, setShareModalOpen] = React.useState(false);
-  const [artifacts, setArtifacts] = React.useState<GeneratedArtifact[]>([]);
-  const [artifactLoading, setArtifactLoading] = React.useState(false);
+  const [workspaceRefreshKey, setWorkspaceRefreshKey] = React.useState(0);
   const [artifactSubmitting, setArtifactSubmitting] = React.useState(false);
   const [selectedArtifact, setSelectedArtifact] =
     React.useState<GeneratedArtifact | null>(null);
@@ -116,64 +125,6 @@ export function useQaOpsController() {
     React.useState<ChatMessage | null>(null);
   const [badCaseForm] = Form.useForm();
   const [badCaseSubmitting, setBadCaseSubmitting] = React.useState(false);
-
-  const loadArtifacts = React.useCallback(async () => {
-    setArtifactLoading(true);
-    try {
-      const result = await getArtifacts();
-      setArtifacts(result.data ?? []);
-    } catch (error) {
-      antdMessage.error(
-        error instanceof Error ? error.message : '文件列表加载失败',
-      );
-    } finally {
-      setArtifactLoading(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (!artifactDrawerOpen) return;
-    void loadArtifacts();
-    const timer = window.setInterval(() => void loadArtifacts(), 2500);
-    return () => window.clearInterval(timer);
-  }, [artifactDrawerOpen, loadArtifacts]);
-
-  const hasPendingMessageArtifact = messages.some((item) =>
-    item.artifacts?.some(
-      (artifact) =>
-        artifact.status === 'queued' || artifact.status === 'generating',
-    ),
-  );
-
-  React.useEffect(() => {
-    if (!hasPendingMessageArtifact) return;
-    let disposed = false;
-    const refresh = async () => {
-      try {
-        const result = await getArtifacts(threadIdRef.current);
-        if (disposed) return;
-        const latest = result.data ?? [];
-        const byId = new Map(latest.map((item) => [item.id, item]));
-        setArtifacts(latest);
-        setMessages((current) =>
-          current.map((message) => ({
-            ...message,
-            artifacts: message.artifacts?.map(
-              (artifact) => byId.get(artifact.id) ?? artifact,
-            ),
-          })),
-        );
-      } catch {
-        // 文件中心仍可手动重试，轮询失败不打断当前回答。
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), 2500);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [hasPendingMessageArtifact]);
 
   const openArtifactModal = (kind: ArtifactKind = 'word') => {
     const lastAnswer = [...messages]
@@ -208,8 +159,7 @@ export function useQaOpsController() {
       await createArtifact({ ...values, threadId });
       antdMessage.success('已提交生成任务');
       setArtifactModalOpen(false);
-      setArtifactDrawerOpen(true);
-      await loadArtifacts();
+      setWorkspaceRefreshKey((current) => current + 1);
     } finally {
       setArtifactSubmitting(false);
     }
@@ -240,12 +190,78 @@ export function useQaOpsController() {
     image: '图片',
   };
 
-  // 自动滚动到底部
-  React.useEffect(() => {
-    if (chatBodyRef.current) {
-      chatBodyRef.current.scrollTop = chatBodyRef.current.scrollHeight;
+  const handleWorkspaceArtifactsChange = React.useCallback(
+    (updatedThreadId: string, latestArtifacts: GeneratedArtifact[]) => {
+      if (!updatedThreadId || threadIdRef.current !== updatedThreadId) return;
+      const byId = new Map(latestArtifacts.map((artifact) => [artifact.id, artifact]));
+      setMessages((current) => {
+        let changed = false;
+        const next = current.map((message) => {
+          if (!message.artifacts?.length) return message;
+          let messageChanged = false;
+          const nextArtifacts = message.artifacts.map((artifact) => {
+            const latest = byId.get(artifact.id);
+            if (
+              !latest ||
+              (latest.status === artifact.status &&
+                latest.updatedAt === artifact.updatedAt &&
+                latest.errorMessage === artifact.errorMessage &&
+                latest.size === artifact.size &&
+                latest.filename === artifact.filename &&
+                latest.title === artifact.title)
+            ) {
+              return artifact;
+            }
+            messageChanged = true;
+            changed = true;
+            return latest;
+          });
+          return messageChanged ? { ...message, artifacts: nextArtifacts } : message;
+        });
+        return changed ? next : current;
+      });
+    },
+    [],
+  );
+
+  React.useLayoutEffect(() => {
+    const element = chatBodyRef.current;
+    if (!element) return;
+
+    const previous = chatLayoutRef.current;
+    const prependedHistory =
+      Boolean(previous.firstMessageId) &&
+      messages[0]?.id !== previous.firstMessageId &&
+      messages.some((item) => item.id === previous.firstMessageId);
+
+    if (prependedHistory) {
+      element.scrollTop = Math.max(
+        0,
+        previous.scrollTop + element.scrollHeight - previous.scrollHeight,
+      );
+    } else if (shouldFollowChatRef.current) {
+      element.scrollTop = element.scrollHeight;
     }
+
+    chatLayoutRef.current = {
+      firstMessageId: messages[0]?.id,
+      messageCount: messages.length,
+      scrollTop: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+    };
   }, [messages]);
+
+  const handleChatScroll = () => {
+    const element = chatBodyRef.current;
+    if (!element) return;
+    shouldFollowChatRef.current = isNearScrollBottom(element);
+    chatLayoutRef.current = {
+      firstMessageId: messages[0]?.id,
+      messageCount: messages.length,
+      scrollTop: element.scrollTop,
+      scrollHeight: element.scrollHeight,
+    };
+  };
 
   // 同步 threadId 到 ref，避免闭包过期
   React.useEffect(() => {
@@ -337,7 +353,10 @@ export function useQaOpsController() {
 
   React.useEffect(() => {
     return () => {
+      conversationGenerationRef.current += 1;
+      chatRequestIdRef.current += 1;
       abortRef.current?.abort();
+      attachmentFilesRef.current.clear();
       ttsRef.current?.close();
       if (audioRef.current) {
         URL.revokeObjectURL(audioRef.current.src);
@@ -358,50 +377,78 @@ export function useQaOpsController() {
 
   const handleNewConversation = () => {
     if (attachmentUploading) return;
+    conversationGenerationRef.current += 1;
+    chatRequestIdRef.current += 1;
+    cancelRequestedRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    attachmentFilesRef.current.clear();
     ttsRef.current?.close();
     setTtsStatusByMessageId({});
     setMessages([]);
+    shouldFollowChatRef.current = true;
+    chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
     setThreadId(undefined);
     threadIdRef.current = undefined;
     setAttachments([]);
     setActiveTitle('');
+    setLoading(false);
   };
 
   const handleClearConversation = async () => {
     if (attachmentUploading) return;
+    const previousThreadId = threadIdRef.current;
+    conversationGenerationRef.current += 1;
+    chatRequestIdRef.current += 1;
+    cancelRequestedRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    attachmentFilesRef.current.clear();
     ttsRef.current?.close();
     setTtsStatusByMessageId({});
-    if (threadId) {
+    setMessages([]);
+    shouldFollowChatRef.current = true;
+    chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
+    setThreadId(undefined);
+    threadIdRef.current = undefined;
+    setAttachments([]);
+    setActiveTitle('');
+    setLoading(false);
+    if (previousThreadId) {
       try {
-        await deleteConversationAttachments(threadId);
-        await deleteConversation(threadId);
+        await deleteConversationAttachments(previousThreadId);
+        await deleteConversation(previousThreadId);
         await loadConversations();
       } catch {
         // 静默失败
       }
     }
-    setMessages([]);
-    setThreadId(undefined);
-    threadIdRef.current = undefined;
-    setAttachments([]);
-    setActiveTitle('');
   };
 
   const handleSelectConversation = async (item: ConversationSummary) => {
     if (attachmentUploading) return;
+    conversationGenerationRef.current += 1;
+    const requestGeneration = conversationGenerationRef.current;
+    chatRequestIdRef.current += 1;
+    cancelRequestedRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    attachmentFilesRef.current.clear();
     ttsRef.current?.close();
     setTtsStatusByMessageId({});
+    setMessages([]);
+    shouldFollowChatRef.current = true;
+    chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
+    setThreadId(item.threadId);
+    threadIdRef.current = item.threadId;
+    setAttachments([]);
+    setActiveTitle(item.title);
     setLoading(true);
     try {
       const res = await getConversation(item.threadId);
+      if (requestGeneration !== conversationGenerationRef.current) return;
       const detail = res.data;
-      if (!detail) return;
+      if (!detail || detail.threadId !== item.threadId) return;
 
       setThreadId(detail.threadId);
       threadIdRef.current = detail.threadId;
@@ -410,6 +457,7 @@ export function useQaOpsController() {
         const attachmentResult = await getConversationAttachments(
           detail.threadId,
         );
+        if (requestGeneration !== conversationGenerationRef.current) return;
         setAttachments(
           (attachmentResult.data ?? []).map((attachment) => ({
             ...attachment,
@@ -417,6 +465,7 @@ export function useQaOpsController() {
           })),
         );
       } catch {
+        if (requestGeneration !== conversationGenerationRef.current) return;
         setAttachments([]);
       }
 
@@ -471,11 +520,14 @@ export function useQaOpsController() {
           events,
         };
       });
+      if (requestGeneration !== conversationGenerationRef.current) return;
       setMessages(chatMessages);
     } catch {
       // 加载失败
     } finally {
-      setLoading(false);
+      if (requestGeneration === conversationGenerationRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -566,8 +618,13 @@ export function useQaOpsController() {
       input.trim() || (hasReadyAttachment ? '请基于当前会话附件回答。' : '');
     if (!query || loading || attachmentUploading) return;
 
+    chatRequestIdRef.current += 1;
+    const requestId = chatRequestIdRef.current;
+    const requestGeneration = conversationGenerationRef.current;
+    cancelRequestedRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    shouldFollowChatRef.current = true;
     setInput('');
     if (!activeTitle) {
       setActiveTitle(query);
@@ -602,8 +659,24 @@ export function useQaOpsController() {
       query,
       mode,
       model,
-      (event) => applyAguiEvent(event, assistantId),
+      (event) => {
+        if (
+          requestGeneration !== conversationGenerationRef.current ||
+          requestId !== chatRequestIdRef.current ||
+          cancelRequestedRef.current === requestId
+        ) {
+          return;
+        }
+        applyAguiEvent(event, assistantId);
+      },
       (error) => {
+        if (
+          requestGeneration !== conversationGenerationRef.current ||
+          requestId !== chatRequestIdRef.current ||
+          cancelRequestedRef.current === requestId
+        ) {
+          return;
+        }
         updateMessage(assistantId, (message) => ({
           ...message,
           content: message.content || `错误：${error.message}`,
@@ -612,9 +685,18 @@ export function useQaOpsController() {
         setLoading(false);
       },
       () => {
+        if (
+          requestGeneration !== conversationGenerationRef.current ||
+          requestId !== chatRequestIdRef.current
+        ) {
+          return;
+        }
+        if (abortRef.current) abortRef.current = null;
         setLoading(false);
-        // 流结束后刷新会话列表（使用 ref 获取最新 threadId）
-        void loadConversations();
+        if (cancelRequestedRef.current !== requestId) {
+          // 流结束后刷新会话列表。
+          void loadConversations();
+        }
       },
       threadId,
       rolePresetId,
@@ -623,16 +705,47 @@ export function useQaOpsController() {
         .filter((item) => item.status === 'ready')
         .map((item) => item.id),
     ).then((controller) => {
+      if (
+        requestGeneration !== conversationGenerationRef.current ||
+        requestId !== chatRequestIdRef.current
+      ) {
+        controller.abort();
+        return;
+      }
+      if (cancelRequestedRef.current === requestId) {
+        controller.abort();
+        return;
+      }
       abortRef.current = controller;
     });
   };
 
-  const handleAttachmentSelection = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = '';
+  const handleStopGeneration = () => {
+    const assistantMessage = [...messages]
+      .reverse()
+      .find((item) => item.role === 'assistant' && item.status === 'streaming');
+    if (!assistantMessage) return;
+    cancelRequestedRef.current = chatRequestIdRef.current;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMessages((current) =>
+      current.map((item) =>
+        item.id === assistantMessage.id
+          ? {
+              ...item,
+              content: item.streamingDraft ?? item.content,
+              streamingDraft: undefined,
+              status: 'cancelled',
+            }
+          : item,
+      ),
+    );
+    setLoading(false);
+  };
+
+  const handleAttachmentFiles = async (files: File[]) => {
     if (!files.length) return;
+    if (attachmentUploading) return;
     if (attachments.length + files.length > 5) {
       antdMessage.error('一个会话最多上传 5 个附件');
       return;
@@ -645,46 +758,111 @@ export function useQaOpsController() {
       setThreadId(activeThreadId);
     }
 
+    const requestGeneration = conversationGenerationRef.current;
     setAttachmentUploading(true);
-    for (const file of files) {
-      const localId = `uploading-${window.crypto.randomUUID()}`;
-      setAttachments((current) => [
-        ...current,
-        {
-          id: localId,
-          filename: file.name,
-          mimeType: file.type,
-          size: file.size,
-          content: '',
-          truncated: false,
-          createdAt: new Date().toISOString(),
-          status: 'uploading',
-        },
-      ]);
-      try {
-        const result = await uploadConversationAttachment(file, activeThreadId);
-        setAttachments((current) =>
-          current.map((item) =>
-            item.id === localId ? { ...result.data, status: 'ready' } : item,
-          ),
-        );
-        if (result.data.truncated) {
-          antdMessage.warning(`${file.name} 内容较长，超出部分未加入会话`);
+    try {
+      for (const file of files) {
+        if (requestGeneration !== conversationGenerationRef.current) return;
+        const localId = `uploading-${window.crypto.randomUUID()}`;
+        attachmentFilesRef.current.set(localId, file);
+        setAttachments((current) => [
+          ...current,
+          {
+            id: localId,
+            filename: file.name,
+            mimeType: file.type,
+            size: file.size,
+            content: '',
+            truncated: false,
+            createdAt: new Date().toISOString(),
+            status: 'uploading',
+          },
+        ]);
+        try {
+          const result = await uploadConversationAttachment(file, activeThreadId);
+          if (requestGeneration !== conversationGenerationRef.current) return;
+          attachmentFilesRef.current.delete(localId);
+          setAttachments((current) =>
+            current.map((item) =>
+              item.id === localId ? { ...result.data, status: 'ready' } : item,
+            ),
+          );
+          if (result.data.truncated) {
+            antdMessage.warning(`${file.name} 内容较长，超出部分未加入会话`);
+          }
+        } catch (error) {
+          if (requestGeneration !== conversationGenerationRef.current) return;
+          const errorMessage =
+            error instanceof Error ? error.message : `${file.name} 解析失败`;
+          setAttachments((current) =>
+            current.map((item) =>
+              item.id === localId
+                ? { ...item, status: 'error', errorMessage }
+                : item,
+            ),
+          );
+          antdMessage.error(`${file.name}：${errorMessage}`);
         }
-      } catch (error) {
-        const errorMessage =
-          error instanceof Error ? error.message : `${file.name} 解析失败`;
-        setAttachments((current) =>
-          current.map((item) =>
-            item.id === localId
-              ? { ...item, status: 'error', errorMessage }
-              : item,
-          ),
-        );
-        antdMessage.error(`${file.name}：${errorMessage}`);
+      }
+    } finally {
+      if (requestGeneration === conversationGenerationRef.current) {
+        setAttachmentUploading(false);
       }
     }
-    setAttachmentUploading(false);
+  };
+
+  const handleAttachmentSelection = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    await handleAttachmentFiles(files);
+  };
+
+  const handleRetryAttachment = async (attachment: ConversationAttachment) => {
+    if (attachment.status !== 'error' || attachmentUploading) return;
+    const file = attachmentFilesRef.current.get(attachment.id);
+    const activeThreadId = threadIdRef.current;
+    if (!file || !activeThreadId) return;
+
+    const requestGeneration = conversationGenerationRef.current;
+    setAttachmentUploading(true);
+    setAttachments((current) =>
+      current.map((item) =>
+        item.id === attachment.id
+          ? { ...item, status: 'uploading', errorMessage: undefined }
+          : item,
+      ),
+    );
+    try {
+      const result = await uploadConversationAttachment(file, activeThreadId);
+      if (requestGeneration !== conversationGenerationRef.current) return;
+      attachmentFilesRef.current.delete(attachment.id);
+      setAttachments((current) =>
+        current.map((item) =>
+          item.id === attachment.id ? { ...result.data, status: 'ready' } : item,
+        ),
+      );
+      if (result.data.truncated) {
+        antdMessage.warning(`${file.name} 内容较长，超出部分未加入会话`);
+      }
+    } catch (error) {
+      if (requestGeneration !== conversationGenerationRef.current) return;
+      const errorMessage =
+        error instanceof Error ? error.message : `${file.name} 解析失败`;
+      setAttachments((current) =>
+        current.map((item) =>
+          item.id === attachment.id
+            ? { ...item, status: 'error', errorMessage }
+            : item,
+        ),
+      );
+      antdMessage.error(`${file.name}：${errorMessage}`);
+    } finally {
+      if (requestGeneration === conversationGenerationRef.current) {
+        setAttachmentUploading(false);
+      }
+    }
   };
 
   const handleRemoveAttachment = async (attachment: ConversationAttachment) => {
@@ -699,6 +877,7 @@ export function useQaOpsController() {
         return;
       }
     }
+    attachmentFilesRef.current.delete(attachment.id);
     setAttachments((current) =>
       current.filter((item) => item.id !== attachment.id),
     );
@@ -930,13 +1109,10 @@ export function useQaOpsController() {
     PAGE_SIZE,
     activeRolePreset,
     activeTitle,
-    artifactDrawerOpen,
     artifactForm,
     artifactKindLabel,
-    artifactLoading,
     artifactModalOpen,
     artifactSubmitting,
-    artifacts,
     attachmentInputRef,
     attachmentUploading,
     attachments,
@@ -949,7 +1125,9 @@ export function useQaOpsController() {
     conversations,
     formatTime,
     getTtsButtonText,
+    handleAttachmentFiles,
     handleAttachmentSelection,
+    handleChatScroll,
     handleClearConversation,
     handleCreateArtifact,
     handleCreateShare,
@@ -957,8 +1135,11 @@ export function useQaOpsController() {
     handlePlayTts,
     handleRemoveAttachment,
     handleRolePresetChange,
+    handleRetryAttachment,
     handleSelectConversation,
     handleSend,
+    handleStopGeneration,
+    handleWorkspaceArtifactsChange,
     input,
     loading,
     messages,
@@ -972,7 +1153,6 @@ export function useQaOpsController() {
     rolePresetsLoading,
     selectedArtifact,
     setActiveTitle,
-    setArtifactDrawerOpen,
     setArtifactModalOpen,
     setAttachments,
     setBadCaseMessage,
@@ -992,6 +1172,7 @@ export function useQaOpsController() {
     threadId,
     threadIdRef,
     ttsStatusByMessageId,
+    workspaceRefreshKey,
   };
 }
 

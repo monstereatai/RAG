@@ -351,24 +351,22 @@ canvas {
   color: #667085;
 }
 
-.qa-workspace {
-  display: grid;
-  grid-template-columns: 360px minmax(0, 1fr);
-  gap: 8px;
-}
-
 .qa-list {
-  height: calc(100vh - 136px);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
   padding: 20px;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .conversation-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 0;
+  min-height: 0;
   margin-top: 18px;
-  max-height: calc(100vh - 320px);
   overflow-y: auto;
 }
 
@@ -435,7 +433,9 @@ canvas {
 .qa-chat {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 136px);
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
 }
 

@@ -23,7 +23,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
-  status?: 'streaming' | 'done' | 'error';
+  status?: 'streaming' | 'done' | 'error' | 'cancelled';
   route?: string;
   confidence?: number;
   retryCount?: number;
