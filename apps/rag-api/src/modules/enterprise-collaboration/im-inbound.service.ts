@@ -35,6 +35,7 @@ import {
   type WeComInboundTextPayload,
 } from './wecom-bot-adapter';
 import {
+  parseWeComAibotMsgCallback,
   subscribeWeComAibotOnce,
   type WeComAibotSubscribeResult,
 } from './wecom-aibot-session';
@@ -217,6 +218,77 @@ export class ImInboundService implements OnModuleInit {
         raw: input.raw,
       }),
     };
+  }
+
+  /**
+   * Intelligent-bot long-connection message path (aibot_msg_callback body).
+   * Used by WS pump and HTTP fixture inject when WECOM_BOT_* is configured.
+   */
+  ingestWeComAibot(input: {
+    body: {
+      msgid?: string;
+      aibotid?: string;
+      chatid?: string;
+      chattype?: string;
+      from?: { userid?: string };
+      msgtype?: string;
+      text?: { content?: string };
+    };
+    tenantId: string;
+    boundExternalUserIds: string[];
+  }): {
+    result:
+      | { ok: true; message: ReturnType<typeof parseWeComAibotMsgCallback> }
+      | { ok: false; code: string; reason: string };
+    dispatch?: ImInboundDispatchPlan;
+  } {
+    this.assertWeComReady();
+    const msgid = input.body.msgid;
+    if (!msgid) {
+      return { result: { ok: false, code: 'missing_msgid', reason: 'msgid required' } };
+    }
+    this.replay.assertOnce(`wecom-aibot:${msgid}`);
+    this.bootstrap.wecom =
+      this.bootstrap.wecom === 'aibot_subscribed'
+        ? 'aibot_subscribed'
+        : 'accepting_http';
+    try {
+      const message = parseWeComAibotMsgCallback(input.body, input.tenantId);
+      const externalUserId = message.identity.externalUserId ?? '';
+      if (!input.boundExternalUserIds.includes(externalUserId)) {
+        return {
+          result: {
+            ok: false,
+            code: 'unbound_user',
+            reason: `user ${externalUserId} not bound`,
+          },
+        };
+      }
+      const synthetic: WeComInboundTextPayload = {
+        ToUserName: input.body.aibotid || 'aibot',
+        FromUserName: externalUserId,
+        CreateTime: Math.floor(Date.now() / 1000),
+        MsgType: 'text',
+        Content: message.text,
+        MsgId: msgid,
+        AgentID: 0,
+      };
+      return {
+        result: { ok: true, message },
+        dispatch: planWeComDispatch({ message, raw: synthetic }),
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'parse_failed';
+      return {
+        result: {
+          ok: false,
+          code: reason.includes('unsupported_msgtype')
+            ? 'unsupported_event'
+            : 'receive_failed',
+          reason,
+        },
+      };
+    }
   }
 
   /** WeCom URL verification (GET) — sha1(token+timestamp+nonce+echostr). */

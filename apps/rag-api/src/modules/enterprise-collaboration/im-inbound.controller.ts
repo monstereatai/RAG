@@ -45,6 +45,43 @@ export class ImInboundController {
     return { channel: 'wecom', mode: 'aibot_ws', result };
   }
 
+  /**
+   * Inject / replay an aibot_msg_callback body (fixture or WS pump forward).
+   * Public so local tunnel / WS bridge can post without JWT; gated by WECOM_BOT_*.
+   */
+  @Public()
+  @Post('wecom/aibot/inbound')
+  wecomAibotInbound(
+    @Body()
+    body: {
+      msgid?: string;
+      aibotid?: string;
+      chatid?: string;
+      chattype?: string;
+      from?: { userid?: string };
+      msgtype?: string;
+      text?: { content?: string };
+    },
+    @Headers('x-tenant-id') tenantHeader?: string,
+    @Headers('x-bound-external-user-ids') boundHeader?: string,
+    @Query('tenantId') tenantQuery?: string,
+  ) {
+    const tenantId = (tenantHeader || tenantQuery || '').trim();
+    if (!tenantId) throw new BadRequestException('tenantId required');
+    if (!body?.msgid) throw new BadRequestException('msgid required');
+    const bound = (boundHeader ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const fallback = [body.from?.userid].filter(Boolean) as string[];
+    const ingested = this.inbound.ingestWeComAibot({
+      body,
+      tenantId,
+      boundExternalUserIds: bound.length ? bound : fallback,
+    });
+    return { channel: 'wecom', mode: 'aibot_ws', ...ingested };
+  }
+
   @Public()
   @Post('dingtalk/inbound')
   dingtalkInbound(

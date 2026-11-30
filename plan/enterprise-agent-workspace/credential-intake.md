@@ -42,6 +42,8 @@ N09.05 已按主人「本地调试即可、不要求生产证书」口径关闭�
 | GET | `/api/v1/channels/im/readiness` | JWT；就绪探测 |
 | POST | `/api/v1/channels/dingtalk/inbound` | Public；HTTP 入站 → 适配器 + dispatch 计划（不自动外发） |
 | GET/POST | `/api/v1/channels/wecom/callback` | Public；URL 验证 / 明文 JSON 入站 |
+| POST | `/api/v1/channels/wecom/aibot/inbound` | Public；`aibot_msg_callback` body → dispatch |
+| POST | `/api/v1/channels/wecom/aibot/probe` | JWT；对 `openws.work.weixin.qq.com` 做一次 subscribe |
 | POST | `/api/v1/channels/approvals/callback` | Public；审批回调 |
 | GET/POST | `/api/v1/channels/shop-sync/status\|sync` | JWT；店铺同步 |
 

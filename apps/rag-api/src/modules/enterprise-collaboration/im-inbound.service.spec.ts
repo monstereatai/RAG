@@ -91,4 +91,29 @@ describe('ImInboundService (Nest fail-closed bootstrap)', () => {
     expect(result.ok).toBe(true);
     expect(dispatch?.delivery).toBe('planned_not_sent');
   });
+
+  it('ingests WeCom aibot_msg_callback when BotID/Secret configured', () => {
+    const svc = new ImInboundService(
+      configWith({
+        'wecom.botId': 'bot-1',
+        'wecom.botSecret': 'sec-1',
+      }),
+    );
+    const { result, dispatch } = svc.ingestWeComAibot({
+      body: {
+        msgid: 'aibot-m1',
+        aibotid: 'bot-1',
+        chatid: 'g1',
+        chattype: 'group',
+        from: { userid: 'u-aibot' },
+        msgtype: 'text',
+        text: { content: '@bot 查一下' },
+      },
+      tenantId: 't1',
+      boundExternalUserIds: ['u-aibot'],
+    });
+    expect(result.ok).toBe(true);
+    expect(dispatch?.delivery).toBe('planned_not_sent');
+    expect(dispatch?.channel).toBe('wecom');
+  });
 });
