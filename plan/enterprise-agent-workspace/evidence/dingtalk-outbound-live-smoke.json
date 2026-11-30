@@ -1,8 +1,8 @@
 {
   "id": "dingtalk_outbound_live_smoke",
-  "startedAt": "2026-11-30T13:45:52.610Z",
+  "startedAt": "2026-11-30T14:26:11.837Z",
   "inboundBotCredsPresent": false,
-  "finishedAt": "2026-11-30T13:45:52.637Z",
+  "finishedAt": "2026-11-30T14:26:12.177Z",
   "status": "failed",
   "error": "fetch failed"
 }

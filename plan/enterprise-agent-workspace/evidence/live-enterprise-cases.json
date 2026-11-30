@@ -1,0 +1,76 @@
+{
+  "id": "live_enterprise_cases",
+  "title": "真实测试企业用例（O15.03 / J17）",
+  "startedAt": "2026-11-30T14:26:10.320Z",
+  "finishedAt": "2026-11-30T14:26:14.622Z",
+  "summary": {
+    "passed": 0,
+    "blocked": 2,
+    "failed": 2,
+    "other": 0
+  },
+  "results": [
+    {
+      "id": "dingtalk_outbound_markdown",
+      "related": [
+        "J06.05"
+      ],
+      "script": "smoke:dingtalk:outbound",
+      "exitCode": 1,
+      "ms": 1926,
+      "evidence": {
+        "status": "failed",
+        "errmsg": "fetch failed"
+      }
+    },
+    {
+      "id": "dingtalk_stream_open",
+      "related": [
+        "J05.05",
+        "J06.05",
+        "J17.02"
+      ],
+      "script": "smoke:dingtalk:stream",
+      "exitCode": 2,
+      "ms": 761,
+      "evidence": {
+        "status": "blocked",
+        "errmsg": "DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)"
+      }
+    },
+    {
+      "id": "wecom_aibot_subscribe",
+      "related": [
+        "J08.05",
+        "J09.05",
+        "J17.03"
+      ],
+      "script": "smoke:wecom:aibot",
+      "exitCode": 1,
+      "ms": 613,
+      "evidence": {
+        "status": "failed",
+        "errmsg": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com"
+      }
+    },
+    {
+      "id": "shop_sync",
+      "related": [
+        "H11.01"
+      ],
+      "script": "smoke:shop-sync",
+      "exitCode": 2,
+      "ms": 998,
+      "evidence": {
+        "status": "blocked",
+        "errmsg": "SHOP_CONNECTOR_ID and SHOP_SECRET_REF (secret://...) required; plaintext keys rejected"
+      }
+    }
+  ],
+  "actionCardPriorEvidence": {
+    "status": "passed",
+    "errmsg": "ok",
+    "errcode": 0
+  },
+  "rule": "passed only when live smoke evidence status=passed; mock ≠ live"
+}

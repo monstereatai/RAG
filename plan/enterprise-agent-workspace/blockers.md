@@ -16,4 +16,6 @@
 
 Nest 入站/店铺胶水已挂：`ImInboundController`（`/channels/...` fail-closed）+ `ShopSyncController`；缺凭证仍 503/空同步，不以 mock 冒充 live。
 
-统一接入单：[credential-intake.md](credential-intake.md)。
+统一接入单：[credential-intake.md](credential-intake.md)。  
+验收对照表：[blocked-items-acceptance-matrix.md](blocked-items-acceptance-matrix.md)。  
+真企业用例 harness：`cd apps/rag-api && npm run live:enterprise-cases`。

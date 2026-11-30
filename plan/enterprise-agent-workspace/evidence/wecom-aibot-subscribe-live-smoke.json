@@ -1,10 +1,10 @@
 {
   "id": "wecom_aibot_subscribe_live_smoke",
-  "startedAt": "2026-11-30T14:18:59.640Z",
+  "startedAt": "2026-11-30T14:26:13.561Z",
   "botIdPresent": true,
   "secretPresent": true,
   "wsUrl": "wss://openws.work.weixin.qq.com",
   "status": "failed",
   "errmsg": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com",
-  "durationMs": 17
+  "durationMs": 34
 }
