@@ -16,6 +16,16 @@ blocked≠通过；不伪报 Goal 完成。
 
 - **N09.05**：本机 macOS 调试验收（主人确认不要求生产签名证书）— `evidence/n09-local-os-acceptance.json`
 
+## 企微凭证现状
+
+- `.env` 已有 `WECOM_BOT_ID` / `WECOM_BOT_SECRET`；readiness 将 J08.05/J09.05 标为 unlockable
+- Agent 环境 DNS `ENOTFOUND openws.work.weixin.qq.com`，live subscribe 需主人本机：`npm run smoke:wecom:aibot`
+- 代码已支持 `aibot_msg_callback` → Nest ingest/dispatch（`/channels/wecom/aibot/inbound`）
+
+## 钉钉凭证现状
+
+- 仅有出站 webhook；**入站 Stream** 仍缺 `DINGTALK_CLIENT_ID` / `CLIENT_SECRET` / `TEST_CONVERSATION_ID`
+
 ## 无凭证期间已补齐（不改变其余 blocked）
 
 - 就绪探测与 `im-inbound-readiness` 全量字段对齐（含 `*_TEST_*`）
