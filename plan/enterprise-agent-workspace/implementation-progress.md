@@ -1,6 +1,6 @@
 # 企业数字员工协作平台实施进度
 
-状态更新见 [子任务记录](implementation-subtasks.jsonl)。批次级依赖、范围和验收顺序见 [实施方案](../003-enterprise-agent-workspace.md)。父任务完成需要核对源清单的父任务验收条件。已验收 **1003 / 1015** 个子任务（另有 1 项 not_applicable，**11** 项 blocked）。O10.04 已通过既有 CI 步骤 `enterprise:readiness` 链式接入安全回归（未改 workflow YAML）。剩余阻塞见 [blockers](blockers.md)。
+状态更新见 [子任务记录](implementation-subtasks.jsonl)。批次级依赖、范围和验收顺序见 [实施方案](../003-enterprise-agent-workspace.md)。父任务完成需要核对源清单的父任务验收条件。已验收 **1004 / 1015** 个子任务（另有 1 项 not_applicable，**10** 项 blocked）。O10.04 已通过既有 CI 步骤 `enterprise:readiness` 链式接入安全回归（未改 workflow YAML）。剩余阻塞见 [blockers](blockers.md)。
 
 ## Batch 0
 
@@ -211,7 +211,7 @@
 | N06 | P1 | 后台任务与恢复 | verified | 5/5 | local vs server task |
 | N07 | P1 | 本地缓存与离线 | verified | 5/5 | offline cache policy |
 | N08 | P1 | 系统集成 | verified | 5/5 | deeplink authz |
-| N09 | P1 | 客户端发布与更新 | blocked | 4/5 | [发布盘点](n09-release-inventory.md) · N09.02 契约已验 · N09.05 真机签名待确认 |
+| N09 | P1 | 客户端发布与更新 | verified | 5/5 | [发布盘点](n09-release-inventory.md) · N09.05 本机 macOS 安装/运行时/失败 + 更新契约已验（主人豁免生产公证） |
 | O11 | P1 | 评测数据集 | verified | 5/5 | `eval-dataset-governance` |
 | O12 | P1 | 分业务评测 | verified | 5/5 | deterministic > judge |
 | O13 | P1 | 可观测性大盘 | verified | 5/5 | `observability-board-policy` |

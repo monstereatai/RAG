@@ -31,6 +31,20 @@ export class ImInboundController {
     return this.inbound.getStatus();
   }
 
+  /** Manual WeCom aibot subscribe probe (uses WECOM_BOT_* from env). */
+  @Post('wecom/aibot/probe')
+  @UseGuards(JwtAuthGuard)
+  async wecomAibotProbe() {
+    const result = await this.inbound.probeWeComAibot();
+    if (!result) {
+      throw new BadRequestException({
+        code: 'wecom_bot_creds_missing',
+        message: 'WECOM_BOT_ID / WECOM_BOT_SECRET required',
+      });
+    }
+    return { channel: 'wecom', mode: 'aibot_ws', result };
+  }
+
   @Public()
   @Post('dingtalk/inbound')
   dingtalkInbound(

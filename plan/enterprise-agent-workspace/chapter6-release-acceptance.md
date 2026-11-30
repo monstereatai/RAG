@@ -2,7 +2,7 @@
 
 执行时间：2026-11-30T12:30:45.663Z → 2026-11-30T12:31:10.015Z
 
-汇总：passed **15** / failed **0** / blocked **3**（共 18）
+汇总：passed **16** / failed **0** / blocked **2**（共 18；原生桌面已按本机 N09.05 调试验收关闭）
 
 | 场景 | 状态 | 说明 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@
 | 长任务 | passed | exit 0 (1076ms) |
 | 主动执行 | passed | exit 0 (1152ms) |
 | 记忆与 Skills | passed | exit 0 (1144ms) |
-| 原生桌面 | blocked | real OS install/upgrade needs signing certs (N09.05); update/signing unit contracts already verified separately |
+| 原生桌面 | passed | N09.05 local macOS acceptance（ditto install + Electron runtime + corrupt failure + 69 update contracts）；主人豁免生产公证；见 evidence/n09-local-os-acceptance.json |
 | 工程质量 | passed | exit 0 (888ms) |
 
 机器可读报告：`plan/enterprise-agent-workspace/evidence/chapter6-release-acceptance.json`

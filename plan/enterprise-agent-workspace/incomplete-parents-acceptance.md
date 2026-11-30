@@ -11,7 +11,7 @@
 | J08 | 企微真群 @ 映射 | 4/5 · J08.05 blocked | `/channels/wecom/callback` + adapter；缺企微凭证 |
 | J09 | 企微回复与卡片真群显示 | 4/5 · J09.05 blocked | dispatch 计划已生成；缺 live 投递凭证 |
 | J17 | 双平台真闭环 + 证据存档 | 1/5 · 4 blocked | mock/J17.04 已验；授权数据包已备；live 缺 |
-| N09 | 真实 OS 安装/升级/失败 | 4/5 · N09.05 blocked | 签名/真机证书缺 |
+| N09 | 真实 OS 安装/升级/失败 | 5/5 verified | 本机 macOS 调试已验（豁免生产公证） |
 | O15 | 端到端自动化含真实企业用例 | 4/5 · O15.03 blocked | mock E2E 已验；真实企业用例缺 |
 
 ## 第 6 章发布场景

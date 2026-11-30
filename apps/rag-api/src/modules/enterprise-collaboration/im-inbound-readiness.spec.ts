@@ -27,7 +27,16 @@ describe('IM inbound readiness (fail-closed)', () => {
     expect(result.session?.connected).toBe(true);
   });
 
-  it('requires WeCom corp/secret/token/aes plus test chat', () => {
+  it('accepts WeCom intelligent-bot BotID+Secret', () => {
+    const ok = assessWeComInbound({
+      botId: 'bot',
+      botSecret: 'sec',
+    });
+    expect(ok.ready).toBe(true);
+    expect(ok.mode).toBe('aibot_ws');
+  });
+
+  it('accepts WeCom callback corp/token/aes when complete', () => {
     expect(assessWeComInbound({}).ready).toBe(false);
     const ok = assessWeComInbound({
       corpId: 'ww',
@@ -37,6 +46,7 @@ describe('IM inbound readiness (fail-closed)', () => {
       testChatId: 'chat-1',
     });
     expect(ok.ready).toBe(true);
+    expect(ok.mode).toBe('callback');
   });
 
   it('aggregates both channels', () => {

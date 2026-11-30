@@ -289,9 +289,10 @@ const scenarios = [
   {
     id: 'native_desktop',
     title: '原生桌面',
-    kind: 'blocked',
-    blocker:
-      'real OS install/upgrade needs signing certs (N09.05); update/signing unit contracts already verified separately',
+    kind: 'run',
+    cwd: ragApi,
+    cmd: 'node',
+    args: ['scripts/n09-local-os-acceptance.mjs'],
   },
   {
     id: 'engineering_quality',

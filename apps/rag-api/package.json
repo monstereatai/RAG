@@ -95,6 +95,7 @@
     "smoke:bullmq-index-repair": "pnpm run build && node scripts/smoke-bullmq-index-repair.mjs",
     "smoke:dingtalk": "node scripts/smoke-dingtalk.mjs",
     "smoke:dingtalk:outbound": "node scripts/smoke-dingtalk-outbound-direct.mjs",
+    "smoke:wecom:aibot": "node scripts/smoke-wecom-aibot-subscribe.mjs",
     "smoke:adoption": "node scripts/smoke-adoption-summary.mjs",
     "smoke:auth:refresh": "node scripts/smoke-auth-refresh.mjs",
     "smoke:mail:auth": "node scripts/smoke-mail-auth.mjs",
@@ -127,7 +128,8 @@
     "verify:human-review:test": "node --test scripts/lib/golden-human-review.test.mjs",
     "verify:platform:all-evidence": "node scripts/verify-platform-9-evidence.mjs",
     "check:blocker-readiness": "node scripts/check-enterprise-blocker-readiness.mjs",
-    "probe:desktop-signing": "node scripts/probe-desktop-signing.mjs"
+    "probe:desktop-signing": "node scripts/probe-desktop-signing.mjs",
+    "test:n09-local-os": "node scripts/n09-local-os-acceptance.mjs"
   },
   "dependencies": {
     "@alibaba-group/opensandbox": "1.1.1",

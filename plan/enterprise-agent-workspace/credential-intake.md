@@ -4,24 +4,25 @@
 配置已接入 `configuration.ts`（`dingtalk.clientId/secret`、`wecom.*`、`shopSync.*`）；入站就绪探测见 `im-inbound-readiness.ts`（无凭证 fail-closed）。  
 探测：`cd apps/rag-api && npm run check:blocker-readiness`
 
-## A. 钉钉入站（解锁 J05.05 / J06.05 / J17.* / O15.03 的钉钉半边）
+## A. 钉钉
 
-| 字段 | 说明 | 已填 |
+| 字段 | 说明 | 现状 |
 | --- | --- | --- |
-| `DINGTALK_CLIENT_ID` | 企业内部应用 ClientId | ☐ |
-| `DINGTALK_CLIENT_SECRET` | ClientSecret（勿明文进 git） | ☐ |
-| `DINGTALK_TEST_CONVERSATION_ID` | 测试群 conversationId | ☐ |
-| Stream | 已订阅 `/v1.0/im/bot/messages/get` | ☐ |
+| `DINGTALK_WEBHOOK_URL` / `DINGTALK_SECRET` | 群机器人出站 | ☑ 已具备（markdown/actionCard live 已通） |
+| `DINGTALK_CLIENT_ID` / `DINGTALK_CLIENT_SECRET` | **入站 Stream**（@ 收消息） | ☐ 仍缺 — 出站 webhook **不能**收 @ |
+| `DINGTALK_TEST_CONVERSATION_ID` | 测试群 conversationId | ☐ 仍缺 |
 
-已具备：出站 webhook live（markdown/actionCard）、fixture 适配器、mock 闭环。
+已具备：出站 webhook、fixture 适配器、mock 闭环、Nest `/channels/dingtalk/inbound`。
 
-## B. 企业微信入站（解锁 J08.05 / J09.05 / J17.* / O15.03 企微半边）
+## B. 企业微信（智能机器人长连接）
 
-| 字段 | 说明 | 已填 |
+| 字段 | 说明 | 现状 |
 | --- | --- | --- |
-| `WECOM_CORP_ID` / `WECOM_AGENT_ID` / `WECOM_SECRET` | 应用凭证 | ☐ |
-| `WECOM_TOKEN` / `WECOM_AES_KEY` | 回调加解密 | ☐ |
-| `WECOM_TEST_CHAT_ID` | 测试群 | ☐ |
+| `WECOM_BOT_ID` / `WECOM_BOT_SECRET` | 长连接 Bot 凭证 | ☑ 已在 `.env`（已接入 readiness） |
+| `WECOM_BOT_WS_URL` | 默认 `wss://openws.work.weixin.qq.com` | 可选 |
+| Token/AES 回调字段 | 与长连接二选一 | 可不填 |
+
+本机验证：`cd apps/rag-api && npm run smoke:wecom:aibot`（订阅 errcode=0 即 live 入站凭证可用）。
 
 ## C. 店铺/竞品（解锁 H11.01）
 
@@ -30,11 +31,9 @@
 | 平台与权限包 | 见 [h11-shop-auth-scopes.md](h11-shop-auth-scopes.md) | ☐ |
 | `SHOP_SECRET_REF` | `secret://…` 会话引用 | ☐ |
 
-## D. 桌面签名（解锁 N09.05）
+## D. 桌面签名
 
-| 项 | 说明 | 已填 |
-| --- | --- | --- |
-| macOS/Windows 签名证书与公证通道 | 真机安装/升级证据 | ☐ |
+N09.05 已按主人「本地调试即可、不要求生产证书」口径关闭（`npm run test:n09-local-os`）。生产公证发版仍可另开任务。
 
 ## Nest 入站面（已接线，无凭证 fail-closed）
 

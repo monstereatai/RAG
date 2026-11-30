@@ -1,18 +1,22 @@
 # 停止条件报告（源清单 §7）
 
 **日期**：2026-11-30  
-**进度**：verified **1003** / not_applicable **1** / blocked **11** / total **1015**
+**进度**：verified **1004** / not_applicable **1** / blocked **10** / total **1015**
 
 ## 判定
 
-剩余 11 项全部需主人提供：钉钉/企微入站凭证、店铺 API 凭证、或桌面签名证书。  
+剩余 10 项全部需主人提供钉钉/企微入站凭证或店铺 API 凭证。  
 blocked≠通过；不伪报 Goal 完成。
 
 ## 未完成 ID
 
-`H11.01` · `J05.05` · `J06.05` · `J08.05` · `J09.05` · `J17.01` · `J17.02` · `J17.03` · `J17.05` · `N09.05` · `O15.03`
+`H11.01` · `J05.05` · `J06.05` · `J08.05` · `J09.05` · `J17.01` · `J17.02` · `J17.03` · `J17.05` · `O15.03`
 
-## 无凭证期间已补齐（不改变 blocked）
+## 本轮已关闭
+
+- **N09.05**：本机 macOS 调试验收（主人确认不要求生产签名证书）— `evidence/n09-local-os-acceptance.json`
+
+## 无凭证期间已补齐（不改变其余 blocked）
 
 - 就绪探测与 `im-inbound-readiness` 全量字段对齐（含 `*_TEST_*`）
 - J17.01 授权测试数据包模板：[j17-auth-test-data.md](j17-auth-test-data.md)
@@ -21,14 +25,11 @@ blocked≠通过；不伪报 Goal 完成。
 - 入站成功后生成 ack/审批卡 `dispatch`（`planned_not_sent`，不伪发送）
 - HTTP 面单测：`im-inbound.controller.spec.ts` 5 passed
 - 父任务原文验收对照：[incomplete-parents-acceptance.md](incomplete-parents-acceptance.md)
-- N09.05 签名探测：`npm run probe:desktop-signing` → evidence blocked（不冒充真机安装通过）
-- H05.03 soft 已验；硬磁盘仅为残余增强手册
 
 ## 下次首个可执行任务（需主人输入）
 
 1. 钉钉 + 企微入站凭证 → 清约 9 项 live IM（含 O15.03）  
 2. 店铺 API 凭证 → H11.01  
-3. 桌面签名证书 → N09.05  
 
 Docker：未经同意不新启服务。
 

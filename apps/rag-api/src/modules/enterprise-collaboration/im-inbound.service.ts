@@ -34,11 +34,17 @@ import {
   handleWeComInbound,
   type WeComInboundTextPayload,
 } from './wecom-bot-adapter';
+import {
+  subscribeWeComAibotOnce,
+  type WeComAibotSubscribeResult,
+} from './wecom-aibot-session';
 
 export type ImBootstrapChannelStatus =
   | 'disabled'
   | 'credentials_ready_awaiting_live_io'
-  | 'accepting_http';
+  | 'accepting_http'
+  | 'aibot_subscribed'
+  | 'aibot_subscribe_failed';
 
 @Injectable()
 export class ImInboundService implements OnModuleInit {
@@ -52,6 +58,7 @@ export class ImInboundService implements OnModuleInit {
     dingtalk: ImBootstrapChannelStatus;
     wecom: ImBootstrapChannelStatus;
   } = { dingtalk: 'disabled', wecom: 'disabled' };
+  private wecomAibotLive: WeComAibotSubscribeResult | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -60,15 +67,43 @@ export class ImInboundService implements OnModuleInit {
     const dt = this.readiness.dingtalk.ready
       ? 'credentials_ready_awaiting_live_io'
       : 'disabled';
-    const wc = this.readiness.wecom.ready
+    let wc: ImBootstrapChannelStatus = this.readiness.wecom.ready
       ? 'credentials_ready_awaiting_live_io'
       : 'disabled';
     this.bootstrap = { dingtalk: dt, wecom: wc };
     this.logger.log(
       `IM inbound bootstrap dingtalk=${dt} wecom=${wc} ` +
+        `mode=${this.readiness.wecom.mode ?? 'none'} ` +
         `dtMissing=${this.readiness.dingtalk.missing.join(',') || 'none'} ` +
         `wcMissing=${this.readiness.wecom.missing.join(',') || 'none'}`,
     );
+    // Non-blocking live probe when BotID/Secret present
+    void this.probeWeComAibot().then((result) => {
+      if (!result) return;
+      this.bootstrap.wecom = result.ok
+        ? 'aibot_subscribed'
+        : 'aibot_subscribe_failed';
+      this.logger.log(
+        `WeCom aibot probe ok=${result.ok} errcode=${result.errcode ?? 'n/a'} ` +
+          `errmsg=${result.errmsg ?? ''} durationMs=${result.durationMs}`,
+      );
+    });
+  }
+
+  async probeWeComAibot(): Promise<WeComAibotSubscribeResult | null> {
+    const botId = this.config.get<string>('wecom.botId') || '';
+    const botSecret = this.config.get<string>('wecom.botSecret') || '';
+    if (!botId || !botSecret) return null;
+    const result = await subscribeWeComAibotOnce(
+      {
+        botId,
+        secret: botSecret,
+        wsUrl: this.config.get<string>('wecom.botWsUrl') || undefined,
+      },
+      { timeoutMs: 12_000 },
+    );
+    this.wecomAibotLive = result;
+    return result;
   }
 
   refreshReadiness(): ImInboundReadiness {
@@ -79,6 +114,7 @@ export class ImInboundService implements OnModuleInit {
           this.config.get<string>('dingtalk.clientSecret') || undefined,
         testConversationId:
           this.config.get<string>('dingtalk.testConversationId') || undefined,
+        webhookUrl: this.config.get<string>('dingtalk.webhookUrl') || undefined,
       },
       wecom: {
         corpId: this.config.get<string>('wecom.corpId') || undefined,
@@ -87,6 +123,8 @@ export class ImInboundService implements OnModuleInit {
         token: this.config.get<string>('wecom.token') || undefined,
         aesKey: this.config.get<string>('wecom.aesKey') || undefined,
         testChatId: this.config.get<string>('wecom.testChatId') || undefined,
+        botId: this.config.get<string>('wecom.botId') || undefined,
+        botSecret: this.config.get<string>('wecom.botSecret') || undefined,
       },
     });
     return this.readiness;
@@ -96,7 +134,16 @@ export class ImInboundService implements OnModuleInit {
     return {
       readiness: this.refreshReadiness(),
       bootstrap: { ...this.bootstrap },
-      note: 'Stream SDK / WeCom AES decrypt still credential+SDK gated; HTTP ingest fail-closed without ready',
+      wecomAibotLive: this.wecomAibotLive
+        ? {
+            ok: this.wecomAibotLive.ok,
+            errcode: this.wecomAibotLive.errcode,
+            errmsg: this.wecomAibotLive.errmsg,
+            durationMs: this.wecomAibotLive.durationMs,
+          }
+        : null,
+      note:
+        'WeCom prefers WECOM_BOT_ID/SECRET long-connection; DingTalk @ needs CLIENT_ID Stream (webhook is outbound-only)',
     };
   }
 

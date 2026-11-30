@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Report which of the 11 residual blockers can unlock from current env.
+ * Report which of the 10 residual blockers can unlock from current env.
  * Aligns with im-inbound-readiness (full inbound set, fail-closed).
  * Never prints secret values. Does not start Docker services.
  */
@@ -40,6 +40,9 @@ function dingtalkInboundReady(env) {
 }
 
 function wecomInboundReady(env) {
+  // Intelligent-bot long connection (what this repo .env already uses)
+  if (env.WECOM_BOT_ID && env.WECOM_BOT_SECRET) return true;
+  // Legacy callback mode
   return Boolean(
     env.WECOM_CORP_ID &&
       env.WECOM_SECRET &&
@@ -129,11 +132,6 @@ const items = [
       'adapter contracts ready; live enterprise cases need both IM full inbound sets',
     readyLocally: true,
   },
-  {
-    id: 'N09.05',
-    unlockableNow: false,
-    reason: 'desktop signing certs / real OS install pending',
-  },
 ];
 
 const resolved = [
@@ -151,6 +149,11 @@ const resolved = [
     id: 'J17.04',
     status: 'verified',
     note: 'duplicate/replay/outbox failure-mode contracts verified',
+  },
+  {
+    id: 'N09.05',
+    status: 'verified',
+    note: 'local macOS install/runtime/failure + update contracts; owner waived production notarization',
   },
 ];
 

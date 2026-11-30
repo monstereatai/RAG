@@ -450,6 +450,7 @@ export const configuration = () => ({
   },
 
   // 企业微信入站（J08/J17）；缺省 fail-closed
+  // 智能机器人长连接：WECOM_BOT_ID + WECOM_BOT_SECRET（与回调 Token/AES 模式二选一）
   wecom: {
     corpId: process.env.WECOM_CORP_ID ?? '',
     agentId: process.env.WECOM_AGENT_ID ?? '',
@@ -457,6 +458,10 @@ export const configuration = () => ({
     token: process.env.WECOM_TOKEN ?? '',
     aesKey: process.env.WECOM_AES_KEY ?? '',
     testChatId: process.env.WECOM_TEST_CHAT_ID ?? '',
+    botId: process.env.WECOM_BOT_ID ?? '',
+    botSecret: process.env.WECOM_BOT_SECRET ?? '',
+    botWsUrl:
+      process.env.WECOM_BOT_WS_URL ?? 'wss://openws.work.weixin.qq.com',
   },
 
   // 店铺/竞品同步（H11）；仅接受 secret:// 引用
