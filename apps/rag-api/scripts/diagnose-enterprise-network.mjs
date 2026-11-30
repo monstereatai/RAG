@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+/**
+ * Owner-side network diagnostic for enterprise IM/shop live unlock.
+ * Writes evidence JSON; never prints secrets.
+ */
+import { lookup } from 'node:dns/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const evidenceDir = join(
+  __dirname,
+  '../../../plan/enterprise-agent-workspace/evidence',
+);
+
+const hosts = [
+  'openws.work.weixin.qq.com',
+  'oapi.dingtalk.com',
+  'api.dingtalk.com',
+  'wss-open-connection.dingtalk.com',
+];
+
+const startedAt = new Date().toISOString();
+const results = [];
+
+for (const hostname of hosts) {
+  const row = { hostname };
+  try {
+    const addr = await lookup(hostname);
+    row.ok = true;
+    row.address = addr.address;
+    row.family = addr.family;
+  } catch (error) {
+    row.ok = false;
+    row.code = error?.code;
+    row.message = error instanceof Error ? error.message : String(error);
+  }
+  results.push(row);
+}
+
+// Optional TCP/TLS reachability via fetch HEAD-ish when DNS works
+for (const row of results.filter((r) => r.ok)) {
+  try {
+    const url =
+      row.hostname === 'openws.work.weixin.qq.com'
+        ? `https://${row.hostname}/`
+        : `https://${row.hostname}/`;
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: AbortSignal.timeout(5_000),
+    });
+    row.httpReachable = true;
+    row.httpStatus = res.status;
+  } catch (error) {
+    row.httpReachable = false;
+    row.httpError = error instanceof Error ? error.message : String(error);
+  }
+}
+
+const report = {
+  id: 'enterprise_network_diagnostic',
+  startedAt,
+  finishedAt: new Date().toISOString(),
+  results,
+  allDnsOk: results.every((r) => r.ok),
+  next:
+    'If allDnsOk, run: npm run live:enterprise-cases && npm run unlock:im-live -- --apply',
+};
+
+mkdirSync(evidenceDir, { recursive: true });
+const out = join(evidenceDir, 'enterprise-network-diagnostic.json');
+writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+console.log(
+  JSON.stringify(
+    {
+      out,
+      allDnsOk: report.allDnsOk,
+      results: results.map((r) => ({
+        hostname: r.hostname,
+        ok: r.ok,
+        code: r.code,
+      })),
+    },
+    null,
+    2,
+  ),
+);
+process.exit(report.allDnsOk ? 0 : 1);

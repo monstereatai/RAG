@@ -102,6 +102,7 @@
     "test:chapter6-im": "node scripts/chapter6-release-acceptance.mjs --only=dingtalk,wecom",
     "sync:enterprise-parents": "node scripts/sync-enterprise-parent-status.mjs",
     "live:enterprise-cases": "node scripts/live-enterprise-cases.mjs",
+    "diagnose:enterprise-network": "node scripts/diagnose-enterprise-network.mjs",
     "smoke:adoption": "node scripts/smoke-adoption-summary.mjs",
     "smoke:auth:refresh": "node scripts/smoke-auth-refresh.mjs",
     "smoke:mail:auth": "node scripts/smoke-mail-auth.mjs",

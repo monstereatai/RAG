@@ -1,0 +1,33 @@
+{
+  "id": "enterprise_network_diagnostic",
+  "startedAt": "2026-11-30T14:28:36.781Z",
+  "finishedAt": "2026-11-30T14:28:36.790Z",
+  "results": [
+    {
+      "hostname": "openws.work.weixin.qq.com",
+      "ok": false,
+      "code": "ENOTFOUND",
+      "message": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com"
+    },
+    {
+      "hostname": "oapi.dingtalk.com",
+      "ok": false,
+      "code": "ENOTFOUND",
+      "message": "getaddrinfo ENOTFOUND oapi.dingtalk.com"
+    },
+    {
+      "hostname": "api.dingtalk.com",
+      "ok": false,
+      "code": "ENOTFOUND",
+      "message": "getaddrinfo ENOTFOUND api.dingtalk.com"
+    },
+    {
+      "hostname": "wss-open-connection.dingtalk.com",
+      "ok": false,
+      "code": "ENOTFOUND",
+      "message": "getaddrinfo ENOTFOUND wss-open-connection.dingtalk.com"
+    }
+  ],
+  "allDnsOk": false,
+  "next": "If allDnsOk, run: npm run live:enterprise-cases && npm run unlock:im-live -- --apply"
+}

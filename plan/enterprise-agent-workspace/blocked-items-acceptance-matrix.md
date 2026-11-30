@@ -19,7 +19,10 @@
 
 ```bash
 cd apps/rag-api
+npm run diagnose:enterprise-network   # 须 allDnsOk=true
 npm run live:enterprise-cases
 npm run unlock:im-live -- --apply
 npm run sync:enterprise-parents
 ```
+
+> Agent/沙箱若出现 `Operation not permitted` 或 dig timeout，只能在主人本机网络执行上述命令。
