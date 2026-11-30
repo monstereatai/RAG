@@ -20,7 +20,7 @@ blocked≠通过；不伪报 Goal 完成。
 
 - `.env` 已有 `WECOM_BOT_ID` / `WECOM_BOT_SECRET`；readiness 将 J08.05/J09.05 标为 unlockable
 - Agent 环境 DNS `ENOTFOUND openws.work.weixin.qq.com`，live subscribe 需主人本机：`npm run smoke:wecom:aibot`
-- 代码已支持 `aibot_msg_callback` → Nest ingest/dispatch（`/channels/wecom/aibot/inbound`）
+- 代码：常驻 `WeComAibotLiveSession`（subscribe + 30s ping + ingest + `aibot_respond_msg` ack）+ HTTP inject/probe
 
 ## 钉钉凭证现状
 

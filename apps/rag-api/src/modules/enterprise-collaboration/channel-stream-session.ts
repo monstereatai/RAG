@@ -7,6 +7,7 @@ export type StreamChannel = 'dingtalk' | 'wecom';
 export type StreamMode = 'mock' | 'sandbox' | 'live';
 
 export interface StreamCredentials {
+  /** DingTalk Stream ClientId，或 WeCom aibot BotID（live 二选一凭证形态） */
   clientId?: string;
   clientSecretRef?: string; // secret:// only
   token?: string;
@@ -51,7 +52,10 @@ export class ChannelStreamSession {
       const ready =
         this.channel === 'dingtalk'
           ? Boolean(this.creds.clientId && this.creds.clientSecretRef)
-          : Boolean(this.creds.token && this.creds.aesKeyRef);
+          : Boolean(
+              (this.creds.token && this.creds.aesKeyRef) ||
+                (this.creds.clientId && this.creds.clientSecretRef),
+            );
       if (!ready) {
         this.state.connected = false;
         this.state.lastError = `${this.channel}_credentials_missing`;

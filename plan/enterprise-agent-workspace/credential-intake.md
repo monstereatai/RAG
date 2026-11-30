@@ -44,6 +44,8 @@ N09.05 已按主人「本地调试即可、不要求生产证书」口径关闭�
 | GET/POST | `/api/v1/channels/wecom/callback` | Public；URL 验证 / 明文 JSON 入站 |
 | POST | `/api/v1/channels/wecom/aibot/inbound` | Public；`aibot_msg_callback` body → dispatch |
 | POST | `/api/v1/channels/wecom/aibot/probe` | JWT；对 `openws.work.weixin.qq.com` 做一次 subscribe |
+
+Nest 启动时若 `WECOM_BOT_*` 齐全且 `WECOM_AIBOT_AUTOSTART≠0`，会常驻长连接（subscribe + 30s ping + 回调 ingest + `aibot_respond_msg` ack）。Agent 环境若 DNS 不通，live 仍需本机 `npm run smoke:wecom:aibot`。
 | POST | `/api/v1/channels/approvals/callback` | Public；审批回调 |
 | GET/POST | `/api/v1/channels/shop-sync/status\|sync` | JWT；店铺同步 |
 

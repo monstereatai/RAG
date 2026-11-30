@@ -39,5 +39,11 @@ describe('ChannelStreamSession (J05.01 / J08.01)', () => {
       aesKeyRef: 'secret://wecom/aes',
     });
     expect(wecomOk.connect().connected).toBe(true);
+
+    const wecomAibot = new ChannelStreamSession('wecom', 'live', {
+      clientId: 'bot-id',
+      clientSecretRef: 'secret://wecom/bot',
+    });
+    expect(wecomAibot.connect().connected).toBe(true);
   });
 });
