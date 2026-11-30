@@ -36,6 +36,10 @@ import {
   type WeComInboundTextPayload,
 } from './wecom-bot-adapter';
 import {
+  DingTalkStreamLiveSession,
+  openDingTalkStreamConnection,
+} from './dingtalk-stream-session';
+import {
   parseWeComAibotMsgCallback,
   subscribeWeComAibotOnce,
   WeComAibotLiveSession,
@@ -47,7 +51,9 @@ export type ImBootstrapChannelStatus =
   | 'credentials_ready_awaiting_live_io'
   | 'accepting_http'
   | 'aibot_subscribed'
-  | 'aibot_subscribe_failed';
+  | 'aibot_subscribe_failed'
+  | 'stream_connected'
+  | 'stream_connect_failed';
 
 @Injectable()
 export class ImInboundService implements OnModuleInit, OnModuleDestroy {
@@ -63,6 +69,8 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
   } = { dingtalk: 'disabled', wecom: 'disabled' };
   private wecomAibotLive: WeComAibotSubscribeResult | null = null;
   private aibotSession: WeComAibotLiveSession | null = null;
+  private dingtalkStreamSession: DingTalkStreamLiveSession | null = null;
+  private dingtalkStreamOpen: { ok: boolean; error?: string } | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -81,19 +89,145 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
         `dtMissing=${this.readiness.dingtalk.missing.join(',') || 'none'} ` +
         `wcMissing=${this.readiness.wecom.missing.join(',') || 'none'}`,
     );
-    const rawAutostart = this.config.get<boolean | string>('wecom.aibotAutostart');
-    const autostart =
-      rawAutostart !== false &&
-      rawAutostart !== '0' &&
-      rawAutostart !== 'false';
-    if (autostart && this.readiness.wecom.mode === 'aibot_ws') {
+    const rawWc = this.config.get<boolean | string>('wecom.aibotAutostart');
+    const wcAutostart =
+      rawWc !== false && rawWc !== '0' && rawWc !== 'false';
+    if (wcAutostart && this.readiness.wecom.mode === 'aibot_ws') {
       this.startWeComAibotSession();
+    }
+    const rawDt = this.config.get<boolean | string>('dingtalk.streamAutostart');
+    const dtAutostart =
+      rawDt !== false && rawDt !== '0' && rawDt !== 'false';
+    if (dtAutostart && this.readiness.dingtalk.ready) {
+      this.startDingTalkStreamSession();
     }
   }
 
   onModuleDestroy(): void {
     this.aibotSession?.stop();
     this.aibotSession = null;
+    this.dingtalkStreamSession?.stop();
+    this.dingtalkStreamSession = null;
+  }
+
+  async probeDingTalkStream(): Promise<{
+    ok: boolean;
+    endpointPresent?: boolean;
+    error?: string;
+  } | null> {
+    const clientId = this.config.get<string>('dingtalk.clientId') || '';
+    const clientSecret = this.config.get<string>('dingtalk.clientSecret') || '';
+    if (!clientId || !clientSecret) return null;
+    try {
+      const open = await openDingTalkStreamConnection({
+        clientId,
+        clientSecret,
+      });
+      this.dingtalkStreamOpen = { ok: true };
+      this.bootstrap.dingtalk = 'stream_connected';
+      return { ok: true, endpointPresent: Boolean(open.endpoint) };
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'dingtalk_stream_open_failed';
+      this.dingtalkStreamOpen = { ok: false, error: msg };
+      this.bootstrap.dingtalk = 'stream_connect_failed';
+      return { ok: false, error: msg };
+    }
+  }
+
+  /** Start long-lived DingTalk Stream when ClientId/Secret present. */
+  startDingTalkStreamSession(): boolean {
+    const clientId = this.config.get<string>('dingtalk.clientId') || '';
+    const clientSecret = this.config.get<string>('dingtalk.clientSecret') || '';
+    if (!clientId || !clientSecret) return false;
+    this.dingtalkStreamSession?.stop();
+    this.dingtalkStreamSession = new DingTalkStreamLiveSession(
+      { clientId, clientSecret },
+      {
+        onConnected: () => {
+          this.dingtalkStreamOpen = { ok: true };
+          this.bootstrap.dingtalk = 'stream_connected';
+          this.logger.log('DingTalk Stream session connected');
+        },
+        onMessage: async ({ raw }) => {
+          const tenantId =
+            this.config.get<string>('dingtalk.inboundTenantId') || 'default';
+          const configured = String(
+            this.config.get<string>('dingtalk.boundUserIds') || '',
+          )
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const sender = raw.senderStaffId || raw.senderId;
+          const boundExternalUserIds =
+            configured.length > 0 ? configured : sender ? [sender] : [];
+          const ingested = this.ingestDingTalk({
+            raw,
+            tenantId,
+            boundExternalUserIds,
+          });
+          if (!ingested.result.ok) {
+            this.logger.warn(
+              `DingTalk Stream ingest rejected code=${ingested.result.code} ` +
+                `reason=${ingested.result.reason}`,
+            );
+            return;
+          }
+          const ackText =
+            ingested.dispatch?.ack.kind === 'dingtalk_text'
+              ? ingested.dispatch.ack.payload.text.content
+              : '已接收，处理中';
+          const delivered = await this.deliverDingTalkSessionWebhook(
+            raw.sessionWebhook,
+            raw.sessionWebhookExpiredTime,
+            { msgtype: 'text', text: { content: ackText } },
+          );
+          this.logger.log(
+            `DingTalk Stream dispatch taskId=${ingested.dispatch?.taskId ?? 'n/a'} ` +
+              `sessionWebhookSent=${delivered}`,
+          );
+        },
+        onError: (err) => {
+          this.dingtalkStreamOpen = { ok: false, error: err };
+          this.bootstrap.dingtalk = 'stream_connect_failed';
+          this.logger.warn(`DingTalk Stream error: ${err}`);
+        },
+        onDisconnected: (reason) => {
+          if (this.bootstrap.dingtalk === 'stream_connected') {
+            this.bootstrap.dingtalk = 'credentials_ready_awaiting_live_io';
+          }
+          this.logger.warn(`DingTalk Stream disconnected: ${reason}`);
+        },
+      },
+    );
+    this.dingtalkStreamSession.start();
+    return true;
+  }
+
+  /** Best-effort sessionWebhook reply (valid within expiry window). */
+  async deliverDingTalkSessionWebhook(
+    sessionWebhook: string | undefined,
+    expiredTime: number | undefined,
+    body: { msgtype: string; text: { content: string } },
+  ): Promise<boolean> {
+    if (!sessionWebhook) return false;
+    if (
+      typeof expiredTime === 'number' &&
+      Number.isFinite(expiredTime) &&
+      Date.now() > expiredTime
+    ) {
+      return false;
+    }
+    try {
+      const res = await fetch(sessionWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   async probeWeComAibot(): Promise<WeComAibotSubscribeResult | null> {
@@ -229,6 +363,8 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
           }
         : null,
       wecomAibotSession: this.aibotSession?.getState() ?? null,
+      dingtalkStream: this.dingtalkStreamOpen,
+      dingtalkStreamSession: this.dingtalkStreamSession?.getState() ?? null,
       note:
         'WeCom prefers WECOM_BOT_ID/SECRET long-connection; DingTalk @ needs CLIENT_ID Stream (webhook is outbound-only)',
     };

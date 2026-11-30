@@ -31,6 +31,20 @@ export class ImInboundController {
     return this.inbound.getStatus();
   }
 
+  /** Manual DingTalk Stream gateway open probe (uses DINGTALK_CLIENT_*). */
+  @Post('dingtalk/stream/probe')
+  @UseGuards(JwtAuthGuard)
+  async dingtalkStreamProbe() {
+    const result = await this.inbound.probeDingTalkStream();
+    if (!result) {
+      throw new BadRequestException({
+        code: 'dingtalk_stream_creds_missing',
+        message: 'DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET required',
+      });
+    }
+    return { channel: 'dingtalk', mode: 'stream', result };
+  }
+
   /** Manual WeCom aibot subscribe probe (uses WECOM_BOT_* from env). */
   @Post('wecom/aibot/probe')
   @UseGuards(JwtAuthGuard)

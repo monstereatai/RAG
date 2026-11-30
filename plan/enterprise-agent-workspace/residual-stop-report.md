@@ -25,6 +25,7 @@ blocked≠通过；不伪报 Goal 完成。
 ## 钉钉凭证现状
 
 - 仅有出站 webhook；**入站 Stream** 仍缺 `DINGTALK_CLIENT_ID` / `CLIENT_SECRET` / `TEST_CONVERSATION_ID`
+- 代码：`DingTalkStreamLiveSession` + `smoke:dingtalk:stream` 已挂；无 Client 时 smoke=`blocked`（诚实）
 
 ## 无凭证期间已补齐（不改变其余 blocked）
 

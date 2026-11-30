@@ -447,6 +447,10 @@ export const configuration = () => ({
     clientId: process.env.DINGTALK_CLIENT_ID ?? '',
     clientSecret: process.env.DINGTALK_CLIENT_SECRET ?? '',
     testConversationId: process.env.DINGTALK_TEST_CONVERSATION_ID ?? '',
+    // 有 ClientId/Secret 时默认拉起 Stream；设 DINGTALK_STREAM_AUTOSTART=0 关闭
+    streamAutostart: process.env.DINGTALK_STREAM_AUTOSTART !== '0',
+    inboundTenantId: process.env.DINGTALK_INBOUND_TENANT_ID ?? 'default',
+    boundUserIds: process.env.DINGTALK_BOUND_USER_IDS ?? '',
   },
 
   // 企业微信入站（J08/J17）；缺省 fail-closed

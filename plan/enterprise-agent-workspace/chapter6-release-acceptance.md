@@ -16,7 +16,7 @@
 | 产研项目 | passed | exit 0 (859ms) |
 | 智能运维 | passed | exit 0 (754ms) |
 | 钉钉 | blocked | 出站 live markdown+actionCard 已投递成功（errcode=0）；入站 ClientId/Secret 缺失，真实群 @ 路由仍 blocked；fixture 契约已通过 |
-| 企业微信 | blocked | WeCom Token/AESKey or Corp credentials missing；fixture/unit contracts passed; live acceptance blocked |
+| 企业微信 | blocked | `WECOM_BOT_*` 已齐；长连接 session 已挂；Agent DNS ENOTFOUND，待本机 `smoke:wecom:aibot` + 真群 @ |
 | 跨渠道 | passed | exit 0 (1096ms) |
 | 安全 | passed | exit 0 (2592ms) |
 | 长任务 | passed | exit 0 (1076ms) |

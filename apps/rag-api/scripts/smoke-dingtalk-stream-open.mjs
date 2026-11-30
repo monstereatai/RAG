@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+/**
+ * Live DingTalk Stream gateway open smoke (ClientId + Secret).
+ * Never prints secret values. Writes evidence JSON only.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ragApi = join(__dirname, '..');
+const evidenceDir = join(
+  ragApi,
+  '../../plan/enterprise-agent-workspace/evidence',
+);
+
+function loadEnv() {
+  const p = join(ragApi, '.env');
+  const out = {};
+  if (!existsSync(p)) return out;
+  for (const line of readFileSync(p, 'utf8').split('\n')) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
+    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
+  }
+  return out;
+}
+
+const env = loadEnv();
+const clientId = env.DINGTALK_CLIENT_ID || '';
+const clientSecret = env.DINGTALK_CLIENT_SECRET || '';
+const report = {
+  id: 'dingtalk_stream_open_live_smoke',
+  startedAt: new Date().toISOString(),
+  clientIdPresent: Boolean(clientId),
+  clientSecretPresent: Boolean(clientSecret),
+};
+
+if (!clientId || !clientSecret) {
+  report.status = 'blocked';
+  report.blocker =
+    'DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)';
+  mkdirSync(evidenceDir, { recursive: true });
+  writeFileSync(
+    join(evidenceDir, 'dingtalk-stream-open-live-smoke.json'),
+    `${JSON.stringify(report, null, 2)}\n`,
+  );
+  console.log(JSON.stringify({ out: 'blocked', status: report.status }, null, 2));
+  process.exit(2);
+}
+
+const started = Date.now();
+try {
+  const res = await fetch(
+    'https://api.dingtalk.com/v1.0/gateway/connections/open',
+    {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        clientId,
+        clientSecret,
+        ua: 'rag-api-dingtalk-stream-smoke/1.0.0',
+        subscriptions: [
+          { type: 'CALLBACK', topic: '/v1.0/im/bot/messages/get' },
+        ],
+      }),
+    },
+  );
+  report.durationMs = Date.now() - started;
+  report.httpStatus = res.status;
+  if (!res.ok) {
+    report.status = 'failed';
+    report.errmsg = `http_${res.status}`;
+  } else {
+    const body = await res.json();
+    report.endpointPresent = Boolean(body.endpoint);
+    report.ticketPresent = Boolean(body.ticket);
+    report.status =
+      body.endpoint && body.ticket ? 'passed' : 'failed';
+    if (report.status === 'failed') {
+      report.errmsg = 'missing_endpoint_or_ticket';
+    }
+  }
+} catch (error) {
+  report.durationMs = Date.now() - started;
+  report.status = 'failed';
+  report.errmsg = error instanceof Error ? error.message : 'open_failed';
+}
+
+report.finishedAt = new Date().toISOString();
+mkdirSync(evidenceDir, { recursive: true });
+const out = join(evidenceDir, 'dingtalk-stream-open-live-smoke.json');
+writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+console.log(
+  JSON.stringify(
+    { out, status: report.status, durationMs: report.durationMs },
+    null,
+    2,
+  ),
+);
+process.exit(report.status === 'passed' ? 0 : 1);

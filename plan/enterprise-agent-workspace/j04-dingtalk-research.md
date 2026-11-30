@@ -9,4 +9,5 @@
 | 单聊回复 | https://help.dingtalk.io/zh/open/development/the-application-robot-in-the-enterprise-sends-a-single-chat | sessionWebhook / OpenAPI 发消息 |
 
 **本仓复用**：`channel-message.ts`、`channel-webhook-security.ts`、`external-identity-bind.ts`。  
-**阻塞**：真实 ClientId/Secret 与企业开通待主人确认后才能做 J05/J06 联调。
+**实现**：`dingtalk-stream-session.ts`（gateway open + WS + CALLBACK ACK + sessionWebhook ack）已挂 Nest；`npm run smoke:dingtalk:stream`。  
+**阻塞**：`.env` 仍缺 `DINGTALK_CLIENT_ID` / `CLIENT_SECRET` / `TEST_CONVERSATION_ID`（出站 webhook 不能收 @）。

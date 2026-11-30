@@ -95,6 +95,7 @@
     "smoke:bullmq-index-repair": "pnpm run build && node scripts/smoke-bullmq-index-repair.mjs",
     "smoke:dingtalk": "node scripts/smoke-dingtalk.mjs",
     "smoke:dingtalk:outbound": "node scripts/smoke-dingtalk-outbound-direct.mjs",
+    "smoke:dingtalk:stream": "node scripts/smoke-dingtalk-stream-open.mjs",
     "smoke:wecom:aibot": "node scripts/smoke-wecom-aibot-subscribe.mjs",
     "smoke:adoption": "node scripts/smoke-adoption-summary.mjs",
     "smoke:auth:refresh": "node scripts/smoke-auth-refresh.mjs",

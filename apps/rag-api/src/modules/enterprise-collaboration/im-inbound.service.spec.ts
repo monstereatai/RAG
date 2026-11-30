@@ -34,6 +34,8 @@ describe('ImInboundService (Nest fail-closed bootstrap)', () => {
         'dingtalk.clientId': 'cid',
         'dingtalk.clientSecret': 'sec',
         'dingtalk.testConversationId': 'cid-group',
+        // Keep unit tests free of live Stream reconnect timers
+        'dingtalk.streamAutostart': '0',
       }),
     );
     svc.onModuleInit();
@@ -49,6 +51,7 @@ describe('ImInboundService (Nest fail-closed bootstrap)', () => {
     expect(dispatch?.delivery).toBe('planned_not_sent');
     expect(dispatch?.ack.kind).toBe('dingtalk_text');
     expect(svc.getStatus().bootstrap.dingtalk).toBe('accepting_http');
+    svc.onModuleDestroy();
   });
 
   it('verifies WeCom URL echostr with token sha1', () => {
