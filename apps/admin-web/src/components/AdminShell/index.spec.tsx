@@ -27,6 +27,7 @@ vi.mock('@/pages/system/notifications/service', () => ({
 }));
 
 afterEach(() => {
+  history.location.pathname = '/qa-ops';
   vi.clearAllMocks();
 });
 
@@ -82,7 +83,7 @@ describe('ModulePage navigation', () => {
   });
 });
 
-describe('AdminShell narrow navigation', () => {
+describe('AdminShell workbench navigation', () => {
   it('keeps primary module navigation available when the desktop nav is hidden', async () => {
     render(
       <AdminShell>
@@ -91,8 +92,23 @@ describe('AdminShell narrow navigation', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: '打开主导航' }));
-    const qaItem = await screen.findByRole('menuitem', { name: 'AI智能问答' });
+    const qaItem = await screen.findByRole('menuitem', { name: 'AI 对话' });
     fireEvent.click(qaItem);
     await waitFor(() => expect(history.push).toHaveBeenCalledWith('/qa-ops'));
+  });
+
+  it('keeps the workbench selected on a production workflow deep link', async () => {
+    history.location.pathname = '/agent-ops/workflows/thread-1';
+    render(<AdminShell>workflow</AdminShell>);
+
+    const workbench = screen.getByRole('button', { name: 'AI 工作台' });
+    expect(workbench).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(workbench);
+    const production = await screen.findByRole('menuitem', {
+      name: '产研工作台',
+    });
+    expect(production).toHaveClass('ant-dropdown-menu-item-selected');
+    fireEvent.click(production);
+    expect(history.push).toHaveBeenCalledWith('/agent-ops');
   });
 });

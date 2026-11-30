@@ -173,6 +173,8 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
   const [searchIndex, setSearchIndex] = React.useState(0);
   const previewKind = file ? getPreviewKind(file) : 'unsupported';
   const previewKey = file ? workspacePreviewKey(file) : '';
+  const isPreparing = ['queued', 'generating', 'uploading'].includes(file?.status ?? '');
+  const hasFailed = ['failed', 'error'].includes(file?.status ?? '');
   const visibleContent = content.slice(0, MAX_PREVIEW_LENGTH);
   const isTruncated = content.length > MAX_PREVIEW_LENGTH;
   const language = file ? getCodeLanguage(file.filename) : undefined;
@@ -216,7 +218,8 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
     if (
       !file ||
       previewKind === 'unsupported' ||
-      file.status === 'failed' ||
+      isPreparing ||
+      hasFailed ||
       (file.source !== 'attachment' && file.size > MAX_INLINE_ARTIFACT_BYTES)
     ) {
       setLoading(false);
@@ -251,7 +254,7 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
       controller.abort();
       if (nextUrl) URL.revokeObjectURL(nextUrl);
     };
-  }, [previewKey, previewKind, retryKey]);
+  }, [previewKey, previewKind, retryKey, isPreparing, hasFailed]);
 
   React.useEffect(() => {
     if (activeSearchLine === undefined) return;
@@ -263,11 +266,11 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
     return <div className={styles.empty}>先从文件列表选择一个文件</div>;
   }
 
-  if (file.status === 'queued' || file.status === 'generating' || file.status === 'uploading') {
+  if (isPreparing) {
     return <div className={styles.empty}>文件正在准备，完成后可预览。</div>;
   }
 
-  if (file.status === 'failed' || file.status === 'error') {
+  if (hasFailed) {
     return (
       <div className={styles.empty}>
         <div>

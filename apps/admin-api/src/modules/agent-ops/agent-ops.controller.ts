@@ -383,7 +383,7 @@ export class AgentOpsController {
   @RequirePermission('admin:qa-ops:write')
   pushWorkflowWorkspaceBranch(
     @Param('threadId') threadId: string,
-    @Body() body: { confirmPush: true },
+    @Body() body: { confirmPush: true; includeWorkingChanges?: boolean },
     @Req() req: Request,
   ) {
     return this.ragClient.pushProductionWorkflowWorkspaceBranch(

@@ -82,7 +82,8 @@
   height: 100%;
 }
 
-.rag-admin-main-nav a {
+.rag-admin-main-nav a,
+.rag-admin-main-nav button {
   display: inline-flex;
   align-items: center;
   height: 100%;
@@ -92,8 +93,23 @@
   font-weight: 600;
 }
 
+.rag-admin-main-nav button {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  cursor: pointer;
+}
+
+.rag-admin-main-nav button .anticon {
+  font-size: 12px;
+}
+
 .rag-admin-main-nav a.active,
-.rag-admin-main-nav a:hover {
+.rag-admin-main-nav a:hover,
+.rag-admin-main-nav button.active,
+.rag-admin-main-nav button:hover {
   color: #1677ff;
   border-bottom-color: #1677ff;
 }
@@ -238,6 +254,7 @@
 .rag-admin-avatar:focus-visible,
 .rag-admin-brand:focus-visible,
 .rag-admin-main-nav a:focus-visible,
+.rag-admin-main-nav button:focus-visible,
 .rag-module-side-list a:focus-visible,
 .rag-module-side-list button:focus-visible,
 .rag-collapse-btn:focus-visible {

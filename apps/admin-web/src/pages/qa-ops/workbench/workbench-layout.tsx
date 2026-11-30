@@ -16,6 +16,7 @@ export interface WorkbenchLayoutProps {
   navigation: React.ReactNode;
   chat: React.ReactNode;
   workspace: React.ReactNode;
+  revealWorkspaceRequestId?: number;
 }
 
 export function getWorkbenchLayoutMode(width: number): LayoutMode {
@@ -29,6 +30,7 @@ export function WorkbenchLayout({
   navigation,
   chat,
   workspace,
+  revealWorkspaceRequestId,
 }: WorkbenchLayoutProps) {
   const {
     preferences,
@@ -45,6 +47,7 @@ export function WorkbenchLayout({
   const navigationContentRef = React.useRef<HTMLDivElement>(null);
   const workspaceContentRef = React.useRef<HTMLDivElement>(null);
   const compactReturnFocusRef = React.useRef<HTMLElement | null>(null);
+  const revealedWorkspaceRequest = React.useRef<number>(undefined);
   const [containerWidth, setContainerWidth] = React.useState(() =>
     typeof window === 'undefined' ? 1440 : window.innerWidth,
   );
@@ -54,6 +57,28 @@ export function WorkbenchLayout({
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [fullscreenError, setFullscreenError] = React.useState<string>();
   const layoutMode = getWorkbenchLayoutMode(containerWidth);
+
+  React.useEffect(() => {
+    if (
+      revealWorkspaceRequestId === undefined ||
+      revealedWorkspaceRequest.current === revealWorkspaceRequestId
+    ) {
+      return;
+    }
+    revealedWorkspaceRequest.current = revealWorkspaceRequestId;
+    if (layoutMode === 'narrow') {
+      setNarrowPanel('workspace');
+    } else if (layoutMode === 'compact') {
+      setCompactPanel('workspace');
+    } else if (preferences.workspaceCollapsed) {
+      toggleWorkspace();
+    }
+  }, [
+    layoutMode,
+    preferences.workspaceCollapsed,
+    revealWorkspaceRequestId,
+    toggleWorkspace,
+  ]);
 
   React.useEffect(() => {
     const element = workbenchRef.current;

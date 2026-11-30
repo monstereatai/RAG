@@ -124,6 +124,26 @@ describe('workbench layout preferences', () => {
     });
   });
 
+  it('restores the final drag size after remount and falls back from invalid JSON', () => {
+    const original = renderHook(() => useWorkbenchLayout());
+    act(() => original.result.current.onResizeEnd([330, 525, 410]));
+    original.unmount();
+
+    const restored = renderHook(() => useWorkbenchLayout());
+    expect(restored.result.current.preferences).toMatchObject({
+      navigationSize: 330,
+      workspaceSize: 410,
+    });
+    restored.unmount();
+
+    localStorage.setItem(WORKBENCH_LAYOUT_STORAGE_KEY, '{');
+    const fallback = renderHook(() => useWorkbenchLayout());
+    expect(fallback.result.current.preferences).toMatchObject({
+      navigationSize: 280,
+      workspaceSize: 360,
+    });
+  });
+
   it('keeps working when browser storage throws', () => {
     vi.spyOn(localStorage, 'getItem').mockImplementation(() => {
       throw new Error('storage disabled');
@@ -139,6 +159,33 @@ describe('workbench layout preferences', () => {
 });
 
 describe('WorkbenchLayout', () => {
+  it('reveals a collapsed workspace once per search request', () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1440,
+    });
+    const props = {
+      chat: <div>chat slot</div>,
+      header: <div>current context</div>,
+      navigation: <div>navigation slot</div>,
+      workspace: <div>workspace slot</div>,
+    };
+    const { rerender } = render(<WorkbenchLayout {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '收起工作区' }));
+
+    rerender(<WorkbenchLayout {...props} revealWorkspaceRequestId={1} />);
+    expect(screen.getByRole('button', { name: '收起工作区' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '收起工作区' }));
+    rerender(<WorkbenchLayout {...props} revealWorkspaceRequestId={1} />);
+    expect(screen.getByRole('button', { name: '展开工作区' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+  });
+
   it('renders the three panels, collapse controls, and reset action on desktop', () => {
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,

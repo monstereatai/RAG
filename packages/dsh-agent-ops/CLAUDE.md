@@ -13,7 +13,7 @@ This package is a native DeepSeek Harness bundle that calls the existing Admin A
 
 ## Rules
 
-- This package is a manually installed compatibility plugin, not the current bundled Production Workspace UI. Maintain bundled Desktop task-center changes in the adjacent `deepseek-harness/packages/client/ui-production-workflow`; maintain its business expert presets in `deepseek-harness/packages/bundle/web-app/presets/business-experts.patch.yml`.
+- This package is a manually installed compatibility plugin. Maintain the bundled Desktop task center in `desktop/deepseek-harness/packages/client/ui-production-workflow` and business expert presets in `desktop/deepseek-harness/packages/bundle/web-app/presets/business-experts.patch.yml`, both relative to the RAG repository.
 - Do not install this plugin into a profile that already loads the bundled task center; that creates duplicate task-center entry points.
 - The NestJS API owns task state transitions, ownership checks, audit, retries, and idempotency.
 - Use the current caller's Admin API JWT; never add a process-wide service token or pass `ownerUserId` from the model.

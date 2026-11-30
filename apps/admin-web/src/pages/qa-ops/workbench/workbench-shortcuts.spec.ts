@@ -17,6 +17,9 @@ describe('workbench shortcuts', () => {
     expect(
       isWorkbenchSendShortcut({ key: 'Enter', ctrlKey: true, isComposing: true }),
     ).toBe(false);
+    expect(
+      isWorkbenchSendShortcut({ key: 'Enter', metaKey: true, keyCode: 229 }),
+    ).toBe(false);
   });
 
   it('does not handle a shortcut that another listener already consumed', () => {

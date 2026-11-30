@@ -52,6 +52,7 @@ import {
   type WorkspaceViewState,
 } from './workbench/workspace-panel';
 import type { WorkspaceFile } from './workbench/workspace-data';
+import { MAX_CONVERSATION_DRAFT_LENGTH } from './workbench/use-conversation-draft';
 import {
   isWorkbenchSearchShortcut,
   isWorkbenchSendShortcut,
@@ -266,6 +267,7 @@ export function QaOpsView(props: QaOpsController) {
     handleRemoveAttachment,
     handleSelectConversation: loadConversation,
     handleSend,
+    hasUnreadChat,
     handleStopGeneration,
     handleRetryAttachment,
     handleWorkspaceArtifactsChange,
@@ -290,13 +292,21 @@ export function QaOpsView(props: QaOpsController) {
     setShareModalOpen,
     shareForm,
     shareModalOpen,
+    scrollChatToLatest,
+    scopeKey,
     sidebarLoading,
     threadId,
     threadIdRef,
     ttsStatusByMessageId,
     workspaceRefreshKey,
   } = props;
-  const [isWorkflow, setIsWorkflow] = React.useState(false);
+  const [workflowLookup, setWorkflowLookup] = React.useState<{
+    threadId: string;
+    found: boolean;
+    failed?: boolean;
+  }>();
+  const activeWorkflowLookup =
+    workflowLookup?.threadId === threadId ? workflowLookup : undefined;
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [searchMode, setSearchMode] = React.useState<SearchMode>('all');
@@ -329,17 +339,58 @@ export function QaOpsView(props: QaOpsController) {
   >({});
   const [searchSelection, setSearchSelection] =
     React.useState<WorkspaceSearchSelection>();
+  const scopedSearchSelection =
+    searchSelection?.threadId === threadId ? searchSelection : undefined;
   const searchRequestId = React.useRef(0);
   const historicalSearchRequestId = React.useRef(0);
-  const draftsByThreadRef = React.useRef(new Map<string, string>());
   const activeThreadKey = threadId ?? NEW_THREAD_KEY;
   const workbenchTasks = workbenchTasksByThread[activeThreadKey] ?? [];
 
   React.useEffect(() => {
-    setIsWorkflow(false);
     setWorkspaceFiles([]);
     setSearchSelection(undefined);
   }, [threadId]);
+
+  React.useEffect(() => {
+    if (!threadId) return;
+    const controller = new AbortController();
+    const reportFailure = () => {
+      if (controller.signal.aborted) return;
+      setWorkflowLookup((current) => ({
+        threadId,
+        found: current?.threadId === threadId && current.found,
+        failed: true,
+      }));
+    };
+    void getProductionWorkflow(threadId, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (isNotFoundResponse(result)) {
+          setWorkflowLookup({ threadId, found: false });
+          return;
+        }
+        if (result && typeof result === 'object' && 'available' in result &&
+            result.available === false) {
+          reportFailure();
+          return;
+        }
+        const workflow = unwrapData<{ threadId?: string } | null>(result);
+        if (workflow == null || workflow.threadId === threadId) {
+          setWorkflowLookup({ threadId, found: workflow != null });
+        } else {
+          reportFailure();
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (isNotFoundResponse(error)) {
+          setWorkflowLookup({ threadId, found: false });
+        } else {
+          reportFailure();
+        }
+      });
+    return () => controller.abort();
+  }, [threadId, workspaceRefreshKey]);
 
   React.useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -516,10 +567,6 @@ export function QaOpsView(props: QaOpsController) {
     setConvPage(1);
   }, [conversationQuery, setConvPage]);
 
-  const saveCurrentDraft = () => {
-    draftsByThreadRef.current.set(activeThreadKey, input);
-  };
-
   const handleOpenConversation = (
     conversation: Pick<(typeof conversations)[number], 'threadId' | 'title'>,
   ) => {
@@ -527,9 +574,7 @@ export function QaOpsView(props: QaOpsController) {
       antdMessage.warning('附件仍在解析，请完成或移除附件后再切换会话');
       return;
     }
-    saveCurrentDraft();
     void loadConversation(conversation);
-    setInput(draftsByThreadRef.current.get(conversation.threadId) ?? '');
   };
 
   const handleOpenNewConversation = () => {
@@ -537,9 +582,7 @@ export function QaOpsView(props: QaOpsController) {
       antdMessage.warning('附件仍在解析，请完成或移除附件后再切换会话');
       return;
     }
-    saveCurrentDraft();
     startNewConversation();
-    setInput(draftsByThreadRef.current.get(NEW_THREAD_KEY) ?? '');
   };
 
   const openSearch = (mode: SearchMode = 'all') => {
@@ -554,6 +597,7 @@ export function QaOpsView(props: QaOpsController) {
     searchRequestId.current += 1;
     setSearchSelection({
       requestId: searchRequestId.current,
+      threadId: file.threadId,
       tab: 'preview',
       fileKey: file.key,
     });
@@ -564,6 +608,7 @@ export function QaOpsView(props: QaOpsController) {
     searchRequestId.current += 1;
     setSearchSelection({
       requestId: searchRequestId.current,
+      threadId: task.threadId,
       tab: 'execution',
       taskKey: `${task.source}:${task.id}`,
     });
@@ -805,6 +850,7 @@ export function QaOpsView(props: QaOpsController) {
   return (
     <ModulePage activeKey="new" navItems={qaNav} title="AI问答">
       <WorkbenchLayout
+        revealWorkspaceRequestId={scopedSearchSelection?.requestId}
         header={
           <div className="chat-head">
             <h2>{activeTitle || 'AI 智能问答'}</h2>
@@ -1306,6 +1352,13 @@ export function QaOpsView(props: QaOpsController) {
               ),
             )}
           </div>
+          {hasUnreadChat && (
+            <div>
+              <Button size="small" type="link" onClick={scrollChatToLatest}>
+                有新消息，回到最新
+              </Button>
+            </div>
+          )}
           {messages.length === 0 && (
             <div className="qa-empty-state">
               <strong>有什么可以帮您？</strong>
@@ -1324,8 +1377,19 @@ export function QaOpsView(props: QaOpsController) {
             />
             <Input.TextArea
               autoSize={{ minRows: 2, maxRows: 3 }}
-              maxLength={2000}
+              maxLength={MAX_CONVERSATION_DRAFT_LENGTH}
+              showCount
               onChange={(event) => setInput(event.target.value)}
+              onPaste={(event) => {
+                const images = Array.from(event.clipboardData.files).filter(
+                  (file) => /^image\/(png|jpeg|gif|webp|bmp)$/i.test(file.type),
+                );
+                if (!images.length) return;
+                if (!event.clipboardData.getData('text/plain')) {
+                  event.preventDefault();
+                }
+                void handleAttachmentFiles(images);
+              }}
               onPressEnter={(event) => {
                 const nativeEvent = event.nativeEvent;
                 if (
@@ -1496,22 +1560,23 @@ export function QaOpsView(props: QaOpsController) {
         workspace={
           <WorkspacePanel
             attachments={attachments}
+            cacheScope={scopeKey}
             executionPanel={
               <TaskProgressPanel
                 onTasksChange={handleWorkbenchTasksChange}
                 onSearchSelectionConsumed={handleSearchSelectionConsumed}
-                onWorkflowDetected={setIsWorkflow}
                 onViewStateChange={handleTaskViewStateChange}
-                searchRequestId={searchSelection?.requestId}
-                selectedTaskKey={searchSelection?.taskKey}
+                searchRequestId={scopedSearchSelection?.requestId}
+                selectedTaskKey={scopedSearchSelection?.taskKey}
                 threadId={threadId}
                 viewState={taskViewState}
               />
             }
             activeTask={activeTask}
             activeTaskKey={taskViewState.activeTaskKey}
-            isWorkflow={isWorkflow}
-            mountExecutionPanel={searchOpen}
+            isWorkflow={activeWorkflowLookup?.found}
+            workflowLookupFailed={activeWorkflowLookup?.failed}
+            mountExecutionPanel={searchOpen || scopedSearchSelection?.tab === 'execution'}
             onArtifactsChange={handleWorkspaceArtifactsChange}
             onFilesChange={handleWorkspaceFilesChange}
             onSearchSelectionConsumed={handleSearchSelectionConsumed}
@@ -1525,7 +1590,7 @@ export function QaOpsView(props: QaOpsController) {
             }}
             onViewStateChange={handleWorkspaceViewStateChange}
             refreshKey={workspaceRefreshKey}
-            searchSelection={searchSelection}
+            searchSelection={scopedSearchSelection}
             threadId={threadId}
             viewState={currentWorkspaceViewState}
           />

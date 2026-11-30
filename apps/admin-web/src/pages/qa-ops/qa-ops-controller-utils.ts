@@ -1,6 +1,16 @@
 import type { AnswerMedia, EventTraceItem } from './qa-ops-types';
 import type { GeneratedArtifact } from './service';
 
+export function requireAvailableWorkbenchRead<T>(result: T): T {
+  if (result && typeof result === 'object' && 'available' in result &&
+      result.available === false) {
+    throw Object.assign(new Error('Workspace read unavailable'), {
+      status: 'status' in result ? result.status : undefined,
+    });
+  }
+  return result;
+}
+
 export const isNearScrollBottom = (
   element: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>,
   threshold = 120,

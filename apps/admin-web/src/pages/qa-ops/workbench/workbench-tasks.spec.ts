@@ -252,6 +252,7 @@ describe('workbench task adapter', () => {
       loading: false,
     };
     expect(getWorkbenchTaskPollDelay(terminalSnapshot, 'thread-a', 'visible')).toBeUndefined();
+    expect(getWorkbenchTaskPollDelay(terminalSnapshot, 'thread-a', 'visible', 1)).toBe(30_000);
     expect(getWorkbenchTaskPollDelay({
       ...terminalSnapshot,
       tasks: [{ ...terminalTask, rawStatus: 'budget_exceeded' }],
@@ -297,8 +298,25 @@ describe('workbench task adapter', () => {
       'thread-new',
       'thread-new',
     ]);
-    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-old');
-    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-new');
+    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-old', expect.any(AbortSignal));
+    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-new', expect.any(AbortSignal));
+    expect(mocks.getAgentTasks.mock.calls[0][1].aborted).toBe(true);
+  });
+
+  it('keeps tasks from an unavailable source while updating the other source', async () => {
+    mocks.getAgentTasks.mockResolvedValueOnce({
+      data: [{ id: 'role-task', threadId: 'thread-a', status: 'running' }],
+    }).mockRejectedValueOnce(new Error('request failed'));
+    mocks.getProductionWorkflow
+      .mockResolvedValueOnce({ data: workflow('thread-a') })
+      .mockResolvedValueOnce({ data: workflow('thread-a', 'completed') });
+    const { result } = renderHook(() => useWorkbenchTasks('thread-a'));
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+
+    await act(async () => result.current.refresh());
+    expect(result.current.error).toBeDefined();
+    expect(result.current.tasks.find((task) => task.id === 'role-task')?.status).toBe('running');
+    expect(result.current.tasks.find((task) => task.source === 'workflow')?.status).toBe('completed');
   });
 
   it('does not refresh the old thread after an action resolves following a thread switch', async () => {

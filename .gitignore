@@ -14,6 +14,10 @@ build/
 .history/
 agent-course
 
+# Private keys / certificates（私钥证书不进 git）
+*.pem
+tencent.pem
+
 # IDE
 .vscode/
 .idea/

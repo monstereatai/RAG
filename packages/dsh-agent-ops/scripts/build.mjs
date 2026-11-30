@@ -32,14 +32,14 @@ function findDshSourceRoot() {
   const installed = join(homedir(), '.dsh/profiles/node_modules/@deepseek-ai/dsh-client-ui-layout');
   const candidates = [
     configured,
-    resolve(workspaceRoot, '../deepseek-harness'),
+    resolve(workspaceRoot, 'desktop/deepseek-harness'),
     existsSync(installed) ? sourceRootFrom(realpathSync(installed)) : undefined,
   ].filter((value) => typeof value === 'string' && value.length > 0);
   for (const candidate of candidates) {
     const root = sourceRootFrom(resolve(candidate));
     if (root) return root;
   }
-  throw new Error('Set DSH_SOURCE_ROOT to the DeepSeek Harness source checkout.');
+  throw new Error('Build the RAG desktop workspace first, or set DSH_SOURCE_ROOT to a built DeepSeek Harness checkout.');
 }
 
 function run(command, args, env) {

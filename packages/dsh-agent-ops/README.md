@@ -2,7 +2,7 @@
 
 这是一个 DeepSeek Harness 原生插件包，在 DSH 桌面侧栏提供独立的产研任务中心，并让桌面会话通过 Admin API 操作当前 NestJS 产研工作流和 Agent Task。
 
-> **桌面版维护边界**：当前 WorkBuddy 风格的 Production Workspace 已内置任务中心，源码位于相邻 `deepseek-harness/packages/client/ui-production-workflow`；业务专家角色位于该仓库 `packages/bundle/web-app/presets/business-experts.patch.yml`。本包是手动安装的独立兼容插件，不属于当前桌面包。不要把本包安装到已加载内置任务中心的 Profile，否则会出现重复入口；需要修改当前桌面体验时，请改 DeepSeek Harness 对应源码。
+> **桌面版维护边界**：Production Workspace 的内置任务中心和业务专家角色在 RAG 的 [桌面工作区](../../desktop/README.md) 维护。兼容插件仅用于需要手动安装任务中心的 Profile。已有内置任务中心的 Profile 会出现重复入口。
 
 ## 能力
 
@@ -18,10 +18,10 @@
 
 ## 可选：手动安装独立兼容插件
 
-仅在目标 Profile 没有加载内置任务中心、且明确需要独立插件时使用。当前 Production Workspace 桌面包无需安装本包。需要 Node.js 24.9 或更新版本、DeepSeek Harness Desktop `0.2.2-rc.5` 或 `0.2.2` 稳定版、本地 DeepSeek Harness 源码 checkout，以及对应的桌面 Profile。若源码 checkout 不在仓库旁边，设置 `DSH_SOURCE_ROOT`：
+需要 Node.js 24.9 或更新版本、DeepSeek Harness Desktop `0.2.2-rc.5` 或 `0.2.2` 稳定版，以及对应的桌面 Profile。先构建 [RAG 桌面工作区](../../desktop/README.md)。如需使用另一份已构建的源码，可设置 `DSH_SOURCE_ROOT`。
 
 ```bash
-DSH_SOURCE_ROOT=/path/to/deepseek-harness npx -y -p node@24.9.0 node packages/dsh-agent-ops/scripts/build.mjs
+node packages/dsh-agent-ops/scripts/build.mjs
 dsh plugin --profile desktop add ./packages/dsh-agent-ops
 ```
 

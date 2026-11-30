@@ -1,4 +1,5 @@
 import React from 'react';
+import { requireAvailableWorkbenchRead } from '../qa-ops-controller-utils';
 import {
   getArtifactDownloadBlob,
   getArtifacts,
@@ -22,6 +23,7 @@ export interface WorkspaceFile {
   key: string;
   id: string;
   threadId: string;
+  cacheScope?: string;
   source: WorkspaceFileSource;
   title: string;
   filename: string;
@@ -47,6 +49,7 @@ const PREVIEW_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const ACTIVE_ARTIFACT_POLL_INTERVAL = 2_500;
 const IDLE_ARTIFACT_POLL_INTERVAL = 30_000;
 const HIDDEN_ARTIFACT_POLL_INTERVAL = 30_000;
+const MAX_ARTIFACT_RETRY_INTERVAL = 120_000;
 
 type WorkspacePreviewCachePayload =
   | { kind: 'content'; value: string }
@@ -107,12 +110,15 @@ function throwIfAborted(signal?: AbortSignal) {
 }
 
 export function workspacePreviewKey(file: WorkspaceFile) {
-  return [
+  return JSON.stringify([
+    file.cacheScope ?? null,
+    file.threadId,
     file.source,
     file.id,
     file.previewRevision ?? file.revision ?? '',
     file.mimeType ?? '',
-  ].join(':');
+    file.status ?? '',
+  ]);
 }
 
 export function invalidateWorkspacePreviewCache(file?: WorkspaceFile) {
@@ -254,6 +260,7 @@ export function useWorkspaceData(
   attachments: ConversationAttachment[] = [],
   isWorkflow = false,
   refreshKey = 0,
+  cacheScope?: string,
 ) {
   const [state, setState] = React.useState({
     threadId: '',
@@ -283,14 +290,21 @@ export function useWorkspaceData(
     let busy = false;
     let controller: AbortController | undefined;
     let timer: number | undefined;
-    setState((current) => ({
+    let consecutiveFailures = 0;
+    const previous = stateRef.current;
+    let latest = {
       threadId,
-      qaArtifacts: current.threadId === threadId ? current.qaArtifacts : [],
+      qaArtifacts: previous.threadId === threadId ? previous.qaArtifacts : [],
       productionArtifacts:
-        current.threadId === threadId ? current.productionArtifacts : [],
+        isWorkflow && previous.threadId === threadId
+          ? previous.productionArtifacts
+          : [],
+    };
+    setState({
+      ...latest,
       loading: true,
-      error: undefined,
-    }));
+      error: previous.threadId === threadId ? previous.error : undefined,
+    });
 
     const load = async () => {
       if (busy) return;
@@ -299,9 +313,10 @@ export function useWorkspaceData(
       controller = nextController;
       try {
         const [artifactResult, productionResult] = await Promise.allSettled([
-          getArtifacts(threadId, nextController.signal),
+          getArtifacts(threadId, nextController.signal).then(requireAvailableWorkbenchRead),
           isWorkflow
-            ? getProductionWorkflowArtifacts(threadId)
+            ? getProductionWorkflowArtifacts(threadId, nextController.signal)
+                .then(requireAvailableWorkbenchRead)
             : Promise.resolve(null),
         ]);
         if (
@@ -311,24 +326,25 @@ export function useWorkspaceData(
         ) {
           return;
         }
-        const qaArtifacts =
-          artifactResult.status === 'fulfilled'
-            ? responseData<GeneratedArtifact>(artifactResult.value)
-            : [];
-        const productionArtifacts =
-          productionResult?.status === 'fulfilled'
-            ? responseData<ProductionArtifactVersion>(productionResult.value)
-            : [];
-        setState({
+        const failed =
+          artifactResult.status === 'rejected' ||
+          productionResult.status === 'rejected';
+        consecutiveFailures = failed ? consecutiveFailures + 1 : 0;
+        latest = {
           threadId,
-          qaArtifacts,
-          productionArtifacts,
+          qaArtifacts:
+            artifactResult.status === 'fulfilled'
+              ? responseData<GeneratedArtifact>(artifactResult.value)
+              : latest.qaArtifacts,
+          productionArtifacts:
+            productionResult.status === 'fulfilled'
+              ? responseData<ProductionArtifactVersion>(productionResult.value)
+              : latest.productionArtifacts,
+        };
+        setState({
+          ...latest,
           loading: false,
-          error:
-            artifactResult.status === 'rejected' ||
-            productionResult?.status === 'rejected'
-              ? '部分工作区文件加载失败'
-              : undefined,
+          error: failed ? '工作区文件刷新失败，部分数据可能已过期' : undefined,
         });
       } finally {
         busy = false;
@@ -343,13 +359,10 @@ export function useWorkspaceData(
     const schedule = () => {
       clearTimer();
       if (!active) return;
-      const delay = getWorkspacePollDelay(
-        stateRef.current.threadId === threadId ? stateRef.current : {
-          threadId,
-          qaArtifacts: [],
-          productionArtifacts: [],
-        },
-        document.visibilityState === 'hidden' ? 'hidden' : 'visible',
+      if (document.visibilityState === 'hidden') return;
+      const delay = Math.min(
+        getWorkspacePollDelay(latest, 'visible') * 2 ** consecutiveFailures,
+        MAX_ARTIFACT_RETRY_INTERVAL,
       );
       timer = window.setTimeout(async () => {
         timer = undefined;
@@ -360,10 +373,7 @@ export function useWorkspaceData(
     };
     const onVisibilityChange = () => {
       clearTimer();
-      if (document.visibilityState === 'hidden') {
-        schedule();
-        return;
-      }
+      if (document.visibilityState === 'hidden') return;
       void load().finally(schedule);
     };
     void load().finally(schedule);
@@ -386,9 +396,9 @@ export function useWorkspaceData(
             attachments,
             qaArtifacts: matchesThread ? state.qaArtifacts : [],
             productionArtifacts: matchesThread ? state.productionArtifacts : [],
-          })
+          }).map((file) => ({ ...file, cacheScope }))
         : [],
-    [attachments, matchesThread, state.productionArtifacts, state.qaArtifacts, threadId],
+    [attachments, cacheScope, matchesThread, state.productionArtifacts, state.qaArtifacts, threadId],
   );
 
   if (!matchesThread) {

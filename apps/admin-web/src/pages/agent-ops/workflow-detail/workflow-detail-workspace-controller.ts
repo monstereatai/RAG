@@ -817,7 +817,7 @@ export function useWorkflowWorkspaceController({
     }
     Modal.confirm({
       title: '提交并推送到远端分支？',
-      content: `将当前工作区变更提交并推送到 ${workspaceStatus.repository.fullName} 的 ${workspaceStatus.repository.branch} 分支。首次推送会在远端创建该分支；不会强制覆盖已有提交。请确认变更中不包含密钥。`,
+      content: `确认后将未暂存的工作区变更提交并推送到 ${workspaceStatus.repository.fullName} 的 ${workspaceStatus.repository.branch} 分支。若已有暂存内容或远端分支发生冲突，请先处理再推送。请确认变更中不包含密钥。`,
       okText: '提交并推送',
       cancelText: '取消',
       onOk: async () => {

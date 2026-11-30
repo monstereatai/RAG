@@ -20,6 +20,7 @@ declare module 'mockjs';
 declare namespace API {
   interface CurrentUser {
     id?: string;
+    tenantId?: string;
     name?: string;
     username?: string;
     avatar?: string;

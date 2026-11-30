@@ -19,6 +19,7 @@ import type {
   ProductionQAReport,
 } from '../../agent-ops/workflow-detail/workflow-detail-shared';
 import type { ProductionWorkflow } from '../../agent-ops/service';
+import { requireAvailableWorkbenchRead } from '../qa-ops-controller-utils';
 
 export type WorkbenchTaskSource = 'agent-task' | 'coding-task' | 'workflow';
 export type WorkbenchTaskStatus =
@@ -285,6 +286,7 @@ export function getWorkbenchTaskPollDelay(
   failures = 0,
 ) {
   if (
+    failures === 0 &&
     snapshot.threadId === threadId &&
     snapshot.tasks.length > 0 &&
     snapshot.tasks.every((task) => isTerminalTaskStatus(task.rawStatus))
@@ -353,23 +355,35 @@ export function useWorkbenchTasks(threadId?: string) {
   const [actionBusy, setActionBusy] = React.useState(false);
   const [actionError, setActionError] = React.useState<string>();
   const requestVersion = React.useRef(0);
-  const activeRequests = React.useRef(new Set<number>());
+  const activeRequest = React.useRef<AbortController>(undefined);
   const actionLock = React.useRef(false);
   const snapshotRef = React.useRef(snapshot);
   const pollingFailures = React.useRef(0);
   snapshotRef.current = snapshot;
 
   const refresh = React.useCallback(async () => {
-    if (!threadId) return;
-    const version = requestVersion.current;
-    if (activeRequests.current.has(version)) return;
-    activeRequests.current.add(version);
+    if (!threadId || activeRequest.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    activeRequest.current = controller;
+    const publish = (next: WorkbenchTaskSnapshot) => {
+      snapshotRef.current = next;
+      setSnapshot(next);
+    };
+    const previous = snapshotRef.current.threadId === threadId
+      ? snapshotRef.current.tasks
+      : [];
     try {
       const [agentResult, workflowResult] = await Promise.allSettled([
-        getAgentTasks(threadId),
-        getProductionWorkflow(threadId),
+        getAgentTasks(threadId, signal).then(requireAvailableWorkbenchRead),
+        getProductionWorkflow(threadId, signal)
+          .then(requireAvailableWorkbenchRead)
+          .catch((error: unknown) => {
+            if (getHttpStatus(error) === 404) return null;
+            throw error;
+          }),
       ]);
-      if (version !== requestVersion.current) return;
+      if (signal.aborted) return;
 
       const agentTasks =
         agentResult.status === 'fulfilled'
@@ -379,9 +393,13 @@ export function useWorkbenchTasks(threadId?: string) {
       const codingResults = await mapSettledWithConcurrency(
         codingRecords,
         CODING_TASK_CONCURRENCY,
-        (task) => getProductionWorkspaceCodingTask(threadId, task.id),
+        (task) => {
+          signal.throwIfAborted();
+          return getProductionWorkspaceCodingTask(threadId, task.id, signal)
+            .then(requireAvailableWorkbenchRead);
+        },
       );
-      if (version !== requestVersion.current) return;
+      if (signal.aborted) return;
       const codingTasks = codingResults.flatMap((result) => {
         if (result.status !== 'fulfilled') return [];
         const value = unwrapData<ProductionCodingTask | null>(result.value);
@@ -398,14 +416,20 @@ export function useWorkbenchTasks(threadId?: string) {
           result.status === 'rejected' ? [result.reason] : [],
         ),
       ];
-      setSnapshot({
+      const failedCodingIds = new Set(codingRecords.flatMap((task, index) =>
+        codingResults[index]?.status === 'rejected' ? [task.id] : [],
+      ));
+      const stale = previous.filter((task) => {
+        if (task.source === 'workflow') return workflowResult.status === 'rejected';
+        return agentResult.status === 'rejected' ||
+          (task.source === 'coding-task' && failedCodingIds.has(task.id));
+      });
+      publish({
         threadId,
-        tasks: buildWorkbenchTasks({
-          threadId,
-          agentTasks,
-          codingTasks,
-          workflow,
-        }),
+        tasks: [
+          ...buildWorkbenchTasks({ threadId, agentTasks, codingTasks, workflow }),
+          ...stale,
+        ],
         loading: false,
         error: failedResults.length
           ? classifyWorkbenchTaskReadError(failedResults[0])
@@ -415,22 +439,23 @@ export function useWorkbenchTasks(threadId?: string) {
         ? pollingFailures.current + 1
         : 0;
     } catch {
-      if (version === requestVersion.current) {
+      if (!signal.aborted) {
         pollingFailures.current += 1;
-        setSnapshot({
+        publish({
           threadId,
-          tasks: [],
+          tasks: previous,
           loading: false,
           error: classifyWorkbenchTaskReadError(undefined),
         });
       }
     } finally {
-      activeRequests.current.delete(version);
+      if (activeRequest.current === controller) activeRequest.current = undefined;
     }
   }, [threadId]);
 
   React.useEffect(() => {
     const version = ++requestVersion.current;
+    pollingFailures.current = 0;
     setActionError(undefined);
     if (!threadId) {
       setSnapshot({ threadId: '', tasks: [], loading: false });
@@ -480,6 +505,8 @@ export function useWorkbenchTasks(threadId?: string) {
       active = false;
       clearTimer();
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      activeRequest.current?.abort();
+      activeRequest.current = undefined;
       requestVersion.current = Math.max(requestVersion.current, version + 1);
     };
   }, [refresh, threadId]);

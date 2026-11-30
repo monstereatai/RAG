@@ -371,9 +371,10 @@ export const cancelProductionWorkflow = (threadId: string, reason?: string) =>
     { method: 'POST', data: { reason } },
   );
 
-export const getProductionWorkflow = (threadId: string) =>
+export const getProductionWorkflow = (threadId: string, signal?: AbortSignal) =>
   authRequest<unknown>(
     `/api/admin/agent-ops/workflows/${encodeURIComponent(threadId)}`,
+    signal ? { signal } : undefined,
   );
 
 export const getProductionWorkflowCodingContext = (threadId: string) =>
@@ -779,9 +780,10 @@ export const getCollaborationReplay = (threadId: string) =>
   authRequest<unknown>(
     `/api/admin/agent-ops/collaboration/replay/${encodeURIComponent(threadId)}`,
   );
-export const getAgentTasks = (threadId?: string) =>
+export const getAgentTasks = (threadId?: string, signal?: AbortSignal) =>
   authRequest<unknown>('/api/admin/agent-ops/tasks', {
     params: threadId ? { threadId } : undefined,
+    ...(signal ? { signal } : {}),
   });
 export const retryAgentTask = (id: string) =>
   authRequest<unknown>(

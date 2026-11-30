@@ -333,7 +333,7 @@ describe('RagClientService', () => {
         'thread-1',
         '42',
         'tenant-a',
-        { confirmPush: true },
+        { confirmPush: true, includeWorkingChanges: true },
       );
 
       expect(mockFetch).toHaveBeenCalledWith(
@@ -342,7 +342,7 @@ describe('RagClientService', () => {
         ),
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ confirmPush: true }),
+          body: JSON.stringify({ confirmPush: true, includeWorkingChanges: true }),
         }),
       );
     });

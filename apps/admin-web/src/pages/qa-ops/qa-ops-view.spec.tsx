@@ -32,15 +32,22 @@ vi.mock('./workbench/workbench-layout', () => ({
 vi.mock('./workbench/workspace-panel', () => ({
   WorkspacePanel: ({
     executionPanel,
+    isWorkflow,
+    workflowLookupFailed,
     viewState,
     onViewStateChange,
   }: {
     executionPanel: React.ReactNode;
+    isWorkflow?: boolean;
+    workflowLookupFailed?: boolean;
     viewState?: { activeTab: string; selectedFileKey?: string };
     onViewStateChange?: (state: { activeTab: string; selectedFileKey?: string }) => void;
   }) => (
     <div>
       workspace slot
+      <output data-testid="workflow-lookup">
+        {workflowLookupFailed ? 'unavailable' : isWorkflow ? 'found' : 'none'}
+      </output>
       <output data-testid="workspace-view-state">
         {viewState?.selectedFileKey ?? 'no file'}
       </output>
@@ -246,6 +253,30 @@ afterEach(() => {
 });
 
 describe('QA workbench view', () => {
+  it('detects the current workflow independently of the execution panel', async () => {
+    taskMocks.getProductionWorkflow.mockResolvedValueOnce({
+      data: { threadId: 'workflow-thread' },
+    });
+    const view = render(
+      <ViewHarness controllerOverrides={{ threadId: 'workflow-thread' }} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('workflow-lookup')).toHaveTextContent('found'),
+    );
+
+    taskMocks.getProductionWorkflow.mockResolvedValueOnce({
+      available: false,
+      status: 503,
+    });
+    view.rerender(
+      <ViewHarness controllerOverrides={{ threadId: 'another-thread' }} />,
+    );
+    expect(screen.getByTestId('workflow-lookup')).toHaveTextContent('none');
+    await waitFor(() =>
+      expect(screen.getByTestId('workflow-lookup')).toHaveTextContent('unavailable'),
+    );
+  });
+
   it('renders the workspace and task progress slots with answer copy actions', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
@@ -375,6 +406,19 @@ describe('QA workbench view', () => {
     });
 
     expect(handleAttachmentFiles).toHaveBeenCalledWith([file]);
+  });
+
+  it('uploads images pasted into the composer', () => {
+    const handleAttachmentFiles = vi.fn();
+    const image = new File(['image'], 'clipboard.png', { type: 'image/png' });
+    const text = new File(['text'], 'notes.txt', { type: 'text/plain' });
+    render(<ViewHarness controllerOverrides={{ handleAttachmentFiles }} />);
+
+    fireEvent.paste(screen.getByPlaceholderText('请输入问题，Shift + Enter 换行'), {
+      clipboardData: { files: [image, text], getData: () => '' },
+    });
+
+    expect(handleAttachmentFiles).toHaveBeenCalledWith([image]);
   });
 
   it('explains that session switching is blocked while an attachment is parsing', () => {
@@ -537,7 +581,9 @@ describe('QA workbench view', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const searchInput = await screen.findByPlaceholderText('搜索会话、消息、文件或任务');
     fireEvent.change(searchInput, { target: { value: 'deploy' } });
-    const messageResult = await screen.findByRole('button', { name: /消息 · 你/ });
+    const messageResult = await screen.findByRole(
+      'button', { name: /消息 · 你/ }, { timeout: 3_000 },
+    );
     fireEvent.click(messageResult);
 
     expect(qaServiceMocks.searchConversationMessages).toHaveBeenCalledWith(
@@ -638,6 +684,17 @@ describe('QA workbench view', () => {
       isComposing: true,
     });
     expect(handleSend).not.toHaveBeenCalled();
+  });
+
+  it('sends with Enter and preserves Shift+Enter for multiline input', () => {
+    const handleSend = vi.fn();
+    render(<ViewHarness controllerOverrides={{ handleSend }} />);
+    const composer = screen.getByPlaceholderText('请输入问题，Shift + Enter 换行');
+
+    fireEvent.keyDown(composer, { key: 'Enter', keyCode: 13, shiftKey: true });
+    expect(handleSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(composer, { key: 'Enter', keyCode: 13 });
+    expect(handleSend).toHaveBeenCalledOnce();
   });
 });
 

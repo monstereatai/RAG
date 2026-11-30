@@ -35,15 +35,21 @@ import {
   getEnabledQaModelOptions,
   getQaModelConfig,
   getQaPlugins,
+  QA_ATTACHMENT_ACCEPT,
   QA_ATTACHMENT_MAX_BYTES,
   QA_ATTACHMENT_MAX_PER_THREAD,
   type ReferenceChunk,
   streamAguiAnswer,
   uploadConversationAttachment,
 } from './service';
+import {
+  type ConversationDraftScope,
+  useConversationDraft,
+} from './workbench/use-conversation-draft';
 
-export function useQaOpsController() {
-  const [input, setInput] = React.useState('');
+export function useQaOpsController(draftScope?: ConversationDraftScope) {
+  const { input, setInput, switchDraft, adoptThread, removeDraft, clearSentInput, scopeKey } =
+    useConversationDraft(draftScope);
   // 单一问答链路：后台固定传 auto，由服务端按意图和证据自动路由。
   const mode: ChatMode = 'auto';
   const [qaPlugins, setQaPlugins] = React.useState<
@@ -88,9 +94,15 @@ export function useQaOpsController() {
   const abortRef = React.useRef<AbortController | null>(null);
   const conversationGenerationRef = React.useRef(0);
   const chatRequestIdRef = React.useRef(0);
+  const activeSendRef = React.useRef<number | null>(null);
   const cancelRequestedRef = React.useRef<number | null>(null);
   const attachmentFilesRef = React.useRef(new Map<string, File>());
   const shouldFollowChatRef = React.useRef(true);
+  const [hasUnreadChat, setHasUnreadChat] = React.useState(false);
+  const visibleMessageTailRef = React.useRef<{
+    id: string;
+    content: string;
+  } | undefined>(undefined);
   const chatLayoutRef = React.useRef<{
     firstMessageId?: string;
     messageCount: number;
@@ -232,6 +244,9 @@ export function useQaOpsController() {
     if (!element) return;
 
     const previous = chatLayoutRef.current;
+    const previousTail = visibleMessageTailRef.current;
+    const tail = messages.at(-1);
+    visibleMessageTailRef.current = tail;
     const prependedHistory =
       Boolean(previous.firstMessageId) &&
       messages[0]?.id !== previous.firstMessageId &&
@@ -244,6 +259,11 @@ export function useQaOpsController() {
       );
     } else if (shouldFollowChatRef.current) {
       element.scrollTop = element.scrollHeight;
+    } else if (
+      previousTail && tail &&
+      (tail.id !== previousTail.id || tail.content !== previousTail.content)
+    ) {
+      setHasUnreadChat(true);
     }
 
     chatLayoutRef.current = {
@@ -259,6 +279,7 @@ export function useQaOpsController() {
     if (!element) return;
     rememberChatScroll(threadIdRef.current, element.scrollTop);
     shouldFollowChatRef.current = isNearScrollBottom(element);
+    if (shouldFollowChatRef.current) setHasUnreadChat(false);
     chatLayoutRef.current = {
       firstMessageId: messages[0]?.id,
       messageCount: messages.length,
@@ -266,6 +287,31 @@ export function useQaOpsController() {
       scrollHeight: element.scrollHeight,
     };
   };
+
+  const scrollChatToLatest = () => {
+    const element = chatBodyRef.current;
+    if (!element) return;
+    shouldFollowChatRef.current = true;
+    element.scrollTop = element.scrollHeight;
+    handleChatScroll();
+    setHasUnreadChat(false);
+  };
+
+  React.useEffect(() => {
+    setHasUnreadChat(false);
+  }, [threadId]);
+
+  React.useEffect(() => {
+    const element = chatBodyRef.current;
+    if (!element) return;
+    const followImage = (event: Event) => {
+      if (event.target instanceof HTMLImageElement && shouldFollowChatRef.current) {
+        element.scrollTop = element.scrollHeight;
+      }
+    };
+    element.addEventListener('load', followImage, true);
+    return () => element.removeEventListener('load', followImage, true);
+  }, []);
 
   // 同步 threadId 到 ref，避免闭包过期
   React.useEffect(() => {
@@ -353,9 +399,11 @@ export function useQaOpsController() {
     setTtsStatusByMessageId({});
     setMessages([]);
     shouldFollowChatRef.current = true;
+    setHasUnreadChat(false);
     chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
     setThreadId(undefined);
     threadIdRef.current = undefined;
+    switchDraft();
     setAttachments([]);
     setActiveTitle('');
     setLoading(false);
@@ -376,6 +424,7 @@ export function useQaOpsController() {
       const result = await deleteConversation(targetThreadId);
       if (!result.success) throw new Error('删除会话失败，请重试');
       chatScrollPositionsRef.current.delete(targetThreadId);
+      removeDraft(targetThreadId);
 
       setConversations((current) =>
         current.filter((item) => item.threadId !== targetThreadId),
@@ -398,6 +447,7 @@ export function useQaOpsController() {
         };
         setThreadId(undefined);
         threadIdRef.current = undefined;
+        switchDraft();
         setAttachments([]);
         setActiveTitle('');
         setLoading(false);
@@ -431,6 +481,7 @@ export function useQaOpsController() {
     chatLayoutRef.current = { messageCount: 0, scrollTop: 0, scrollHeight: 0 };
     setThreadId(item.threadId);
     threadIdRef.current = item.threadId;
+    switchDraft(item.threadId);
     setAttachments([]);
     setActiveTitle(item.title);
     setLoading(true);
@@ -628,16 +679,19 @@ export function useQaOpsController() {
       queryOverride?.trim() ||
       input.trim() ||
       (hasReadyAttachment ? '请基于当前会话附件回答。' : '');
-    if (!query || loading || attachmentUploading) return;
+    if (!query || loading || attachmentUploading ||
+        activeSendRef.current === chatRequestIdRef.current) return;
 
     chatRequestIdRef.current += 1;
     const requestId = chatRequestIdRef.current;
+    activeSendRef.current = requestId;
     const requestGeneration = conversationGenerationRef.current;
+    let terminalEvent = false;
     cancelRequestedRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
     shouldFollowChatRef.current = true;
-    if (queryOverride === undefined) setInput('');
+    setHasUnreadChat(false);
     if (!activeTitle) {
       setActiveTitle(query);
     }
@@ -647,11 +701,11 @@ export function useQaOpsController() {
       hour: '2-digit',
       minute: '2-digit',
     });
-    const assistantId = `assistant-${Date.now()}`;
+    const assistantId = `assistant-local-${requestId}`;
     setMessages((prev) => [
       ...prev,
       {
-        id: `user-${Date.now()}`,
+        id: `user-local-${requestId}`,
         role: 'user',
         content: query,
         createdAt: now,
@@ -667,6 +721,49 @@ export function useQaOpsController() {
       },
     ]);
 
+    const onStreamError = (error: Error) => {
+      if (
+        requestGeneration !== conversationGenerationRef.current ||
+        requestId !== chatRequestIdRef.current ||
+        cancelRequestedRef.current === requestId ||
+        terminalEvent
+      ) {
+        return;
+      }
+      terminalEvent = true;
+      updateMessage(assistantId, (message) => ({
+        ...message,
+        content: message.content || `错误：${error.message}`,
+        status: 'error',
+        streamingDraft: undefined,
+      }));
+      setLoading(false);
+    };
+    const onStreamClose = () => {
+      if (
+        requestGeneration !== conversationGenerationRef.current ||
+        requestId !== chatRequestIdRef.current
+      ) {
+        return;
+      }
+      if (abortRef.current) abortRef.current = null;
+      activeSendRef.current = null;
+      setLoading(false);
+      if (cancelRequestedRef.current !== requestId) {
+        if (!terminalEvent) {
+          terminalEvent = true;
+          updateMessage(assistantId, (message) => ({
+            ...message,
+            content: '连接已断开，可以重新发送问题。',
+            streamingDraft: undefined,
+            status: 'error',
+          }));
+        }
+        // 流结束后刷新会话列表。
+        void loadConversations();
+      }
+    };
+
     streamAguiAnswer(
       query,
       mode,
@@ -675,41 +772,21 @@ export function useQaOpsController() {
         if (
           requestGeneration !== conversationGenerationRef.current ||
           requestId !== chatRequestIdRef.current ||
-          cancelRequestedRef.current === requestId
+          cancelRequestedRef.current === requestId ||
+          terminalEvent
         ) {
           return;
         }
         applyAguiEvent(event, assistantId);
-      },
-      (error) => {
-        if (
-          requestGeneration !== conversationGenerationRef.current ||
-          requestId !== chatRequestIdRef.current ||
-          cancelRequestedRef.current === requestId
-        ) {
-          return;
-        }
-        updateMessage(assistantId, (message) => ({
-          ...message,
-          content: message.content || `错误：${error.message}`,
-          status: 'error',
-        }));
-        setLoading(false);
-      },
-      () => {
-        if (
-          requestGeneration !== conversationGenerationRef.current ||
-          requestId !== chatRequestIdRef.current
-        ) {
-          return;
-        }
-        if (abortRef.current) abortRef.current = null;
-        setLoading(false);
-        if (cancelRequestedRef.current !== requestId) {
-          // 流结束后刷新会话列表。
-          void loadConversations();
+        if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
+          terminalEvent = true;
+          if (event.type === 'RUN_FINISHED' && queryOverride === undefined) {
+            clearSentInput(input);
+          }
         }
       },
+      onStreamError,
+      onStreamClose,
       threadId,
       undefined,
       pluginKeys,
@@ -724,11 +801,14 @@ export function useQaOpsController() {
         controller.abort();
         return;
       }
-      if (cancelRequestedRef.current === requestId) {
+      if (cancelRequestedRef.current === requestId || activeSendRef.current !== requestId) {
         controller.abort();
         return;
       }
       abortRef.current = controller;
+    }).catch((error: unknown) => {
+      onStreamError(error instanceof Error ? error : new Error('流式连接未建立'));
+      onStreamClose();
     });
   };
 
@@ -738,6 +818,7 @@ export function useQaOpsController() {
       .find((item) => item.role === 'assistant' && item.status === 'streaming');
     if (!assistantMessage) return;
     cancelRequestedRef.current = chatRequestIdRef.current;
+    activeSendRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
     setMessages((current) =>
@@ -745,7 +826,6 @@ export function useQaOpsController() {
         item.id === assistantMessage.id
           ? {
               ...item,
-              content: item.streamingDraft ?? item.content,
               streamingDraft: undefined,
               status: 'cancelled',
             }
@@ -759,6 +839,12 @@ export function useQaOpsController() {
     if (!files.length) return;
     if (attachmentUploading) return;
     const acceptedFiles = files.filter((file) => {
+      const filename = file.name.toLowerCase();
+      if (!QA_ATTACHMENT_ACCEPT.split(',').some((extension) =>
+        filename.endsWith(extension))) {
+        antdMessage.error(`${file.name} 格式不受支持`);
+        return false;
+      }
       if (file.size > QA_ATTACHMENT_MAX_BYTES) {
         antdMessage.error(`${file.name} 超过 10 MB，请选择较小的文件`);
         return false;
@@ -776,6 +862,7 @@ export function useQaOpsController() {
       activeThreadId = window.crypto.randomUUID();
       threadIdRef.current = activeThreadId;
       setThreadId(activeThreadId);
+      adoptThread(activeThreadId);
     }
 
     const requestGeneration = conversationGenerationRef.current;
@@ -917,6 +1004,8 @@ export function useQaOpsController() {
           ? event.data.threadId
           : undefined;
       if (eventThreadId) {
+        if (!threadIdRef.current) adoptThread(eventThreadId);
+        threadIdRef.current = eventThreadId;
         setThreadId(eventThreadId);
       }
 
@@ -1159,8 +1248,11 @@ export function useQaOpsController() {
     handleSend,
     handleStopGeneration,
     handleWorkspaceArtifactsChange,
+    hasUnreadChat,
     input,
     loading,
+    scrollChatToLatest,
+    scopeKey,
     messages,
     mode,
     model,

@@ -136,12 +136,20 @@ describe('ArtifactPreview', () => {
     await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview'));
   });
 
-  it('does not reload when the same file revision is rebuilt as a new object', async () => {
+  it('does not reload the same file revision over three list refreshes', async () => {
     const file = makeFile();
     const { rerender } = render(<ArtifactPreview file={file} />);
     await waitFor(() => expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledOnce());
-    rerender(<ArtifactPreview file={{ ...file }} />);
+    for (let refresh = 0; refresh < 3; refresh += 1) {
+      rerender(<ArtifactPreview file={{ ...file }} />);
+    }
     expect(mocks.loadWorkspacePreviewContent).toHaveBeenCalledOnce();
+  });
+
+  it('does not read an artifact while it is queued', () => {
+    render(<ArtifactPreview file={makeFile({ status: 'queued' })} />);
+    expect(mocks.loadWorkspacePreviewContent).not.toHaveBeenCalled();
+    expect(mocks.loadWorkspacePreviewBlob).not.toHaveBeenCalled();
   });
 
   it('ignores an older preview response after switching files', async () => {

@@ -76,9 +76,11 @@ export const submitProductionWorkspaceCodingTask = (
 export const getProductionWorkspaceCodingTask = (
   threadId: string,
   taskId: string,
+  signal?: AbortSignal,
 ) =>
   authRequest<unknown>(
     `${productionWorkspacePath(threadId)}/coding-tasks/${encodeURIComponent(taskId)}`,
+    signal ? { signal } : undefined,
   );
 
 export const cancelProductionWorkspaceCodingTask = (
@@ -145,7 +147,7 @@ export const exportProductionWorkspace = (threadId: string) =>
 export const pushProductionWorkspaceBranch = (threadId: string) =>
   authRequest<unknown>(`${productionWorkspacePath(threadId)}/push`, {
     method: 'POST',
-    data: { confirmPush: true },
+    data: { confirmPush: true, includeWorkingChanges: true },
   });
 
 export const deleteProductionWorkspace = (
@@ -157,9 +159,10 @@ export const deleteProductionWorkspace = (
     data: body,
   });
 
-export const getProductionWorkflowArtifacts = (threadId: string) =>
+export const getProductionWorkflowArtifacts = (threadId: string, signal?: AbortSignal) =>
   authRequest<unknown>(
     `/api/admin/agent-ops/workflows/${encodeURIComponent(threadId)}/artifacts`,
+    signal ? { signal } : undefined,
   );
 
 export const generateProductionWorkflowArtifacts = (

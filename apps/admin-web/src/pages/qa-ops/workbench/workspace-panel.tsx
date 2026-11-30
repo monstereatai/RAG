@@ -63,7 +63,9 @@ export interface WorkspacePanelProps {
   attachments: ConversationAttachment[];
   isWorkflow?: boolean;
   refreshKey?: number;
+  cacheScope?: string;
   mountExecutionPanel?: boolean;
+  workflowLookupFailed?: boolean;
   executionPanel?: React.ReactNode;
   onShareArtifact?: (artifact: GeneratedArtifact) => void;
   onArtifactsChange?: (threadId: string, artifacts: GeneratedArtifact[]) => void;
@@ -78,6 +80,7 @@ export interface WorkspacePanelProps {
 
 export interface WorkspaceSearchSelection {
   requestId: number;
+  threadId: string;
   tab: 'preview' | 'execution';
   fileKey?: string;
   taskKey?: string;
@@ -151,6 +154,8 @@ export function WorkspacePanel({
   isWorkflow = false,
   refreshKey = 0,
   mountExecutionPanel = false,
+  cacheScope,
+  workflowLookupFailed = false,
   executionPanel,
   onShareArtifact,
   onArtifactsChange,
@@ -188,6 +193,7 @@ export function WorkspacePanel({
     attachments,
     isWorkflow,
     refreshKey + reloadKey,
+    cacheScope,
   );
   const taskArtifactIds = activeTask
     ? [
@@ -281,14 +287,17 @@ export function WorkspacePanel({
   }, [data.error, data.files, data.loading, data.threadId, onFilesChange, threadId]);
 
   React.useEffect(() => {
-    if (!searchSelection) return;
+    if (!searchSelection || searchSelection.threadId !== threadId) return;
     if (consumedSearchRequestId.current === searchSelection.requestId) return;
-    if (taskDataPending) return;
-    if (data.threadId !== threadId || data.loading || data.error) return;
     if (searchSelection.fileKey) {
+      if (taskDataPending || data.threadId !== threadId || data.loading) return;
       const file = scopedFiles.find((item) => item.key === searchSelection.fileKey);
       if (!file) {
-        setSelectionNotice('搜索结果已不在当前工作区，文件列表已更新。');
+        setSelectionNotice(
+          data.error
+            ? '文件列表刷新失败，暂时无法定位此搜索结果。'
+            : '搜索结果已不在当前工作区，文件列表已更新。',
+        );
         consumedSearchRequestId.current = searchSelection.requestId;
         onSearchSelectionConsumed?.(searchSelection.requestId);
         return;
@@ -696,6 +705,9 @@ export function WorkspacePanel({
         </section>
       )}
 
+      {workflowLookupFailed && (
+        <p className={styles.error}>无法确认当前会话关联的产研工作流。</p>
+      )}
       {data.error && activeTab !== 'files' && (
         <p className={styles.error}>{data.error}</p>
       )}

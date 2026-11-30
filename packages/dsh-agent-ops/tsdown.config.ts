@@ -19,12 +19,12 @@ const installed = join(homedir(), '.dsh/profiles/node_modules/@deepseek-ai/dsh-c
 const workspaceRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const dshSourceRoot = [
   configured,
-  resolve(workspaceRoot, '../deepseek-harness'),
+  resolve(workspaceRoot, 'desktop/deepseek-harness'),
   existsSync(installed) ? sourceRootFrom(realpathSync(installed)) : undefined,
 ].map((candidate) => candidate ? sourceRootFrom(resolve(candidate)) : undefined)
   .find((candidate): candidate is string => Boolean(candidate));
 
-if (!dshSourceRoot) throw new Error('Set DSH_SOURCE_ROOT to the DeepSeek Harness source checkout.');
+if (!dshSourceRoot) throw new Error('Build the RAG desktop workspace first, or set DSH_SOURCE_ROOT to a built DeepSeek Harness checkout.');
 
 const { clientBundle } = await import(pathToFileURL(join(dshSourceRoot, 'packages/client/tsdown.client.ts')).href);
 

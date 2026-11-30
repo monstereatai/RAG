@@ -3,6 +3,7 @@ export interface WorkbenchShortcutEvent {
   ctrlKey?: boolean;
   metaKey?: boolean;
   isComposing?: boolean;
+  keyCode?: number;
   defaultPrevented?: boolean;
 }
 
@@ -22,6 +23,7 @@ export function isWorkbenchSendShortcut(event: WorkbenchShortcutEvent) {
   return (
     !event.defaultPrevented &&
     !event.isComposing &&
+    event.keyCode !== 229 &&
     hasWorkbenchModifier(event) &&
     event.key === 'Enter'
   );

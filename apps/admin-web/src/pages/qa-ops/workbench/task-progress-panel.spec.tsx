@@ -278,7 +278,7 @@ describe('TaskProgressPanel', () => {
     expect(screen.getByRole('tab', { name: /工作区编码任务/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '关闭 失败的 Agent 子任务 标签' }));
     expect(screen.getByText('失败的 Agent 子任务')).toBeInTheDocument();
-    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-a');
+    expect(mocks.getAgentTasks).toHaveBeenCalledWith('thread-a', expect.any(AbortSignal));
 
     expect(screen.getByLabelText('按任务来源筛选')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '失败 (1)' }));

@@ -128,6 +128,45 @@ describe('workspace file data', () => {
     expect(result.current.files.map((file) => file.id)).toEqual(['new']);
   });
 
+  it('retains the last successful list, backs off, and clears stale state on recovery', async () => {
+    vi.useFakeTimers();
+    const report = { ...qaArtifact('report', 'thread-a'), status: 'generating' };
+    mocks.getArtifacts
+      .mockResolvedValueOnce({ data: [report] })
+      .mockResolvedValueOnce({ available: false, status: 502, data: null })
+      .mockResolvedValueOnce({ data: [qaArtifact('report', 'thread-a')] });
+    const { result, unmount } = renderHook(() => useWorkspaceData('thread-a'));
+
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
+      expect(result.current.qaArtifacts).toEqual([report]);
+      expect(result.current.error).toContain('可能已过期');
+      await act(() => vi.advanceTimersByTimeAsync(4_999));
+      expect(mocks.getArtifacts).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(mocks.getArtifacts).toHaveBeenCalledTimes(3);
+      expect(result.current.qaArtifacts[0]?.status).toBe('ready');
+      expect(result.current.error).toBeUndefined();
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('aborts both list requests when the thread changes', async () => {
+    const { rerender } = renderHook(
+      ({ threadId }) => useWorkspaceData(threadId, [], true),
+      { initialProps: { threadId: 'thread-a' } },
+    );
+    const [, qaSignal] = mocks.getArtifacts.mock.calls[0];
+    const [, productionSignal] = mocks.getProductionWorkflowArtifacts.mock.calls[0];
+    expect(productionSignal).toBe(qaSignal);
+    expect(qaSignal.aborted).toBe(false);
+
+    await act(async () => rerender({ threadId: 'thread-b' }));
+    expect(qaSignal.aborted).toBe(true);
+  });
+
   it('opens a selected file and downloads it through the existing route', async () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download');
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
@@ -172,6 +211,7 @@ describe('workspace file data', () => {
     mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
     const searchSelection = {
       requestId: 41,
+      threadId: 'thread-a',
       tab: 'preview' as const,
       fileKey: 'qa-artifact:report',
     };
@@ -263,6 +303,15 @@ describe('workspace file data', () => {
     expect(getWorkspacePreviewCacheSize()).toBe(1);
     expect(workspacePreviewKey(file)).not.toBe(
       workspacePreviewKey({ ...file, previewRevision: 'r2' }),
+    );
+    expect(workspacePreviewKey(file)).not.toBe(
+      workspacePreviewKey({ ...file, threadId: 'thread-b' }),
+    );
+    expect(workspacePreviewKey({ ...file, cacheScope: 'tenant-a:user' })).not.toBe(
+      workspacePreviewKey({ ...file, cacheScope: 'tenant-b:user' }),
+    );
+    expect(workspacePreviewKey(file)).not.toBe(
+      workspacePreviewKey({ ...file, status: 'queued' }),
     );
     invalidateWorkspacePreviewCache(file);
     expect(getWorkspacePreviewCacheSize()).toBe(0);

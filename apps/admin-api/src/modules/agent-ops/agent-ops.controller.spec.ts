@@ -332,7 +332,7 @@ describe('AgentOpsController workflow workspace preview proxy', () => {
 
   it('forwards explicit workspace branch push confirmation through write permission', async () => {
     const req = { user: { userId: '42', tenantId: 'tenant-1' } };
-    const body = { confirmPush: true as const };
+    const body = { confirmPush: true as const, includeWorkingChanges: true };
     ragClient.pushProductionWorkflowWorkspaceBranch.mockResolvedValue({
       data: { pushed: true },
     });
