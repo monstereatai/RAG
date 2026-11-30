@@ -19,10 +19,11 @@
 
 | 字段 | 来源 | 填值位置 | 现状 |
 | --- | --- | --- | --- |
-| `WECOM_CORP_ID` / `WECOM_AGENT_ID` / `WECOM_SECRET` | 企微管理后台 | `.env` | ☐ |
-| `WECOM_TOKEN` / `WECOM_AES_KEY` | 回调配置 | `.env` | ☐ |
-| `WECOM_TEST_CHAT_ID` | 专用测试群 | `.env` | ☐ |
-| 回调 URL / 长连接 | 与 adapter 对齐 | 运维台账 | ☐ |
+| `WECOM_BOT_ID` / `WECOM_BOT_SECRET` | 智能机器人长连接（推荐） | `apps/rag-api/.env` | ☑ 已填；live smoke 待本机 DNS |
+| `WECOM_CORP_ID` / `WECOM_AGENT_ID` / `WECOM_SECRET` | 企微管理后台（回调模式备选） | `.env` | ☐ 不需要（已用 Bot 长连接） |
+| `WECOM_TOKEN` / `WECOM_AES_KEY` | 回调配置（备选） | `.env` | ☐ 不需要（已用 Bot 长连接） |
+| `WECOM_TEST_CHAT_ID` / 真群 @ | 专用测试群 | `.env` / 台账 | ☐ 待主人真群联调 |
+| 长连接 | `wss://openws.work.weixin.qq.com` | Nest aibot session | ☑ 代码已挂 |
 
 ## 授权业务样例（联调输入，脱敏）
 

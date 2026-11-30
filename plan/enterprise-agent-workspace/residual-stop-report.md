@@ -5,8 +5,8 @@
 
 ## 判定
 
-剩余 10 项全部需主人提供钉钉/企微入站凭证或店铺 API 凭证。  
-blocked≠通过；不伪报 Goal 完成。
+剩余 10 项全部需主人提供钉钉 Stream ClientId、企微本机 live（DNS）、或店铺 `SHOP_SECRET_REF`。  
+blocked≠通过；不伪报 Goal 完成。B02 父状态已与 5/5 子任务对齐为 verified。
 
 ## 未完成 ID
 

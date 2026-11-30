@@ -18,7 +18,7 @@
 | A04 | P0 | 共享 API 与事件契约 | verified | 5/5 | [共享契约](a04-shared-contracts.md) · [续验](verification.md#batch-1-续-b10-b11-b13-a03-a04) |
 | A05 | P0 | 共享 UI 能力 | verified | 5/5 | [共享 UI 盘点](a05-shared-ui-inventory.md) |
 | B01 | P0 | 容器响应式布局 | verified | 5/5 | [B01/B05/B20/O07](verification.md#batch-1-b01-b05-b20-o07) |
-| B02 | P0 | 三栏拖拽和持久化 | in_progress | 5/5 | [工作台回归](verification.md#batch-1-工作台补齐与回归) |
+| B02 | P0 | 三栏拖拽和持久化 | verified | 5/5 | [工作台回归](verification.md#batch-1-工作台补齐与回归) |
 | B03 | P0 | 清理重复导航与按钮 | verified | 5/5 | [续验 B03/B06](verification.md#batch-1-续-b03-b06) |
 | B04 | P0 | 文件预览重复请求 | verified | 5/5 | [工作台回归](verification.md#batch-1-工作台补齐与回归) |
 | B05 | P0 | 会话附件真实预览 | verified | 5/5 | [附件预览](b05-attachment-preview.md) · [B01/B05/B20/O07](verification.md#batch-1-b01-b05-b20-o07) |
