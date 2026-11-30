@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import type { EntityManager } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { LlmProvider } from '../../providers/llm/llm.provider';
 import { ArtifactsService } from '../artifacts/artifacts.service';
@@ -11,6 +12,8 @@ import {
   type ProductionSchemaTarget,
   type SchemaObject,
 } from './production-artifact-studio.shared';
+
+export type ScopedStudioWrite = { tenantId: string; manager: EntityManager };
 
 export abstract class ProductionArtifactStudioSupport {
   protected abstract readonly artifacts: ArtifactsService;
@@ -87,8 +90,12 @@ export abstract class ProductionArtifactStudioSupport {
     threadId: string,
     userId: string,
     target: ProductionArtifactTarget,
+    scope?: ScopedStudioWrite,
   ) {
-    return (await this.artifacts.listStudioVersions(userId, threadId)).filter(
+    const versions = scope
+      ? await this.artifacts.listStudioVersions(userId, threadId, scope)
+      : await this.artifacts.listStudioVersions(userId, threadId);
+    return versions.filter(
       (item) => item.metadata?.target === target && item.status === 'ready',
     );
   }
@@ -256,7 +263,7 @@ export abstract class ProductionArtifactStudioSupport {
   protected codeDiff(before: CodeFiles, changed: CodeFiles) {
     return Object.entries(changed)
       .filter(([filePath, after]) => before[filePath] !== after)
-      .map(([path, after]) => ({ path, before: before[path] ?? '', after }));
+      .map(([path, after]) => ({ path, before: before[path] ?? null, after }));
   }
 
   protected metadataOf(value: string | null) {

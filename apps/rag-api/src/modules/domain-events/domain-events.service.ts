@@ -19,6 +19,8 @@ const CONVERSATION_CACHE_INVALIDATE_EVENT = 'conversation.cache_invalidate';
 const CONVERSATION_TURN_COMPLETED_EVENT = 'conversation.turn.completed';
 const CONVERSATION_MEMORY_PERSIST_EVENT = 'conversation.memory.persist';
 const CONVERSATION_DELETED_EVENT = 'conversation.deleted';
+export const OPERATIONS_INCIDENT_INVESTIGATION_EVENT =
+  'operations.incident.investigation_requested';
 
 type InternalDomainEventHandler = (
   event: DomainEventOutboxEntity,
@@ -90,8 +92,14 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
   async emitInTransaction(
     manager: EntityManager,
     input: DomainEventInput,
+    options?: { rejectExisting?: boolean },
   ): Promise<void> {
-    await this.persist(manager.getRepository(DomainEventOutboxEntity), input, true);
+    await this.persist(
+      manager.getRepository(DomainEventOutboxEntity),
+      input,
+      true,
+      options?.rejectExisting,
+    );
   }
 
   transaction<T>(callback: (manager: EntityManager) => Promise<T>): Promise<T> {
@@ -125,6 +133,7 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
     outbox: Repository<DomainEventOutboxEntity>,
     input: DomainEventInput,
     transactional = false,
+    rejectExisting = false,
   ): Promise<void> {
     const safePayload = this.safePayload(input.payload ?? {});
     const tenantId = input.tenantId ?? 'legacy';
@@ -145,6 +154,7 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
         .digest('hex')}`;
     const existing = await outbox.findOne({ where: { idempotencyKey } });
     if (existing) {
+      if (rejectExisting) throw new ConflictException('已存在相同的事件提交');
       if (
         input.eventType === 'workflow.dispatch.requested' &&
         (existing.eventType !== input.eventType ||
@@ -172,7 +182,8 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
       });
       if (
         input.eventType === 'workflow.dispatch.requested' ||
-        input.eventType === 'workflow.approval.notify'
+        input.eventType === 'workflow.approval.notify' ||
+        input.eventType === OPERATIONS_INCIDENT_INVESTIGATION_EVENT
       ) {
         event.maxAttempts = 16;
       }
@@ -419,7 +430,10 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
       await this.deliverConversationDeleted(row);
       return;
     }
-    if (this.internalHandlers.has(row.eventType)) {
+    if (
+      row.eventType === OPERATIONS_INCIDENT_INVESTIGATION_EVENT ||
+      this.internalHandlers.has(row.eventType)
+    ) {
       await this.deliverInternal(row);
       return;
     }

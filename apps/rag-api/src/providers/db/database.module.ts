@@ -30,6 +30,7 @@ import { AgentRunEntity } from './entities/agent-run.entity';
 import { AgentActionEntity } from './entities/agent-action.entity';
 import { AgentSopEntity } from './entities/agent-sop.entity';
 import { AgentCollaborationMessageEntity } from './entities/agent-collaboration-message.entity';
+import { enterpriseCollaborationEntities } from './entities/enterprise-collaboration.entity';
 import { ArtifactDependencyEntity } from './entities/artifact-dependency.entity';
 import { DecisionRecordEntity } from './entities/decision-record.entity';
 import { AgentTaskEntity } from './entities/agent-task.entity';
@@ -89,6 +90,7 @@ import {
           type: isPostgres ? 'postgres' : 'mysql',
           url,
           entities: [
+            ...enterpriseCollaborationEntities,
             UserEntity,
             ConversationEntity,
             MessageEntity,

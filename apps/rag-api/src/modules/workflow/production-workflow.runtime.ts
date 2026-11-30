@@ -1,3 +1,4 @@
+import type { BusinessProjectsService } from '../enterprise-collaboration/business-projects.service';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmProvider } from '../../providers/llm/llm.provider';
@@ -67,6 +68,7 @@ export class ProductionWorkflowRuntime {
   readonly dingTalk?: DingTalkProvider;
   readonly workflowQueue?: ProductionWorkflowQueueService;
   readonly configService?: ConfigService;
+  readonly businessProjects?: BusinessProjectsService;
 
   readonly logger = new Logger('ProductionWorkflowService');
 
@@ -102,6 +104,7 @@ export class ProductionWorkflowRuntime {
     this.dingTalk = dependencies.dingTalk;
     this.workflowQueue = dependencies.workflowQueue;
     this.configService = dependencies.configService;
+    this.businessProjects = dependencies.businessProjects;
     this.checkpointer = new RedisCheckpointer(
       this.redisProvider,
       0, // 产研工作流历史状态长期保留，不设置短期 TTL。

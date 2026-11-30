@@ -411,14 +411,16 @@ describe('ProductionArtifactStudioService', () => {
           'vite.config.ts': 'export default {}',
           'src/main.ts': "import App from './App.vue';",
           'src/App.vue': '<template><h1>活动页</h1></template>',
-          'src/style.css': 'h1 { color: red; }',
         },
       }),
       metadata: JSON.stringify({ target: 'vue-page', version: 1 }),
     });
     llm.invoke.mockResolvedValue(
       JSON.stringify({
-        files: { 'src/App.vue': '<template><main>春季活动</main></template>' },
+        files: {
+          'src/App.vue': '<template><main>春季活动</main></template>',
+          'src/style.css': 'main { color: red; }',
+        },
       }),
     );
     const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue(
@@ -447,6 +449,11 @@ describe('ProductionArtifactStudioService', () => {
           path: 'src/App.vue',
           before: '<template><h1>活动页</h1></template>',
           after: '<template><main>春季活动</main></template>',
+        },
+        {
+          path: 'src/style.css',
+          before: null,
+          after: 'main { color: red; }',
         },
       ]);
       expect(draft.previewHtml).toContain('春季活动');

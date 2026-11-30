@@ -127,6 +127,10 @@ export const ProductionWorkflowState = Annotation.Root({
     reducer: (_previous, next) => next,
     default: () => '',
   }),
+  collaborationProjectId: Annotation<string | undefined>({
+    reducer: (_previous, next) => next,
+    default: () => undefined,
+  }),
   userId: Annotation<string>({
     reducer: (_previous, next) => next,
     default: () => '',
@@ -247,6 +251,10 @@ export const ProductionWorkflowState = Annotation.Root({
   revisionNumber: Annotation<number>({
     reducer: (_previous, next) => next,
     default: () => 1,
+  }),
+  followupExecutionId: Annotation<string | undefined>({
+    reducer: (_previous, next) => next,
+    default: () => undefined,
   }),
   revisionHistory: Annotation<ProductionRevisionRecord[]>({
     reducer: (_previous, next) => next,

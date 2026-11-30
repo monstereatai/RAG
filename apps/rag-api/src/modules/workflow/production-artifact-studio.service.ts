@@ -31,7 +31,7 @@ export type {
   ProductionCodeTarget,
   ProductionSchemaTarget,
 } from './production-artifact-studio.shared';
-import { ProductionArtifactStudioSupport } from './production-artifact-studio.support';
+import { ProductionArtifactStudioSupport, type ScopedStudioWrite } from './production-artifact-studio.support';
 
 @Injectable()
 export class ProductionArtifactStudioService extends ProductionArtifactStudioSupport {
@@ -261,7 +261,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       stored.framework,
       proposal.files,
     );
-    const diff = this.codeDiff(currentFiles, changedFiles);
+    const diff = this.codeDiff(stored.files, changedFiles);
     if (!diff.length) {
       throw new BadRequestException('代码没有变化，请调整修改要求后重试。');
     }
@@ -286,11 +286,13 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       files: unknown;
       instruction: string;
     },
+    scope?: ScopedStudioWrite,
   ) {
     const base = await this.artifacts.getStudioVersion(
       input.baseArtifactId,
       userId,
       threadId,
+      ...(scope ? ([scope] as const) : []),
     );
     const target = this.targetOf(base);
     if (target === 'nestjs-api') {
@@ -317,6 +319,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       threadId,
       userId,
       tenantId,
+      scope,
       target,
       framework: stored.framework,
       base,
@@ -337,11 +340,13 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       schema: SchemaObject;
       regenerateTargets?: ProductionCodeTarget[];
     },
+    scope?: ScopedStudioWrite,
   ) {
     const base = await this.artifacts.getStudioVersion(
       input.baseArtifactId,
       userId,
       threadId,
+      ...(scope ? ([scope] as const) : []),
     );
     if (this.targetOf(base) !== input.target || base.kind !== 'json') {
       throw new BadRequestException('所选版本与 Schema 类型不匹配。');
@@ -351,6 +356,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       threadId,
       userId,
       tenantId,
+      scope,
       target: input.target,
       schema: input.schema,
       parentArtifactId: base.id,
@@ -367,6 +373,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
           threadId,
           userId,
           tenantId,
+          scope,
           target,
           schemaArtifactId: String(schemaVersion.id),
           schema: input.schema,
@@ -381,11 +388,13 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
     userId: string,
     tenantId: string | undefined,
     artifactId: string,
+    scope?: ScopedStudioWrite & { headId?: string },
   ) {
     const oldVersion = await this.artifacts.getStudioVersion(
       artifactId,
       userId,
       threadId,
+      ...(scope ? ([scope] as const) : []),
     );
     const target = this.targetOf(oldVersion);
     if (oldVersion.kind !== 'json' || !this.isSchemaTarget(target)) {
@@ -396,9 +405,10 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       threadId,
       userId,
       tenantId,
+      scope,
       target,
       schema,
-      parentArtifactId: oldVersion.id,
+      parentArtifactId: scope?.headId ?? oldVersion.id,
       restoredFromArtifactId: oldVersion.id,
     });
   }
@@ -628,6 +638,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
     threadId: string;
     userId: string;
     tenantId?: string;
+    scope?: ScopedStudioWrite;
     target: ProductionSchemaTarget;
     schema: SchemaObject;
     parentArtifactId?: string;
@@ -638,6 +649,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       input.threadId,
       input.userId,
       input.target,
+      input.scope,
     );
     const version =
       previous.reduce(
@@ -646,24 +658,27 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
         0,
       ) + 1;
     const json = `${JSON.stringify(input.schema, null, 2)}\n`;
-    const artifact = await this.artifacts.createStudioVersion({
-      ownerUserId: input.userId,
-      tenantId: input.tenantId,
-      threadId: input.threadId,
-      title: `${this.stringField(input.schema, 'title') || LABELS[input.target]} v${version}`,
-      kind: 'json',
-      filename: `${input.target}-v${version}.json`,
-      sourceText: json,
-      body: Buffer.from(json, 'utf8'),
-      contentType: 'application/json; charset=utf-8',
-      metadata: {
-        target: input.target,
-        version,
-        parentArtifactId: input.parentArtifactId,
-        restoredFromArtifactId: input.restoredFromArtifactId,
-        schemaHash: createHash('sha256').update(json).digest('hex'),
+    const artifact = await this.artifacts.createStudioVersion(
+      {
+        ownerUserId: input.userId,
+        tenantId: input.tenantId,
+        threadId: input.threadId,
+        title: `${this.stringField(input.schema, 'title') || LABELS[input.target]} v${version}`,
+        kind: 'json',
+        filename: `${input.target}-v${version}.json`,
+        sourceText: json,
+        body: Buffer.from(json, 'utf8'),
+        contentType: 'application/json; charset=utf-8',
+        metadata: {
+          target: input.target,
+          version,
+          parentArtifactId: input.parentArtifactId,
+          restoredFromArtifactId: input.restoredFromArtifactId,
+          schemaHash: createHash('sha256').update(json).digest('hex'),
+        },
       },
-    });
+      ...(input.scope ? ([input.scope.manager] as const) : []),
+    );
     return { ...artifact, sourceText: json };
   }
 
@@ -671,6 +686,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
     threadId: string;
     userId: string;
     tenantId?: string;
+    scope?: ScopedStudioWrite;
     target: ProductionCodeTarget;
     schemaArtifactId: string;
     schema: SchemaObject;
@@ -679,6 +695,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       input.threadId,
       input.userId,
       input.target,
+      input.scope,
     );
     const version =
       previous.reduce(
@@ -706,24 +723,27 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       compression: 'DEFLATE',
     });
     const sourceText = JSON.stringify({ framework, files });
-    return this.artifacts.createStudioVersion({
-      ownerUserId: input.userId,
-      tenantId: input.tenantId,
-      threadId: input.threadId,
-      title: `${LABELS[input.target]} v${version}`,
-      kind: 'code',
-      filename: `${input.target}-v${version}.zip`,
-      sourceText,
-      body,
-      contentType: 'application/zip',
-      metadata: {
-        target: input.target,
-        version,
-        framework,
-        schemaArtifactId: input.schemaArtifactId,
-        filePaths: Object.keys(files),
+    return this.artifacts.createStudioVersion(
+      {
+        ownerUserId: input.userId,
+        tenantId: input.tenantId,
+        threadId: input.threadId,
+        title: `${LABELS[input.target]} v${version}`,
+        kind: 'code',
+        filename: `${input.target}-v${version}.zip`,
+        sourceText,
+        body,
+        contentType: 'application/zip',
+        metadata: {
+          target: input.target,
+          version,
+          framework,
+          schemaArtifactId: input.schemaArtifactId,
+          filePaths: Object.keys(files),
+        },
       },
-    });
+      ...(input.scope ? ([input.scope.manager] as const) : []),
+    );
   }
 
   private async saveNestJsApiVersion(input: {
@@ -880,6 +900,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
     threadId: string;
     userId: string;
     tenantId?: string;
+    scope?: ScopedStudioWrite;
     target: ProductionCodeTarget;
     framework: 'vue' | 'react';
     base: { id: string; metadata: string | null };
@@ -891,6 +912,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       input.threadId,
       input.userId,
       input.target,
+      input.scope,
     );
     const version =
       previous.reduce(
@@ -902,6 +924,7 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       input.base.id,
       input.userId,
       input.threadId,
+      ...(input.scope ? ([input.scope] as const) : []),
     );
     const zip = await JSZip.loadAsync(baseFile.body);
     Object.entries(input.files).forEach(([filePath, content]) =>
@@ -925,30 +948,33 @@ export class ProductionArtifactStudioService extends ProductionArtifactStudioSup
       files: input.files,
     });
     const metadata = this.metadataOf(input.base.metadata);
-    return this.artifacts.createStudioVersion({
-      ownerUserId: input.userId,
-      tenantId: input.tenantId,
-      threadId: input.threadId,
-      title: `${LABELS[input.target]} v${version}`,
-      kind: 'code',
-      filename: `${input.target}-v${version}.zip`,
-      sourceText,
-      body,
-      contentType: 'application/zip',
-      metadata: {
-        target: input.target,
-        version,
-        framework: input.framework,
-        schemaArtifactId: metadata.schemaArtifactId,
-        parentArtifactId: input.base.id,
-        sourceEdited: true,
-        schemaOutOfSync: true,
-        editedFiles: input.changedPaths,
-        editedByUserId: input.userId,
-        editInstruction: input.instruction.trim(),
-        filePaths: Object.keys(input.files),
+    return this.artifacts.createStudioVersion(
+      {
+        ownerUserId: input.userId,
+        tenantId: input.tenantId,
+        threadId: input.threadId,
+        title: `${LABELS[input.target]} v${version}`,
+        kind: 'code',
+        filename: `${input.target}-v${version}.zip`,
+        sourceText,
+        body,
+        contentType: 'application/zip',
+        metadata: {
+          target: input.target,
+          version,
+          framework: input.framework,
+          schemaArtifactId: metadata.schemaArtifactId,
+          parentArtifactId: input.base.id,
+          sourceEdited: true,
+          schemaOutOfSync: true,
+          editedFiles: input.changedPaths,
+          editedByUserId: input.userId,
+          editInstruction: input.instruction.trim(),
+          filePaths: Object.keys(input.files),
+        },
       },
-    });
+      ...(input.scope ? ([input.scope.manager] as const) : []),
+    );
   }
 
   private sourceFiles(

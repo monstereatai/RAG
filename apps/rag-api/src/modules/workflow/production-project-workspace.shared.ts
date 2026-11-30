@@ -66,6 +66,7 @@ export interface PreviewTicketRecord {
   threadId: string;
   sandboxId: string;
   port: number;
+  commandId: string;
   expiresAt: number;
 }
 
@@ -81,6 +82,7 @@ export interface SandboxCommandOutput {
 
 export interface WorkspaceVerificationResult {
   checkedAt: string;
+  source: { baseArtifactId: string; filesSha256: string } | null;
   diff: {
     added: Array<{ path: string; sha256: string }>;
     modified: Array<{
@@ -101,4 +103,10 @@ export interface WorkspaceVerificationResult {
       reason?: string;
     }
   >;
+}
+
+export interface WorkspaceDeliveryVerification {
+  source: NonNullable<WorkspaceVerificationResult['source']>;
+  checkedAt: string;
+  checksSha256: string;
 }

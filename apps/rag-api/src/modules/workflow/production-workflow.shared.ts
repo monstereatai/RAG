@@ -1,3 +1,4 @@
+import type { BusinessProjectsService } from '../enterprise-collaboration/business-projects.service';
 import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
 import { LlmProvider } from '../../providers/llm/llm.provider';
@@ -42,6 +43,7 @@ export interface ProductionWorkflowDependencies {
   dingTalk?: DingTalkProvider;
   workflowQueue?: ProductionWorkflowQueueService;
   configService?: ConfigService;
+  businessProjects?: BusinessProjectsService;
 }
 
 const lowCodeSchema = z.object({

@@ -735,11 +735,16 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async findLatestByThread(threadId: string, tenantId?: string) {
+  async findLatestByThread(
+    threadId: string,
+    tenantId?: string,
+    runId?: string,
+  ) {
     return this.runRepo.findOne({
       where: {
         threadId,
         ...(tenantId?.trim() ? { tenantId: tenantId.trim() } : {}),
+        ...(runId ? { id: runId } : {}),
       },
       order: { createdAt: 'DESC' },
     });

@@ -1,4 +1,7 @@
-import { DomainEventsService } from './domain-events.service';
+import {
+  DomainEventsService,
+  OPERATIONS_INCIDENT_INVESTIGATION_EVENT,
+} from './domain-events.service';
 import { DomainEventOutboxEntity } from '../../providers/db/entities/domain-event-outbox.entity';
 
 describe('DomainEventsService', () => {
@@ -43,6 +46,7 @@ describe('DomainEventsService', () => {
       ),
       outbox,
       redis,
+      subscriptions,
     };
   }
 
@@ -272,5 +276,33 @@ describe('DomainEventsService', () => {
 
     expect(post).not.toHaveBeenCalled();
     expect(deliveries.save).not.toHaveBeenCalled();
+  });
+
+  it('keeps operations investigation events internal even when the handler is unavailable', async () => {
+    const { service, outbox, subscriptions } = createService();
+    const deliver = (
+      service as unknown as {
+        deliver: (event: DomainEventOutboxEntity) => Promise<void>;
+      }
+    ).deliver.bind(service);
+    const row = Object.assign(new DomainEventOutboxEntity(), {
+      id: 'incident-event',
+      tenantId: 'tenant',
+      eventType: OPERATIONS_INCIDENT_INVESTIGATION_EVENT,
+      aggregateType: 'operations_incident',
+      aggregateId: 'incident',
+      attempts: 0,
+      maxAttempts: 3,
+    });
+    await deliver(row);
+    expect(row).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(subscriptions.find).not.toHaveBeenCalled();
+    const handler = jest.fn().mockResolvedValue(undefined);
+    service.registerInternalHandler(row.eventType, handler);
+    await deliver(row);
+    expect(handler).toHaveBeenCalledWith(row);
+    expect(row.status).toBe('delivered');
+    expect(outbox.save).toHaveBeenCalledTimes(2);
+    expect(subscriptions.find).not.toHaveBeenCalled();
   });
 });

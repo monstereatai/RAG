@@ -493,6 +493,7 @@ export class AgentOpsAdminController {
       ownerUserId,
       tenantId,
       body.confirmPush,
+      body.includeWorkingChanges,
     );
   }
 

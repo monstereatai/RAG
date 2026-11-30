@@ -1,6 +1,10 @@
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash, randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { normalizeProductionRoles } from './production-workflow.plan';
 import {
   ProductionRole,
@@ -42,6 +46,9 @@ export class ProductionWorkflowControl {
       .update(JSON.stringify({
         threadId: dto.threadId ?? null,
         projectId: dto.projectId.trim(),
+          ...(dto.collaborationProjectId
+            ? { collaborationProjectId: dto.collaborationProjectId }
+            : {}),
         brief: dto.brief.trim(),
         roles: normalizeProductionRoles(dto.roles),
         processType: dto.processType ?? 'sequential',
@@ -80,6 +87,17 @@ export class ProductionWorkflowControl {
       await this.context.state.createInitialState(
         payload.job.dto, userId, threadId, tenantId,
       );
+    if (!pending.runId) {
+      const run = await this.context.agentRuns?.findLatestByThread(
+        threadId,
+        tenantId,
+      );
+      if (
+        run?.userId === userId &&
+        this.context.state.tenantMatches(run.tenantId, tenantId)
+      )
+        pending.runId = run.id;
+    }
     return this.context.events.view(threadId, pending, userId);
   }
   onModuleInit(): void {
@@ -125,6 +143,12 @@ export class ProductionWorkflowControl {
       this.dispatchRetryTask(task),
     );
     this.context.workflowQueue?.registerProcessor(async (job, attempt) => {
+      if (job.operation === 'followup') {
+        await this.context.revision.runFollowup(
+          job.threadId, job.userId, job.tenantId, job.dto, attempt.finalAttempt,
+        );
+        return;
+      }
       if (job.operation === 'retry_task') {
         try {
           await this.retryTask(job);
@@ -343,6 +367,7 @@ export class ProductionWorkflowControl {
           userId,
           tenantId,
         );
+        this.requireMatchingCollaborationProject(dto, existing);
         if (existing.status === 'running') {
           const settled = await this.context.state.runUntilSettled(
             threadId,
@@ -401,6 +426,17 @@ export class ProductionWorkflowControl {
     return result;
   }
 
+  private requireMatchingCollaborationProject(
+    dto: StartProductionWorkflowDto,
+    existing: ProductionWorkflowStateType,
+  ) {
+    if (
+      dto.collaborationProjectId &&
+      dto.collaborationProjectId !== existing.collaborationProjectId
+    )
+      throw new ConflictException('已有工作流不能更换关联项目');
+  }
+
   async startAsync(
     dto: StartProductionWorkflowDto,
     userId: string,
@@ -421,6 +457,7 @@ export class ProductionWorkflowControl {
         ) {
           throw new Error('workflow not found');
         }
+        this.requireMatchingCollaborationProject(dto, pending);
         return this.context.events.view(threadId, pending, userId);
       }
       const checkpoint = await this.context.state.getState(threadId);
@@ -430,8 +467,11 @@ export class ProductionWorkflowControl {
           userId,
           tenantId,
         );
+        this.requireMatchingCollaborationProject(dto, existing);
         return this.context.events.view(threadId, existing, userId);
       }
+      if (dto.collaborationProjectId)
+        throw new BadRequestException('新项目工作流的会话 ID 由服务端生成');
     }
     const initialState = await this.context.state.createInitialState(
       dto,
@@ -505,6 +545,9 @@ export class ProductionWorkflowControl {
       userId,
       tenantId,
     );
+    await this.requireActiveProjectForApproval(current);
+    if (!allowCheckpointRecovery)
+      this.requireCurrentApprovalCheckpoint(dto, current);
     await this.context.state.ensureRun(current);
     if (current.approval === 'rejected' && dto.approval !== 'rejected') {
       throw new Error('a rejected approval is awaiting persistence');
@@ -574,7 +617,9 @@ export class ProductionWorkflowControl {
       }
     }
     if (current.status !== 'pending_approval') {
-      throw new Error(`workflow is not pending approval: ${current.status}`);
+      throw new ConflictException(
+        `workflow is not pending approval: ${current.status}`,
+      );
     }
     if (dto.approval === 'rejected') {
       if (
@@ -633,6 +678,8 @@ export class ProductionWorkflowControl {
       userId,
       tenantId,
     );
+    await this.requireActiveProjectForApproval(current);
+    this.requireCurrentApprovalCheckpoint(dto, current);
     await this.context.state.ensureRun(current);
     if (current.status !== 'pending_approval') {
       if (
@@ -646,7 +693,9 @@ export class ProductionWorkflowControl {
           userId,
         );
       }
-      throw new Error(`workflow is not pending approval: ${current.status}`);
+      throw new ConflictException(
+        `workflow is not pending approval: ${current.status}`,
+      );
     }
     if (dto.approval === 'rejected') {
       return this.resume(threadId, dto, userId, tenantId);
@@ -685,6 +734,18 @@ export class ProductionWorkflowControl {
     return this.context.events.view(threadId, pending, userId);
   }
 
+  private async requireActiveProjectForApproval(
+    state: ProductionWorkflowStateType,
+  ) {
+    if (!state.collaborationProjectId) return;
+    if (!state.tenantId || !this.context.businessProjects)
+      throw new ForbiddenException('项目上下文不可访问');
+    await this.context.businessProjects.requireContextProject(
+      { userId: state.userId, tenantId: state.tenantId },
+      state.collaborationProjectId,
+    );
+  }
+
   captureApprovalCheckpointIdentity(
     state: ProductionWorkflowStateType,
   ): WorkflowApprovalCheckpointIdentity {
@@ -696,6 +757,48 @@ export class ProductionWorkflowControl {
       currentBatch: [...state.currentBatch],
       pendingApprovalRoles: [...state.pendingApprovalRoles],
     };
+  }
+
+  approvalCheckpointVersion(state: ProductionWorkflowStateType): string {
+    return createHash('sha256')
+      .update(
+        JSON.stringify([
+          state.threadId,
+          this.captureApprovalCheckpointIdentity(state),
+        ]),
+      )
+      .digest('hex');
+  }
+
+  async pendingApproval(threadId: string, userId: string, tenantId?: string) {
+    const state = await this.context.state.getOwnedState(
+      threadId,
+      userId,
+      tenantId,
+    );
+    await this.requireActiveProjectForApproval(state);
+    return {
+      runId: state.runId,
+      status: state.status,
+      approvalCheckpoint:
+        state.status === 'pending_approval'
+          ? this.approvalCheckpointVersion(state)
+          : null,
+      pendingApprovalRoles: state.pendingApprovalRoles,
+    };
+  }
+
+  private requireCurrentApprovalCheckpoint(
+    dto: ResumeProductionWorkflowDto,
+    current: ProductionWorkflowStateType,
+  ) {
+    if (
+      dto.approvalCheckpoint &&
+      (current.status !== 'pending_approval' ||
+        dto.approvalCheckpoint !== this.approvalCheckpointVersion(current))
+    ) {
+      throw new ConflictException('待审批批次已更新，请刷新后确认');
+    }
   }
 
   matchesApprovalCheckpoint(
@@ -922,6 +1025,7 @@ export class ProductionWorkflowControl {
     userId: string,
     tenantId?: string,
     reason = '用户取消工作流',
+    expectedRunId?: string,
   ) {
     let state: ProductionWorkflowStateType;
     try {
@@ -941,6 +1045,8 @@ export class ProductionWorkflowControl {
       }
       state = pending;
     }
+    if (expectedRunId && state.runId !== expectedRunId)
+      throw new ConflictException('工作流运行已更新，请刷新后确认');
     if (['completed', 'failed', 'cancelled'].includes(state.status)) {
       return this.context.events.view(threadId, state, userId);
     }

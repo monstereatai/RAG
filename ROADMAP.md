@@ -9,6 +9,7 @@
 - 外部依赖或目标环境尚未验证时，标为待办或阻塞，不作生产就绪结论。
 
 ## 当前状态
+- **企业协作源码提交（2026-11-30）**：纳入 RAG API、员工 Web 和内置 Electron 源码，使用已有六张协作表的迁移。首次暂存桌面导入时，Git 状态输出超过构建进程默认缓冲区，已调整。RAG API TypeScript、定向 Jest 41/41、员工 Web 构建、桌面产物检查 8/8 和暂存区差异检查通过。
 - **共享 Agent Core（I02–I08，2026-11-30，已验收）**：I02–I08 共 35/35，累计 215 / 1,015。在 `apps/rag-api/src/modules/agent-core/` 实现并注册 `AgentCoreModule`，覆盖输入治理与授权/澄清路由、四段预算上下文组装与历史压缩、RAG 检索前后访问控制与权威业务 API 路由、Skills/Tools/MCP 最小权限与副作用防重、Task/Run 分离与历史不覆盖、统一状态机防越界转换，以及复用现有 BullMQ/Outbox 退避策略的幂等队列、租户公平、fencing 租约与 receipt 对账门禁。ESLint、`tsc --noEmit` 与定向 Jest 11 suites / 45 tests 全部通过。见 [验证记录](plan/enterprise-agent-workspace/verification.md#共享-agent-corei02-i08)。
 - **Runtime 适配（2026-11-30，已验收）**：I01 5/5，累计 180 / 1,015。盘点 RAG（`ChatService`/`AgentRunsService`）、Loop（`AgentLoopService`/`RedisProvider`）、Workflow（`ProductionWorkflowService`）、CodingTask（`CodingTaskService`）的启动、状态、取消与恢复入口，定义最小 `RuntimeAdapter` 契约并实现四执行器薄适配与按能力选择/显式降级，复用现有队列且不新增调度框架。`rag-api` `tsc --noEmit`、ESLint 与定向 Jest 5/5 通过。见 [验证记录](plan/enterprise-agent-workspace/verification.md#runtime-适配)。
 - **事件驱动故障响应（2026-11-30，隔离验收通过）**：H25 5/5，累计 175 / 1,015。已验证并发告警只生成一次只读调查和群通知，接管与恢复状态持久化。HTTP 20/20、定向 Jest 22/22、Chromium 与内置 Electron 实测通过，桌面产物检查 8/8。生产 Alertmanager 尚未接入。见 [验证记录](plan/enterprise-agent-workspace/verification.md#告警合同和内部投递)。

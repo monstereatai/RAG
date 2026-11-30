@@ -1,3 +1,4 @@
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProductionWorkflowStateType } from './production-workflow.state';
@@ -36,6 +37,14 @@ export class ProductionWorkflowStateService {
     threadId: string,
     tenantId?: string,
   ): Promise<ProductionWorkflowStateType> {
+    if (dto.collaborationProjectId) {
+      if (!tenantId?.trim() || !this.context.businessProjects)
+        throw new ForbiddenException('需要可用的租户项目权限');
+      await this.context.businessProjects.requireContextProject(
+        { tenantId: tenantId.trim(), userId },
+        dto.collaborationProjectId,
+      );
+    }
     const selectedRoles = normalizeProductionRoles(dto.roles);
     const processType = dto.processType ?? 'sequential';
     const executionBatches = buildProductionExecutionBatches(
@@ -59,6 +68,7 @@ export class ProductionWorkflowStateService {
     return {
       threadId,
       projectId: dto.projectId.trim(),
+      collaborationProjectId: dto.collaborationProjectId,
       userId,
       tenantId: tenantId?.trim() || undefined,
       runId: '',
@@ -90,6 +100,7 @@ export class ProductionWorkflowStateService {
       rerunRoles: [],
       staleRoles: [],
       revisionNumber: 1,
+      followupExecutionId: undefined,
       revisionHistory: [],
       status: 'running',
       approval: null,
@@ -121,12 +132,25 @@ export class ProductionWorkflowStateService {
   async ensureRun(state: ProductionWorkflowStateType): Promise<void> {
     if (!this.context.agentRuns) return;
     const threadId = state.threadId;
-    const existing = await this.context.agentRuns.findLatestByThread(threadId);
+    const existing = await this.context.agentRuns.findLatestByThread(
+      threadId,
+      state.tenantId,
+      state.runId || undefined,
+    );
+    if (state.collaborationProjectId && state.runId && !existing)
+      throw new ForbiddenException('无法访问该项目工作流运行');
+    if (
+      state.collaborationProjectId &&
+      existing &&
+      existing.userId !== state.userId
+    )
+      throw new ForbiddenException('无法访问该项目工作流运行');
     const run =
       existing ??
       (await this.context.agentRuns.start({
         threadId,
         userId: state.userId,
+        tenantId: state.tenantId,
         mode: 'agentic',
         maxSteps: state.maxSteps,
       }));
@@ -163,6 +187,16 @@ export class ProductionWorkflowStateService {
     if (!this.context.agentRuns || !this.context.tasks || !this.context.domainEvents) {
       throw new Error('Workflow transactional start dependencies unavailable');
     }
+    if (state.collaborationProjectId) {
+      if (!state.tenantId || !this.context.businessProjects)
+        throw new ForbiddenException('需要可用的租户项目权限');
+      await this.context.businessProjects.linkAcceptedWorkflow(
+        manager,
+        { tenantId: state.tenantId, userId: state.userId },
+        state.collaborationProjectId,
+        state.threadId,
+      );
+    }
     const run = await this.context.agentRuns.start({
       threadId: state.threadId,
       userId: state.userId,
@@ -178,14 +212,18 @@ export class ProductionWorkflowStateService {
       processType: state.processType,
       runId: run.id,
     }, manager);
-    await this.context.domainEvents.emitInTransaction(manager, {
-      eventType: 'workflow.dispatch.requested',
-      aggregateType: 'production_workflow',
-      aggregateId: state.threadId,
-      tenantId: state.tenantId,
-      idempotencyKey,
-      payload: { job, requestHash },
-    });
+    await this.context.domainEvents.emitInTransaction(
+      manager,
+      {
+        eventType: 'workflow.dispatch.requested',
+        aggregateType: 'production_workflow',
+        aggregateId: state.threadId,
+        tenantId: state.tenantId,
+        idempotencyKey,
+        payload: { job, requestHash },
+      },
+      { rejectExisting: true },
+    );
   }
 
   async ensureIndexedRun(
@@ -557,10 +595,10 @@ export class ProductionWorkflowStateService {
 
   async getOwnedState(threadId: string, userId: string, tenantId?: string) {
     const state = await this.getState(threadId);
-    if (!state?.projectId) throw new Error('workflow not found');
-    if (state.userId !== userId) throw new Error('workflow not found');
+    if (!state?.projectId) throw new NotFoundException('workflow not found');
+    if (state.userId !== userId) throw new NotFoundException('workflow not found');
     if (!this.tenantMatches(state.tenantId, tenantId)) {
-      throw new Error('workflow not found');
+      throw new NotFoundException('workflow not found');
     }
     return state;
   }

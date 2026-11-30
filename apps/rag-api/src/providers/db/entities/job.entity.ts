@@ -29,9 +29,9 @@ export class ScheduledJobEntity {
   @Column({ type: 'varchar', length: 128, nullable: true, default: null })
   name!: string | null;
 
-  /** agent：历史 Supervisor 任务；analysis：运营分析定时任务。 */
+  /** 任务所属调度器：Supervisor、运营分析、项目分析订阅。 */
   @Column({ type: 'varchar', length: 24, default: 'agent' })
-  taskKind!: 'agent' | 'analysis';
+  taskKind!: 'agent' | 'analysis' | 'project_analytics';
 
   /** natural_language 或 markdown。 */
   @Column({ type: 'varchar', length: 24, default: 'natural_language' })

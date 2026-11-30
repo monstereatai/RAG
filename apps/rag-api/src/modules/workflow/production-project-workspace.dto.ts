@@ -1,5 +1,6 @@
 import {
   Equals,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -74,6 +75,10 @@ export class DestroyProductionProjectWorkspaceDto {
 export class PushProductionProjectWorkspaceDto {
   @Equals(true)
   confirmPush!: true;
+
+  @IsOptional()
+  @IsBoolean()
+  includeWorkingChanges?: boolean;
 }
 
 export class RunProductionProjectWorkspaceAgentDto {

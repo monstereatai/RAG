@@ -60,6 +60,7 @@ RAG/
 ├── packages/
 │   ├── rag-cli/         # RAG 命令行工具
 │   └── rag-mcp-server/  # MCP 服务
+├── desktop/             # RAG 桌面客户端，独立 pnpm workspace 见 desktop/README.md
 ├── plan/                # 未来功能计划及目录约定
 ├── infra/
 │   ├── docker/          # Docker 编排
@@ -80,6 +81,8 @@ RAG/
 本地 `.env` 文件仍保留在各应用目录内，不进入 Git。
 
 ## 命名约定
+
+- `apps/rag-api/src/modules/enterprise-collaboration/` 负责企业工作群、业务项目与群消息的接口和权限编排。持久化记录由 `providers/db/entities/enterprise-collaboration.entity.ts` 映射，表结构通过已授权迁移管理。
 
 - **文件**：业务模块用 kebab-case（`document.service.ts`）；类名用 PascalCase（`DocumentService`）
 - **文件规模**：手写业务代码、测试和脚本单文件不超过 1000 行；超限时按职责在现有 feature/page/package 边界内拆分并保留原入口契约。生成代码、锁文件、纯静态数据和迁移文件单独评估，不为凑行数机械拆分。

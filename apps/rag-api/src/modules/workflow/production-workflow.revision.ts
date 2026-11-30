@@ -1,3 +1,4 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { randomUUID } from 'node:crypto';
 import {
@@ -5,12 +6,157 @@ import {
   ProductionWorkflowStateType,
 } from './production-workflow.state';
 import { ResumeProductionWorkflowDto } from './production-workflow.dto';
+import {
+  buildProductionExecutionBatches,
+  dependenciesForProductionRole,
+} from './production-workflow.plan';
+import type { FollowupWorkflowDispatchInput } from './workflow-dispatch-contract';
+
+export function followupCheckpoint(
+  current: ProductionWorkflowStateType,
+  plan: FollowupWorkflowDispatchInput,
+): Partial<ProductionWorkflowStateType> {
+  if (
+    current.runId !== plan.runId ||
+    current.revisionNumber !== plan.baseRevision ||
+    current.status !== 'completed'
+  ) {
+    throw new ConflictException('原工作流已经变化，请重新确认追加计划');
+  }
+  const rerun = plan.executionBatches.flat();
+  const roles = [...rerun, ...plan.reusable.map((item) => item.role)];
+  const expected = buildProductionExecutionBatches(current.selectedRoles)
+    .map((batch) => batch.filter((role) => rerun.includes(role)))
+    .filter((batch) => batch.length > 0);
+  if (
+    new Set(roles).size !== roles.length ||
+    !roles.every((role) => current.selectedRoles.includes(role)) ||
+    rerun.some((role) =>
+      dependenciesForProductionRole(role, current.selectedRoles).some(
+        (parent) => !roles.includes(parent),
+      ),
+    ) ||
+    JSON.stringify(expected) !== JSON.stringify(plan.executionBatches)
+  ) {
+    throw new ConflictException('追加计划的岗位或依赖顺序已变化');
+  }
+  for (const { role, artifactId } of plan.reusable) {
+    const result = current.results[role];
+    if (
+      result?.reviewStatus !== 'approved' ||
+      (result.generatedArtifact?.id ?? null) !== artifactId
+    ) {
+      throw new ConflictException('计划复用的结果已变化');
+    }
+  }
+  return {
+    followupExecutionId: plan.followupId,
+    status: 'running',
+    revisionNumber: current.revisionNumber + 1,
+    supplementalMaterials: plan.brief,
+    executionBatches: plan.executionBatches,
+    batchIndex: 0,
+    currentBatch: [],
+    batchRoleCursor: 0,
+    rolePhase: 'idle',
+    stepCount: 0,
+    stageIndex: plan.reusable.length,
+    completedRoles: plan.reusable.map((item) => item.role),
+    results: Object.fromEntries(
+      current.selectedRoles
+        .filter((role) => !plan.reusable.some((item) => item.role === role))
+        .map((role) => [role, undefined]),
+    ),
+    rerunRoles: [],
+    staleRoles: [],
+    qualityBlockedRoles: [],
+    pendingApprovalRoles: [],
+    approval: null,
+    feedback: '',
+    error: '',
+  };
+}
 
 export class ProductionWorkflowRevision {
   readonly context: ProductionWorkflowContext;
 
   constructor(context: ProductionWorkflowContext) {
     this.context = context;
+  }
+
+  async runFollowup(
+    threadId: string,
+    userId: string,
+    tenantId: string | undefined,
+    plan: FollowupWorkflowDispatchInput,
+    finalAttempt: boolean,
+  ) {
+    let state = await this.context.state.getOwnedState(
+      threadId,
+      userId,
+      tenantId,
+    );
+    try {
+      if (state.followupExecutionId !== plan.followupId) {
+        const seed = followupCheckpoint(state, plan);
+        for (const { role, artifactId } of plan.reusable) {
+          if (!artifactId) continue;
+          if (!tenantId) throw new ConflictException('复用产物缺少租户标识');
+          const { artifact } = await this.context.artifacts.getFileOwned(
+            artifactId,
+            userId,
+            { threadId, tenantId },
+          );
+          if (
+            artifact.kind !== 'markdown' ||
+            artifact.metadata?.reviewStatus !== 'approved' ||
+            artifact.metadata?.revision !== state.results[role]?.revision
+          ) {
+            throw new ConflictException('计划复用的产物已失效');
+          }
+        }
+        await this.context.app.updateState(
+          this.context.events.config(threadId),
+          seed,
+        );
+        state = await this.context.state.getOwnedState(
+          threadId,
+          userId,
+          tenantId,
+        );
+      }
+      if (state.status === 'running') {
+        if (state.stepCount === 0) {
+          await this.context.agentRuns?.finish(state.runId, {
+            status: 'running',
+            requiresApproval: false,
+          });
+        }
+        state = await this.context.state.runUntilSettled(threadId, state);
+      }
+      const result = this.context.events.view(threadId, state, userId);
+      await this.context.events.emitWorkflowState(state);
+      await this.context.events.saveWorkflowIndex(result);
+    } catch (error) {
+      if (finalAttempt) {
+        const latest = await this.context.state.getOwnedState(
+          threadId,
+          userId,
+          tenantId,
+        );
+        if (
+          latest.followupExecutionId === plan.followupId &&
+          latest.status === 'running'
+        ) {
+          await this.context.state.markScheduledFailure(
+            threadId,
+            userId,
+            error,
+          );
+        }
+      }
+      throw error;
+    }
   }
   async rejectForRevision(
     threadId: string,
@@ -114,7 +260,8 @@ export class ProductionWorkflowRevision {
     userId: string,
   ) {
     const feedback = dto.feedback?.trim() ?? '';
-    if (!feedback) throw new Error('rejection feedback is required');
+    if (!feedback)
+      throw new BadRequestException('rejection feedback is required');
     const continuingRejection = current.approval === 'rejected';
     if (continuingRejection && feedback !== current.feedback) {
       throw new Error('rejection feedback must match the pending decision');

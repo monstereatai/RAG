@@ -356,3 +356,150 @@ export async function getProfile(): Promise<UserInfo> {
   const res = await api.get<ApiResponse<UserInfo>>('/auth/profile');
   return res.data.data;
 }
+
+export async function requestCollaboration<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    data?: unknown;
+    params?: Record<string, string | number>;
+    signal?: AbortSignal;
+  } = {},
+): Promise<T> {
+  try {
+    const response = await api.request<ApiResponse<T>>({
+      url: `/collaboration/${path}`,
+      ...options,
+    });
+    return response.data.data;
+  } catch (error) {
+    if (axios.isAxiosError<{ message?: unknown }>(error)) {
+      const message = error.response?.data?.message;
+      if (typeof message === 'string') throw new Error(message);
+    }
+    throw error;
+  }
+}
+
+export async function downloadCollaborationFile(
+  path: string,
+  signal: AbortSignal,
+  params?: Record<string, string | number>,
+): Promise<void> {
+  const response = await api.get<Blob>(`/collaboration/${path}/download`, {
+    responseType: 'blob', signal, params,
+  }).catch(async (error: unknown) => {
+    if (axios.isAxiosError<Blob>(error) && error.response?.data instanceof Blob &&
+        error.response.data.type.includes('application/json')) {
+      const text = await error.response.data.text();
+      let message: unknown;
+      try { message = (JSON.parse(text) as { message?: unknown })?.message; } catch { /* Preserve the HTTP error. */ }
+      if (typeof message === 'string') throw new Error(message);
+    }
+    throw error;
+  });
+  signal.throwIfAborted();
+  const filename = /filename\*=UTF-8''([^;]+)/i.exec(String(response.headers['content-disposition']))?.[1];
+  const name = filename ? decodeURIComponent(filename) : 'artifact';
+  const url = URL.createObjectURL(response.data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function startProjectWorkflow(
+  input: { collaborationProjectId: string; projectId: string; brief: string; requestId: string },
+): Promise<{ threadId: string; runId: string }> {
+  try {
+    const response = await api.post<ApiResponse<{ threadId: string; runId: string }>>('/workflows/production', input);
+    return response.data.data;
+  } catch (error) {
+    if (axios.isAxiosError<{ message?: unknown }>(error) && typeof error.response?.data?.message === 'string') {
+      throw new Error(error.response.data.message);
+    }
+    throw error;
+  }
+}
+
+export interface WorkflowApprovalCheckpoint {
+  runId: string;
+  status: string;
+  approvalCheckpoint: string | null;
+  pendingApprovalRoles: string[];
+}
+
+export async function getWorkflowApproval(threadId: string, signal?: AbortSignal): Promise<WorkflowApprovalCheckpoint> {
+  try {
+    const response = await api.get<ApiResponse<WorkflowApprovalCheckpoint>>(
+      `/workflows/production/${encodeURIComponent(threadId)}/approval`, { signal },
+    );
+    return response.data.data;
+  } catch (error) {
+    if (axios.isAxiosError<{ message?: unknown }>(error) && typeof error.response?.data?.message === 'string')
+      throw new Error(error.response.data.message);
+    throw error;
+  }
+}
+
+export async function submitWorkflowAction(
+  threadId: string,
+  input: { approval: 'approved' | 'rejected'; approvalCheckpoint: string; feedback?: string } | { expectedRunId: string },
+): Promise<void> {
+  const action = 'approval' in input ? 'resume' : 'cancel';
+  try {
+    await api.post(`/workflows/production/${encodeURIComponent(threadId)}/${action}`, input);
+  } catch (error) {
+    if (axios.isAxiosError<{ message?: unknown }>(error) && typeof error.response?.data?.message === 'string')
+      throw new Error(error.response.data.message);
+    throw error;
+  }
+}
+
+export function followGroupMessages<T>(
+  path: string,
+  after: string,
+  onPage: (page: T) => void,
+  onOpen: () => void,
+  onDisconnect: (mayReconnect: boolean) => void,
+): () => void {
+  let closed = false;
+  let events: EventSource | undefined;
+  const stop = () => {
+    closed = true;
+    events?.close();
+  };
+  void issueStreamTicket().then((ticket) => {
+    if (closed) return;
+    const query = new URLSearchParams({ after, ticket });
+    events = new EventSource(`${API_BASE_URL}/collaboration/${path}/messages/stream?${query}`);
+    events.onopen = onOpen;
+    const disconnect = () => {
+      if (closed) return;
+      stop();
+      onDisconnect(true);
+    };
+    events.onerror = disconnect;
+    events.addEventListener('closed', () => {
+      if (closed) return;
+      stop();
+      onDisconnect(false);
+    });
+    events.addEventListener('messages', (event: MessageEvent<string>) => {
+      if (closed) return;
+      try {
+        onPage(JSON.parse(event.data) as T);
+      } catch {
+        disconnect();
+      }
+    });
+  }).catch((error: unknown) => {
+    if (closed) return;
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    onDisconnect(status === undefined || status === 429 || status >= 500);
+  });
+  return stop;
+}

@@ -7,7 +7,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, Repository, type EntityManager } from 'typeorm';
 import { ObjectStorageProvider } from '../../providers/object-storage/object-storage.provider';
 import { ArtifactAccessLogEntity } from '../../providers/db/entities/artifact-access-log.entity';
 import {
@@ -52,11 +52,12 @@ export class ArtifactsService implements OnModuleInit {
    * 先创建 queued（排队）记录，再由队列异步生成文件；调用方可立即获得稳定的 artifactId
    * 用于状态轮询和后续审批，避免 HTTP 请求等待模型或文件生成完成。
    */
-  async create(dto: CreateArtifactDto) {
+  async create(dto: CreateArtifactDto & { tenantId?: string }) {
     const id = randomUUID();
     const extension = this.extensionFor(dto.kind);
     const artifact = this.artifacts.create({
       id,
+      tenantId: dto.tenantId ?? null,
       ownerUserId: dto.ownerUserId,
       threadId: dto.threadId ?? null,
       title: dto.title.trim(),
@@ -89,21 +90,26 @@ export class ArtifactsService implements OnModuleInit {
    * Persist an already generated production-workflow artifact as a ready version.
    * The table's kind column is varchar, so this does not require a DB migration.
    */
-  async createStudioVersion(input: {
-    ownerUserId: string;
-    tenantId?: string;
-    threadId: string;
-    title: string;
-    kind: 'json' | 'code';
-    filename: string;
-    sourceText: string;
-    body: Buffer;
-    contentType: string;
-    metadata: Record<string, unknown>;
-  }) {
+  async createStudioVersion(
+    input: {
+      ownerUserId: string;
+      tenantId?: string;
+      threadId: string;
+      title: string;
+      kind: 'json' | 'code';
+      filename: string;
+      sourceText: string;
+      body: Buffer;
+      contentType: string;
+      metadata: Record<string, unknown>;
+    },
+    manager?: EntityManager,
+  ) {
+    const versions =
+      manager?.getRepository(GeneratedArtifactEntity) ?? this.artifacts;
     const id = randomUUID();
     const filename = this.safeFilename(input.filename);
-    const artifact = this.artifacts.create({
+    const artifact = versions.create({
       id,
       tenantId: input.tenantId ?? null,
       ownerUserId: input.ownerUserId,
@@ -121,7 +127,7 @@ export class ArtifactsService implements OnModuleInit {
       metadata: JSON.stringify({ studio: 'production', ...input.metadata }),
       errorMessage: null,
     });
-    await this.artifacts.save(artifact);
+    await versions.save(artifact);
     try {
       const stored = await this.storage.putObject({
         key: `artifacts/${input.ownerUserId}/${id}/${filename}`,
@@ -133,7 +139,7 @@ export class ArtifactsService implements OnModuleInit {
       artifact.contentType = input.contentType;
       artifact.size = input.body.length;
       artifact.status = 'ready';
-      await this.artifacts.save(artifact);
+      await versions.save(artifact);
       return this.toView(artifact);
     } catch (error) {
       artifact.status = 'failed';
@@ -141,16 +147,44 @@ export class ArtifactsService implements OnModuleInit {
         error instanceof Error
           ? error.message
           : 'Studio artifact storage failed.';
-      await this.artifacts.save(artifact);
+      await versions.save(artifact);
       throw error;
     }
   }
 
-  async listStudioVersions(ownerUserId: string, threadId: string) {
-    const items = await this.artifacts.find({
-      where: { ownerUserId, threadId },
-      order: { createdAt: 'DESC' },
-      take: 100,
+  async listStudioVersions(
+    ownerUserId: string,
+    threadId: string,
+    scope?: { tenantId: string; manager: EntityManager },
+  ) {
+    const versions =
+      scope?.manager.getRepository(GeneratedArtifactEntity) ?? this.artifacts;
+    const items = await versions.find({
+      where: {
+        ownerUserId,
+        threadId,
+        ...(scope ? { tenantId: scope.tenantId } : {}),
+      },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      ...(scope
+        ? {
+            select: [
+              'id',
+              'ownerUserId',
+              'threadId',
+              'title',
+              'kind',
+              'status',
+              'filename',
+              'contentType',
+              'size',
+              'metadata',
+              'errorMessage',
+              'createdAt',
+              'updatedAt',
+            ] as const,
+          }
+        : { take: 100 }),
     });
     return items
       .filter(
@@ -159,9 +193,21 @@ export class ArtifactsService implements OnModuleInit {
       .map((item) => this.toView(item));
   }
 
-  async getStudioVersion(id: string, ownerUserId: string, threadId: string) {
-    const artifact = await this.artifacts.findOne({
-      where: { id, ownerUserId, threadId },
+  async getStudioVersion(
+    id: string,
+    ownerUserId: string,
+    threadId: string,
+    scope?: { tenantId: string; manager: EntityManager },
+  ) {
+    const versions =
+      scope?.manager.getRepository(GeneratedArtifactEntity) ?? this.artifacts;
+    const artifact = await versions.findOne({
+      where: {
+        id,
+        ownerUserId,
+        threadId,
+        ...(scope ? { tenantId: scope.tenantId } : {}),
+      },
     });
     if (
       this.parseMetadata(artifact?.metadata ?? null)?.studio !== 'production'
@@ -175,8 +221,14 @@ export class ArtifactsService implements OnModuleInit {
     id: string,
     ownerUserId: string,
     threadId: string,
+    scope?: { tenantId: string; manager: EntityManager },
   ) {
-    const artifact = await this.getStudioVersion(id, ownerUserId, threadId);
+    const artifact = await this.getStudioVersion(
+      id,
+      ownerUserId,
+      threadId,
+      ...(scope ? ([scope] as const) : []),
+    );
     return this.readReadyFile(artifact);
   }
 
@@ -290,8 +342,15 @@ export class ArtifactsService implements OnModuleInit {
     return this.toView(await this.getOwned(id, ownerUserId));
   }
 
-  async getFileOwned(id: string, ownerUserId: string) {
-    const artifact = await this.getOwned(id, ownerUserId);
+  async getFileOwned(
+    id: string,
+    ownerUserId: string,
+    scope?: { tenantId: string; threadId: string },
+  ) {
+    const artifact = scope
+      ? await this.artifacts.findOne({ where: { id, ownerUserId, ...scope } })
+      : await this.getOwned(id, ownerUserId);
+    if (!artifact) throw new NotFoundException('Artifact not found.');
     return this.readReadyFile(artifact);
   }
 

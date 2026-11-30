@@ -18,6 +18,7 @@ import { ProductionWorkflowService } from './production-workflow.service';
 import { ProductionWorkflowQueueService } from './production-workflow-queue.service';
 import { GraphService } from '../graph/graph.service';
 import {
+  CancelProductionWorkflowDto,
   ResumeProductionWorkflowDto,
   ReviseProductionWorkflowDto,
   StartProductionWorkflowDto,
@@ -159,6 +160,33 @@ export class WorkflowController {
       body,
       user.userId,
       user.tenantId,
+    );
+  }
+
+  @Get('production/:threadId/approval')
+  pendingApproval(
+    @Param('threadId') threadId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.productionWorkflow.pendingApproval(
+      threadId,
+      user.userId,
+      user.tenantId,
+    );
+  }
+
+  @Post('production/:threadId/cancel')
+  cancelProduction(
+    @Param('threadId') threadId: string,
+    @Body() body: CancelProductionWorkflowDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.productionWorkflow.cancel(
+      threadId,
+      user.userId,
+      user.tenantId,
+      body?.reason,
+      body?.expectedRunId,
     );
   }
 

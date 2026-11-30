@@ -188,10 +188,11 @@ export class ProductionWorkflowRoleSupport {
             // 岗位交付物只写入受权限保护的内部 Artifact；它是否继续流转由后续岗位审批门禁决定。
             approvalPolicy: 'auto',
             sideEffect: true,
-            idempotencyKey: `workflow-artifact:${state.threadId}:${result.role}:${this.contentHash(sourceText)}`,
+            idempotencyKey: `workflow-artifact:${state.threadId}:${result.role}:${state.followupExecutionId ? `${state.revisionNumber}:` : ''}${this.contentHash(sourceText)}`,
             execute: () =>
               this.context.artifacts.create({
                 ownerUserId: state.userId,
+                ...(state.tenantId ? { tenantId: state.tenantId } : {}),
                 threadId: state.threadId,
                 title: `${state.projectId}-${result.role}-交付物`,
                 kind: 'markdown',
@@ -206,6 +207,7 @@ export class ProductionWorkflowRoleSupport {
               () =>
                 this.context.artifacts.create({
                   ownerUserId: state.userId,
+                  ...(state.tenantId ? { tenantId: state.tenantId } : {}),
                   threadId: state.threadId,
                   title: `${state.projectId}-${result.role}-交付物`,
                   kind: 'markdown',

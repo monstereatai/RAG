@@ -41,6 +41,7 @@ export interface ProductionTestAgentReport {
   checks: Array<{
     name: 'lint' | 'test' | 'build';
     status: 'passed' | 'failed' | 'not_applicable' | 'not_run';
+    command?: string | null;
     exitCode: number | null;
     summary: string;
     outputTruncated: boolean;
@@ -331,6 +332,7 @@ export class ProductionTestAgentService {
   private limitVerification(value: WorkspaceVerification): WorkspaceVerification {
     return {
       checkedAt: value.checkedAt,
+      source: value.source,
       diff: {
         added: value.diff.added.slice(0, 100),
         modified: value.diff.modified.slice(0, 100),
@@ -365,6 +367,7 @@ export class ProductionTestAgentService {
       return {
         name,
         status: check.status,
+        command: check.command === `npm run ${name}` ? check.command : null,
         exitCode: check.exitCode,
         summary: [check.reason, check.output]
           .filter(Boolean)

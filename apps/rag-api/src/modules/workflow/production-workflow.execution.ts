@@ -411,6 +411,20 @@ export class ProductionWorkflowExecution {
     return result;
   }
 
+  private async loadProjectContext(
+    state: ProductionWorkflowStateType,
+    projectId: string,
+  ) {
+    if (!state.tenantId || !this.context.businessProjects)
+      throw new Error('项目上下文不可访问');
+    const { items } = await this.context.businessProjects.buildProjectContext(
+      { tenantId: state.tenantId, userId: state.userId },
+      projectId,
+      { query: state.brief.slice(0, 500), maxChars: 1600, maxItems: 5 },
+    );
+    return items;
+  }
+
   async prepareRoleInput(
     role: ProductionRole,
     state: ProductionWorkflowStateType,
@@ -422,6 +436,10 @@ export class ProductionWorkflowExecution {
       { role: 'user'; content: string },
     ];
   }> {
+    this.context.state.assertLeaseOwned(state.threadId);
+    const projectContext = state.collaborationProjectId
+      ? await this.loadProjectContext(state, state.collaborationProjectId)
+      : undefined;
     this.context.state.assertLeaseOwned(state.threadId);
     await this.context.events.emitRuntimeEvent(state, 'role.started', role, {
       role,
@@ -498,6 +516,7 @@ export class ProductionWorkflowExecution {
       toolResult.evidence,
       this.context.llmProvider,
       this.context.configService,
+      projectContext,
     );
     toolResult.evidence = budgetedInput.evidence;
     if (

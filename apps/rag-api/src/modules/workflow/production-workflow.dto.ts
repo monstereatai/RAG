@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -30,6 +31,10 @@ export class StartProductionWorkflowDto {
   @MinLength(1)
   @MaxLength(128)
   projectId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  collaborationProjectId?: string;
 
   @IsString()
   @MinLength(10)
@@ -75,9 +80,24 @@ export class StartProductionWorkflowDto {
   pluginKeys?: string[];
 }
 
+export class CancelProductionWorkflowDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+
+  @IsOptional()
+  @IsUUID()
+  expectedRunId?: string;
+}
+
 export class ResumeProductionWorkflowDto {
   @IsIn(['approved', 'rejected'])
   approval!: 'approved' | 'rejected';
+
+  @IsOptional()
+  @Matches(/^[0-9a-f]{64}$/)
+  approvalCheckpoint?: string;
 
   @IsOptional()
   @IsString()

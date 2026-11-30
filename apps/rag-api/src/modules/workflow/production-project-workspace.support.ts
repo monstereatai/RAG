@@ -9,6 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import JSZip from 'jszip';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { URL } from 'node:url';
 import { ArtifactsService } from '../artifacts/artifacts.service';
 import { RedisProvider } from '../../providers/redis/redis.provider';
@@ -41,6 +42,13 @@ interface WorkspaceTaskLeaseContext {
   lost: boolean;
   abortController: AbortController;
 }
+
+const ZIP_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, value) => {
+  for (let bit = 0; bit < 8; bit++) {
+    value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+  }
+  return value;
+});
 
 export class WorkspaceTaskLeaseLostError extends Error {
   constructor() {
@@ -78,6 +86,7 @@ export abstract class ProductionProjectWorkspaceSupport {
     this.assertRedis();
     const leaseKey = `${workspaceKey}:task-execution-lease`;
     const token = randomUUID();
+    const deadline = Date.now() + WORKSPACE_LOCK_WAIT_MS;
     while (
       !(await this.redis.setIfAbsentRequired(
         leaseKey,
@@ -85,6 +94,11 @@ export abstract class ProductionProjectWorkspaceSupport {
         WORKSPACE_TASK_LEASE_TTL_SECONDS,
       ))
     ) {
+      if (Date.now() >= deadline) {
+        throw new ConflictException(
+          'A workspace operation is already in progress. Retry shortly.',
+        );
+      }
       await this.wait(WORKSPACE_LOCK_RETRY_MS);
     }
 
@@ -189,7 +203,7 @@ export abstract class ProductionProjectWorkspaceSupport {
   protected async unpackSeedZip(body: Buffer) {
     let zip: JSZip;
     try {
-      zip = await JSZip.loadAsync(body, { checkCRC32: true });
+      zip = await JSZip.loadAsync(body);
     } catch {
       throw new BadRequestException('Artifact is not a valid ZIP archive.');
     }
@@ -214,11 +228,16 @@ export abstract class ProductionProjectWorkspaceSupport {
         throw new BadRequestException('Code ZIP contains duplicate paths.');
       }
       paths.add(relativePath);
-      const uncompressedSize = (
+      const entryData = (
         entry as JSZip.JSZipObject & {
-          _data?: { uncompressedSize?: number };
+          _data?: { uncompressedSize: number; crc32: number } | Promise<string>;
         }
-      )._data?.uncompressedSize;
+      )._data;
+      // JSZip normalizes empty members to a promised empty string.
+      const { uncompressedSize, crc32: expectedCrc } =
+        entryData && 'uncompressedSize' in entryData
+          ? entryData
+          : { uncompressedSize: 0, crc32: 0 };
       if (
         typeof uncompressedSize !== 'number' ||
         uncompressedSize > MAX_SINGLE_FILE_BYTES
@@ -231,13 +250,41 @@ export abstract class ProductionProjectWorkspaceSupport {
           'Code ZIP exceeds the uncompressed size limit.',
         );
       }
-      const data = await entry.async('uint8array');
-      if (data.length !== uncompressedSize) {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      let crc = 0xffffffff;
+      try {
+        const stream = new Readable().wrap(entry.nodeStream());
+        for await (const chunk of stream as AsyncIterable<Buffer>) {
+          bytes += chunk.length;
+          if (bytes > uncompressedSize) {
+            throw new BadRequestException(
+              'Code ZIP contains an invalid file entry.',
+            );
+          }
+          for (const value of chunk) {
+            crc = ZIP_CRC_TABLE[(crc ^ value) & 0xff] ^ (crc >>> 8);
+          }
+          chunks.push(chunk);
+        }
+      } catch {
         throw new BadRequestException(
           'Code ZIP contains an invalid file entry.',
         );
       }
-      output.push({ path: `${WORKSPACE_ROOT}/${relativePath}`, data });
+      if (
+        bytes !== uncompressedSize ||
+        typeof expectedCrc !== 'number' ||
+        (crc ^ 0xffffffff) >>> 0 !== expectedCrc >>> 0
+      ) {
+        throw new BadRequestException(
+          'Code ZIP contains an invalid file entry.',
+        );
+      }
+      output.push({
+        path: `${WORKSPACE_ROOT}/${relativePath}`,
+        data: Buffer.concat(chunks, bytes),
+      });
     }
     return output;
   }
@@ -416,7 +463,6 @@ export abstract class ProductionProjectWorkspaceSupport {
   ): Record<string, string> {
     const allowed = [
       'content-type',
-      'cache-control',
       'etag',
       'last-modified',
       'content-language',
@@ -424,6 +470,7 @@ export abstract class ProductionProjectWorkspaceSupport {
     ];
     const result: Record<string, string> = {
       'content-length': String(bodyLength),
+      'cache-control': 'private, no-store',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'content-security-policy':

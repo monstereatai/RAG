@@ -1,3 +1,4 @@
+import { BusinessProjectsService } from '../enterprise-collaboration/business-projects.service';
 import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LlmProvider } from '../../providers/llm/llm.provider';
@@ -50,6 +51,7 @@ export class ProductionWorkflowService implements OnModuleInit {
     @Optional()
     workflowQueue?: ProductionWorkflowQueueService,
     @Optional() configService?: ConfigService,
+    @Optional() businessProjects?: BusinessProjectsService,
   ) {
     this.context = composeProductionWorkflow({
       llmProvider,
@@ -69,6 +71,7 @@ export class ProductionWorkflowService implements OnModuleInit {
       dingTalk,
       workflowQueue,
       configService,
+      businessProjects,
     });
   }
 
@@ -108,6 +111,12 @@ export class ProductionWorkflowService implements OnModuleInit {
 
   cancel(...args: Parameters<ProductionWorkflowContext['control']['cancel']>) {
     return this.context.control.cancel(...args);
+  }
+
+  pendingApproval(
+    ...args: Parameters<ProductionWorkflowContext['control']['pendingApproval']>
+  ) {
+    return this.context.control.pendingApproval(...args);
   }
 
   status(...args: Parameters<ProductionWorkflowContext['query']['status']>) {

@@ -1,0 +1,64 @@
+import { Module } from '@nestjs/common';
+import { AnalyticsSubscriptionsController } from './analytics-subscriptions.controller';
+import { AnalyticsSubscriptionsService } from './analytics-subscriptions.service';
+import { AnalyticsAgentController } from './analytics-agent.controller';
+import { AnalyticsAgentService } from './analytics-agent.service';
+import { AnalyticsText2SqlClient } from './analytics-text2sql.client';
+import { OperationsAgentController } from './operations-agent.controller';
+import { OperationsAgentService } from './operations-agent.service';
+import { OperationsRunbooksController } from './operations-runbooks.controller';
+import { OperationsRunbooksService } from './operations-runbooks.service';
+import { OperationsRecoveryService } from './operations-recovery.service';
+import { OperationsIncidentsController } from './operations-incidents.controller';
+import { OperationsIncidentsService } from './operations-incidents.service';
+import { LlmModule } from '../../providers/llm/llm.module';
+import { DomainEventsModule } from '../domain-events/domain-events.module';
+import { SkillsModule } from '../skills/skills.module';
+import { IamModule } from '../iam/iam.module';
+import { ArtifactsModule } from '../artifacts/artifacts.module';
+import { EcommerceAgentController } from './ecommerce-agent.controller';
+import { EcommerceAgentService } from './ecommerce-agent.service';
+import { BusinessProjectsService } from './business-projects.service';
+import { CollaborationAccessService } from './collaboration-access.service';
+import { CollaborationGroupsService } from './collaboration-groups.service';
+import {
+  BusinessProjectsController,
+  CollaborationDirectoryController,
+  CollaborationGroupsController,
+} from './enterprise-collaboration.controller';
+
+@Module({
+  imports: [
+    DomainEventsModule,
+    IamModule,
+    ArtifactsModule,
+    LlmModule,
+    SkillsModule,
+  ],
+  controllers: [
+    AnalyticsSubscriptionsController,
+    AnalyticsAgentController,
+    OperationsAgentController,
+    OperationsRunbooksController,
+    OperationsIncidentsController,
+    EcommerceAgentController,
+    CollaborationGroupsController,
+    BusinessProjectsController,
+    CollaborationDirectoryController,
+  ],
+  exports: [BusinessProjectsService, CollaborationAccessService],
+  providers: [
+    AnalyticsSubscriptionsService,
+    AnalyticsAgentService,
+    AnalyticsText2SqlClient,
+    OperationsAgentService,
+    OperationsRunbooksService,
+    OperationsRecoveryService,
+    OperationsIncidentsService,
+    EcommerceAgentService,
+    CollaborationAccessService,
+    CollaborationGroupsService,
+    BusinessProjectsService,
+  ],
+})
+export class EnterpriseCollaborationModule {}

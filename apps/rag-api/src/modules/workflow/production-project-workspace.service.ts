@@ -36,6 +36,7 @@ import {
   type SandboxCommandOutput,
   type PreviewTicketRecord,
   type WorkspaceRecord,
+  type WorkspaceDeliveryVerification,
   type WorkspaceVerificationResult,
 } from './production-project-workspace.shared';
 import {
@@ -83,6 +84,24 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     } catch {
       return this.toStatus(record, false);
     }
+  }
+
+  async resumeWorkspace(
+    threadId: string,
+    userId: string,
+    tenantId?: string,
+  ): Promise<WorkspaceStatus> {
+    this.assertIdentity(threadId, userId);
+    return this.withWorkspaceTaskLease(threadId, userId, tenantId, async () => {
+      await this.workflow.codingContext(threadId, userId, tenantId);
+      const { record, sandbox } = await this.getActiveWorkspace(threadId, userId, tenantId);
+      try {
+        await this.assertWorkspaceTaskLease();
+        return this.toStatus(record);
+      } finally {
+        await sandbox.close();
+      }
+    });
   }
 
   async startWorkspace(
@@ -312,6 +331,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     userId: string,
     tenantId: string | undefined,
     confirmPush: boolean,
+    includeWorkingChanges = false,
   ): Promise<{
     provider: ProductionGitProvider;
     repository: string;
@@ -327,7 +347,13 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     }
     if (!this.hasWorkspaceTaskLease(threadId, userId, tenantId)) {
       return this.withWorkspaceTaskLease(threadId, userId, tenantId, () =>
-        this.pushWorkspaceBranch(threadId, userId, tenantId, confirmPush),
+        this.pushWorkspaceBranch(
+          threadId,
+          userId,
+          tenantId,
+          confirmPush,
+          includeWorkingChanges,
+        ),
       );
     }
     await this.assertWorkspaceTaskLease();
@@ -336,129 +362,190 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       userId,
       tenantId,
     );
-    const repository = record.repository;
-    if (!repository) {
-      await sandbox.close();
-      throw new BadRequestException(
-        'The current workspace is not connected to a Git repository.',
-      );
-    }
     try {
+      const repository = record.repository;
+      if (!repository) {
+        throw new BadRequestException(
+          'The current workspace is not connected to a Git repository.',
+        );
+      }
+      if (
+        repository.branch !== this.workspaceBranch(threadId) ||
+        repository.branch === repository.defaultBranch
+      ) {
+        throw new ConflictException(
+          'Only the assigned workspace branch can be pushed.',
+        );
+      }
+      const runGit = async (
+        command: string,
+        envs: Record<string, string> = {},
+      ) => {
+        await this.assertWorkspaceTaskLease();
+        const result = (await sandbox.commands.run(command, {
+          workingDirectory: WORKSPACE_ROOT,
+          timeoutSeconds: 180,
+          envs,
+        })) as SandboxCommandOutput;
+        await this.assertWorkspaceTaskLease();
+        return result;
+      };
+      const stdout = (result: SandboxCommandOutput) =>
+        (result.logs?.stdout ?? []).map((line) => line.text ?? '').join('');
       const expectedRemote = this.shellQuote(repository.cloneUrl);
-      const prepareCommand = [
-        "git -c core.hooksPath=/dev/null reset --quiet HEAD -- ':(glob)**/.env' ':(glob)**/.env.*' ':(glob)**/.npmrc' ':(glob)**/*.pem' ':(glob)**/*.key' ':(glob)**/*.p12'",
-        "git -c core.hooksPath=/dev/null add -A -- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.npmrc' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key' ':(exclude,glob)**/*.p12'",
-        "if ! git -c core.hooksPath=/dev/null diff --cached --quiet; then git -c core.hooksPath=/dev/null -c user.name='Agent Ops' -c user.email='agent-ops@localhost' commit -m 'Agent Ops workflow update'; fi",
-        "git rev-parse HEAD",
-        "git rev-parse --short HEAD",
-        "git status --porcelain --untracked-files=all -- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.npmrc' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key' ':(exclude,glob)**/*.p12'",
+      const branchRef = `refs/heads/${repository.branch}`;
+      const defaultBranchRef = `refs/heads/${repository.defaultBranch}`;
+      const git = 'git -c core.hooksPath=/dev/null -c core.fsmonitor=false';
+      const workingPaths =
+        "-- . ':(exclude,glob)**/node_modules/**' ':(exclude,glob)**/.env' ':(exclude,glob)**/.env.*' ':(exclude,glob)**/.npmrc' ':(exclude,glob)**/*.pem' ':(exclude,glob)**/*.key' ':(exclude,glob)**/*.p12'";
+      const workingStatus = `${git} status --porcelain=v1 --untracked-files=all ${workingPaths}`;
+      const cleanIndex = `${git} diff --cached --quiet HEAD || exit 42`;
+      const inspectBranch = [
+        `test "$(git symbolic-ref -q HEAD)" = ${this.shellQuote(branchRef)}`,
         `test "$(git config --get-all remote.origin.url)" = ${expectedRemote}`,
         `test "$(git remote get-url --push --all origin)" = ${expectedRemote}`,
         'test -z "$(git config --get-all remote.origin.pushurl || true)"',
         'test "$(git config --bool --get remote.origin.mirror || true)" != true',
-        `test -z "$(git config --get-regexp '^url\\..*\\.insteadof$' || true)"`,
-        `test -z "$(git config --get-regexp '^url\\..*\\.pushinsteadof$' || true)"`,
-      ].join(' && ');
-      const prepare = (await sandbox.commands.run(prepareCommand, {
-        workingDirectory: WORKSPACE_ROOT,
-        timeoutSeconds: 180,
-        envs: {},
-      })) as SandboxCommandOutput;
-      await this.assertWorkspaceTaskLease();
-      if (prepare.exitCode !== 0) {
-        throw new BadRequestException(
-          'Workspace Git remote configuration changed or the branch could not be committed.',
+        'test -z "$(git config --get-regexp \'^url\\..*\\.(insteadof|pushinsteadof)$\' || true)"',
+        ...[
+          'MERGE_HEAD',
+          'CHERRY_PICK_HEAD',
+          'REVERT_HEAD',
+          'rebase-merge',
+          'rebase-apply',
+        ].map((name) => `test ! -e "$(git rev-parse --git-path ${name})"`),
+      ];
+      const inspected = await runGit(
+        [
+          ...inspectBranch,
+          `(${cleanIndex})`,
+          'git rev-parse --verify HEAD',
+          'git rev-parse --short HEAD',
+          workingStatus,
+        ].join(' && '),
+      );
+      if (inspected.exitCode === 42) {
+        throw new ConflictException(
+          'The Git index already has staged changes. Commit them separately before pushing.',
         );
       }
-      const preparedOutput = (prepare.logs?.stdout ?? [])
-        .map((line) => line.text ?? '')
-        .join('');
-      const [head, shortHead, ...statusLines] = preparedOutput
+      if (inspected.exitCode !== 0) {
+        throw new ConflictException(
+          'The workspace branch, remote configuration, or Git operation has changed.',
+        );
+      }
+      const [head, shortHead, ...statusLines] = stdout(inspected)
         .trimEnd()
         .split(/\r?\n/);
       if (
-        !head ||
-        !shortHead ||
         !/^[a-f0-9]{40,64}$/i.test(head) ||
         !/^[a-f0-9]{7,40}$/i.test(shortHead)
       ) {
         throw new BadGatewayException(
-          `${repository.provider} workspace did not return a valid commit identifier.`,
+          'Workspace did not return a valid Git commit identifier.',
         );
       }
-      const hasPendingChanges = statusLines.some((line) => line.trim().length > 0);
-      const branchRef = `refs/heads/${repository.branch}`;
-      const defaultBranchRef = `refs/heads/${repository.defaultBranch}`;
-      const remoteState = (await sandbox.commands.run(
-        `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= ls-remote --heads ${expectedRemote} ${this.shellQuote(branchRef)} ${this.shellQuote(defaultBranchRef)}`,
-        {
-          workingDirectory: WORKSPACE_ROOT,
-          timeoutSeconds: 180,
-          envs: this.gitProviders.cloneEnvironment(repository),
-        },
-      )) as SandboxCommandOutput;
-      await this.assertWorkspaceTaskLease();
-      if (remoteState.exitCode !== 0) {
+      const hasWorkingChanges = statusLines.some(
+        (line) => line.trim().length > 0,
+      );
+      if (hasWorkingChanges && includeWorkingChanges !== true) {
+        throw new ConflictException(
+          'Confirm committing the unstaged workspace changes before pushing.',
+        );
+      }
+      const credentials = this.gitProviders.cloneEnvironment(repository);
+      const remote = await runGit(
+        `${git} -c credential.helper= ls-remote --heads ${expectedRemote} ${this.shellQuote(branchRef)} ${this.shellQuote(defaultBranchRef)}`,
+        credentials,
+      );
+      if (remote.exitCode !== 0) {
         throw new BadGatewayException(
           `${repository.provider} could not inspect the workspace branch.`,
         );
       }
-      const remoteRefs = new Map<string, string>(
-        (remoteState.logs?.stdout ?? [])
-          .map((line) => (line.text ?? '').trim().split(/\s+/))
-          .filter((parts) => parts.length === 2)
-          .map(([sha, ref]) => [ref, sha] as const),
+      const refs = new Map<string, string>(
+        stdout(remote)
+          .split(/\r?\n/)
+          .map((line) => line.trim().split(/\s+/))
+          .filter(([sha, ref]) => /^[a-f0-9]{40,64}$/i.test(sha) && !!ref)
+          .map(([sha, ref]) => [ref, sha]),
       );
-      const remoteBranch = remoteRefs.get(branchRef);
-      const remoteDefaultBranch = remoteRefs.get(defaultBranchRef);
-      if (
-        !hasPendingChanges &&
-        (remoteBranch === head || (!remoteBranch && remoteDefaultBranch === head))
-      ) {
-        return {
-          provider: repository.provider,
-          repository: repository.fullName,
-          branch: repository.branch,
-          commit: shortHead,
-          pushed: false,
-        };
-      }
-      const push = (await sandbox.commands.run(
-        [
-          `test "$(git remote get-url --push --all origin)" = ${expectedRemote}`,
-          'test -z "$(git config --get-regexp "^url\\..*\\.insteadof$|^url\\..*\\.pushinsteadof$" || true)"',
-          `git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= push --quiet ${expectedRemote} HEAD:${this.shellQuote(branchRef)}`,
-          'git rev-parse --short HEAD',
-        ].join(' && '),
-        {
-          workingDirectory: WORKSPACE_ROOT,
-          timeoutSeconds: 180,
-          envs: this.gitProviders.cloneEnvironment(repository),
-        },
-      )) as SandboxCommandOutput;
-      await this.assertWorkspaceTaskLease();
-      if (push.exitCode !== 0) {
-        throw new BadGatewayException(
-          `${repository.provider} could not push the workspace branch. Check that the configured token has repository write permission and that the remote branch has not diverged.`,
+      const remoteBranch = refs.get(branchRef);
+      if (remoteBranch && remoteBranch !== head) {
+        const ancestor = await runGit(
+          `git merge-base --is-ancestor ${remoteBranch} ${head}`,
         );
+        if (ancestor.exitCode !== 0) {
+          throw new ConflictException(
+            'The remote workspace branch has diverged. Synchronize it before pushing.',
+          );
+        }
       }
-      const output = (push.logs?.stdout ?? [])
-        .map((line) => line.text ?? '')
-        .join('')
-        .trim();
-      const commit = output.split(/\r?\n/).at(-1) ?? '';
-      if (!/^[a-f0-9]{7,40}$/i.test(commit)) {
-        throw new BadGatewayException(
-          `${repository.provider} push completed without a commit identifier.`,
-        );
-      }
-      return {
+      const result = {
         provider: repository.provider,
         repository: repository.fullName,
         branch: repository.branch,
-        commit,
-        pushed: true,
       };
+      if (
+        !hasWorkingChanges &&
+        (remoteBranch === head ||
+          (!remoteBranch && refs.get(defaultBranchRef) === head))
+      ) {
+        return { ...result, commit: shortHead, pushed: false };
+      }
+
+      let commit = head;
+      let shortCommit = shortHead;
+      if (hasWorkingChanges) {
+        const prepared = await runGit(
+          [
+            ...inspectBranch,
+            `test "$(git rev-parse --verify HEAD)" = ${head}`,
+            `(${cleanIndex})`,
+            `${git} add -A ${workingPaths}`,
+            `if ! ${git} diff --cached --quiet HEAD; then ${git} -c user.name='Agent Ops' -c user.email='agent-ops@localhost' commit --quiet -m 'Agent Ops workflow update'; fi`,
+            'git rev-parse --verify HEAD',
+            'git rev-parse --short HEAD',
+          ].join(' && '),
+        );
+        if (prepared.exitCode !== 0) {
+          throw new ConflictException(
+            'The workspace changed or its changes could not be committed.',
+          );
+        }
+        [commit, shortCommit] = stdout(prepared).trimEnd().split(/\r?\n/);
+        if (
+          !/^[a-f0-9]{40,64}$/i.test(commit) ||
+          !/^[a-f0-9]{7,40}$/i.test(shortCommit)
+        ) {
+          throw new BadGatewayException(
+            'Workspace did not return a valid Git commit identifier.',
+          );
+        }
+        if (
+          commit === head &&
+          (remoteBranch === head ||
+            (!remoteBranch && refs.get(defaultBranchRef) === head))
+        ) {
+          return { ...result, commit: shortCommit, pushed: false };
+        }
+      }
+      const push = await runGit(
+        [
+          ...inspectBranch,
+          `test "$(git rev-parse --verify HEAD)" = ${commit}`,
+          `(${cleanIndex})`,
+          `status=$(${workingStatus}) && test -z "$status"`,
+          `${git} -c credential.helper= push --quiet --no-follow-tags --recurse-submodules=no -- ${expectedRemote} ${this.shellQuote(`${commit}:${branchRef}`)}`,
+        ].join(' && '),
+        credentials,
+      );
+      if (push.exitCode !== 0) {
+        throw new BadGatewayException(
+          `${repository.provider} could not push the workspace branch. Check workspace state, repository write permission, and remote branch history.`,
+        );
+      }
+      return { ...result, commit: shortCommit, pushed: true };
     } finally {
       await sandbox.close();
     }
@@ -778,15 +865,16 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       );
     }
     await this.assertWorkspaceTaskLease();
-    const { diff, scripts, manifestError } = await this.inspectWorkspace(
-      threadId,
-      userId,
-      tenantId,
-      artifactId,
-      role,
-      task,
-      strictRole,
-    );
+    const { diff, scripts, manifestError, filesSha256 } =
+      await this.inspectWorkspace(
+        threadId,
+        userId,
+        tenantId,
+        artifactId,
+        role,
+        task,
+        strictRole,
+      );
     const checks: Record<
       'lint' | 'test' | 'build',
       {
@@ -858,7 +946,12 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       }
     }
 
-    return { checkedAt: new Date().toISOString(), diff, checks };
+    return {
+      checkedAt: new Date().toISOString(),
+      source: { baseArtifactId: artifactId, filesSha256 },
+      diff,
+      checks,
+    };
   }
 
   private async inspectWorkspace(
@@ -907,51 +1000,21 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
           'NestJS 后端 ZIP 缺少可运行的 package scripts 或入口文件。',
         );
       }
+      const target = this.parseArtifactMetadata(
+        workflowContext.artifactMetadata,
+      ).target;
+      const excluded = this.usesGeneratedDist(target);
       const seed = new Map<string, Buffer>();
       for (const file of seedFiles) {
         const path = this.workspaceRelativePath(file.path);
-        if (!path || this.isIgnoredWorkspacePath(path)) continue;
+        if (!path || this.isIgnoredWorkspacePath(path, excluded)) continue;
         seed.set(path, Buffer.from(file.data));
       }
-
-      const entries = (await sandbox.files.listDirectory({
-        path: WORKSPACE_ROOT,
-        depth: 32,
-      })).filter((file) => {
-        const path = this.workspaceRelativePath(file.path);
-        return path && !this.isIgnoredWorkspacePath(path);
-      });
-      if (entries.length > MAX_SEED_FILES * 2) {
-        throw new BadRequestException('Workspace contains too many files to verify.');
-      }
-      const current = new Map<string, Buffer>();
-      let totalBytes = 0;
-      for (const file of entries) {
-        const path = this.workspaceRelativePath(file.path);
-        if (
-          !path ||
-          file.type === 'directory' ||
-          file.type === 'symlink' ||
-          (file.type && file.type !== 'file') ||
-          this.isIgnoredWorkspacePath(path)
-        ) {
-          continue;
-        }
-        if (typeof file.size === 'number' && file.size > MAX_SINGLE_FILE_BYTES) {
-          throw new BadRequestException('Workspace file exceeds the verification size limit.');
-        }
-        const data = Buffer.from(await sandbox.files.readBytes(file.path));
-        totalBytes += data.length;
-        if (
-          data.length > MAX_SINGLE_FILE_BYTES ||
-          totalBytes > MAX_EXPORT_BYTES ||
-          current.size >= MAX_SEED_FILES ||
-          current.has(path)
-        ) {
-          throw new BadRequestException('Workspace exceeds the verification size limit.');
-        }
-        current.set(path, data);
-      }
+      const current = await this.readWorkspaceSnapshot(
+        sandbox,
+        'verification',
+        excluded,
+      );
 
       let scripts: Partial<Record<'lint' | 'test' | 'build', string>> = {};
       let manifestError: string | undefined;
@@ -988,6 +1051,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         diff,
         scripts,
         manifestError,
+        filesSha256: this.workspaceFilesSha256(current),
       };
     } finally {
       await sandbox.close();
@@ -1018,13 +1082,91 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     return { added, modified, deleted };
   }
 
-  private isIgnoredWorkspacePath(path: string): boolean {
-    return path
-      .split('/')
-      .some((part) => part === 'node_modules' || part === '.git');
+  private async readWorkspaceSnapshot(
+    sandbox: Sandbox,
+    purpose: 'verification' | 'export',
+    excludeGeneratedDist: boolean,
+  ): Promise<Map<string, Buffer>> {
+    const entries = await sandbox.files.listDirectory({
+      path: WORKSPACE_ROOT,
+      depth: 32,
+    });
+    if (entries.length > MAX_SEED_FILES * 2) {
+      throw new BadRequestException(
+        `Workspace contains too many files for ${purpose}.`,
+      );
+    }
+    const files = new Map<string, Buffer>();
+    let totalBytes = 0;
+    for (const entry of entries) {
+      await this.assertWorkspaceTaskLease();
+      const path = this.workspaceRelativePath(entry.path);
+      if (
+        !path ||
+        (entry.type && entry.type !== 'file') ||
+        this.isIgnoredWorkspacePath(path, excludeGeneratedDist)
+      ) {
+        continue;
+      }
+      if (
+        typeof entry.size === 'number' &&
+        entry.size > MAX_SINGLE_FILE_BYTES
+      ) {
+        throw new BadRequestException(
+          `Workspace file exceeds the ${purpose} size limit.`,
+        );
+      }
+      const bytes = Buffer.from(await sandbox.files.readBytes(entry.path));
+      totalBytes += bytes.length;
+      if (
+        bytes.length > MAX_SINGLE_FILE_BYTES ||
+        totalBytes > MAX_EXPORT_BYTES ||
+        files.size >= MAX_SEED_FILES ||
+        files.has(path)
+      ) {
+        throw new BadRequestException(
+          `Workspace exceeds the ${purpose} size limit.`,
+        );
+      }
+      files.set(path, bytes);
+    }
+    return files;
   }
 
-  private parseArtifactMetadata(rawMetadata: string | null): Record<string, unknown> {
+  private workspaceFilesSha256(files: Map<string, Buffer>): string {
+    const entries = [...files.keys()]
+      .sort()
+      .map((path) => [
+        path,
+        createHash('sha256').update(files.get(path)!).digest('hex'),
+      ]);
+    return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+  }
+
+  private usesGeneratedDist(target: unknown): boolean {
+    return (
+      target === 'vue-page' ||
+      target === 'react-page' ||
+      target === 'vue-dashboard' ||
+      target === 'react-dashboard' ||
+      target === 'nestjs-api'
+    );
+  }
+
+  private isIgnoredWorkspacePath(
+    path: string,
+    excludeGeneratedDist = false,
+  ): boolean {
+    const parts = path.split('/');
+    return (
+      (excludeGeneratedDist && parts.length > 1 && parts[0] === 'dist') ||
+      parts.some((part) => part === 'node_modules' || part === '.git')
+    );
+  }
+
+  private parseArtifactMetadata(
+    rawMetadata: string | null,
+  ): Record<string, unknown> {
     try {
       const parsed = JSON.parse(rawMetadata ?? '{}') as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
@@ -1478,6 +1620,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         threadId,
         sandboxId: record.sandboxId,
         port,
+        commandId: record.devServer.commandId,
         expiresAt: Date.now() + PREVIEW_TICKET_TTL_SECONDS * 1000,
       };
       await this.redis.setRequiredOrThrow(
@@ -1523,8 +1666,10 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     );
     if (
       !workspace ||
+      workspace.expiresAt <= Date.now() ||
       workspace.sandboxId !== ticketRecord.sandboxId ||
       !workspace.devServer ||
+      workspace.devServer.commandId !== ticketRecord.commandId ||
       workspace.devServer.port !== ticketRecord.port
     ) {
       throw new NotFoundException('Preview ticket not found.');
@@ -1593,6 +1738,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       role: 'frontend' | 'backend';
       parentRunId: string | null;
       traceId: string;
+      verification?: WorkspaceDeliveryVerification;
     },
   ): Promise<Awaited<ReturnType<ArtifactsService['createStudioVersion']>>> {
     this.assertIdentity(threadId, userId);
@@ -1604,12 +1750,14 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     await this.assertWorkspaceTaskLease();
     await this.workflow.codingContext(threadId, userId, tenantId);
     if (task) {
-      const existing = (await this.artifacts.listStudioVersions(userId, threadId))
-        .find(
-          (item) =>
-            item.status === 'ready' &&
-            item.metadata?.codingTaskId === task.taskId,
-        );
+      const existing = (
+        await this.artifacts.listStudioVersions(userId, threadId)
+      ).find(
+        (item) =>
+          item.status === 'ready' &&
+          item.metadata?.codingTaskId === task.taskId &&
+          !item.metadata.restoredFromArtifactId,
+      );
       if (existing) {
         const existingRecord = await this.artifacts.getStudioVersion(
           existing.id,
@@ -1617,9 +1765,21 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
           threadId,
         );
         if ((existingRecord.tenantId ?? null) === (tenantId ?? null)) {
-          return existing as Awaited<
-            ReturnType<ArtifactsService['createStudioVersion']>
-          >;
+          const proof = task.verification;
+          if (
+            proof &&
+            (existing.metadata?.sourceArtifactId !==
+              proof.source.baseArtifactId ||
+              existing.metadata?.verifiedFilesSha256 !==
+                proof.source.filesSha256 ||
+              existing.metadata?.verificationChecksSha256 !==
+                proof.checksSha256)
+          ) {
+            throw new ConflictException(
+              '现有交付包与本次源码或检查结果不一致。',
+            );
+          }
+          return existing;
         }
       }
     }
@@ -1629,69 +1789,41 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       tenantId,
     );
     try {
-      const files = await sandbox.files.listDirectory({
-        path: WORKSPACE_ROOT,
-        depth: 32,
-      });
-      if (files.length > MAX_SEED_FILES * 2) {
-        throw new BadRequestException(
-          'Workspace contains too many files to export.',
-        );
-      }
       const sourceArtifact = await this.artifacts.getStudioVersion(
         record.artifactId,
         userId,
         threadId,
       );
+      this.assertArtifactTenant(sourceArtifact, tenantId);
       const sourceMetadata = this.parseArtifactMetadata(
         sourceArtifact.metadata,
       );
-      const target = String(sourceMetadata.target ?? 'workspace-export');
+      const target =
+        typeof sourceMetadata.target === 'string'
+          ? sourceMetadata.target
+          : 'workspace-export';
+      const proof = task?.verification;
+      const files = await this.readWorkspaceSnapshot(
+        sandbox,
+        'export',
+        !!proof && this.usesGeneratedDist(target),
+      );
+      if (
+        proof &&
+        (record.artifactId !== proof.source.baseArtifactId ||
+          this.workspaceFilesSha256(files) !== proof.source.filesSha256)
+      ) {
+        throw new ConflictException(
+          '工作区源码在检查后发生变化，请重新检查后交付。',
+        );
+      }
       const zip = new JSZip();
       const sourceFiles: Record<string, string> = {};
-      let totalBytes = 0;
-      let fileCount = 0;
-      for (const file of files) {
-        await this.assertWorkspaceTaskLease();
-        const relativePath = this.workspaceRelativePath(file.path);
-        if (
-          !relativePath ||
-          file.type === 'directory' ||
-          file.type === 'symlink'
-        ) {
-          continue;
-        }
-        if (file.type && file.type !== 'file') continue;
-        if (
-          relativePath
-            .split('/')
-            .some((part) => part === 'node_modules' || part === '.git')
-        ) {
-          continue;
-        }
-        if (
-          typeof file.size === 'number' &&
-          file.size > MAX_SINGLE_FILE_BYTES
-        ) {
-          throw new BadRequestException(
-            'Workspace file exceeds the export size limit.',
-          );
-        }
-        const bytes = Buffer.from(await sandbox.files.readBytes(file.path));
-        totalBytes += bytes.length;
-        fileCount += 1;
-        if (
-          bytes.length > MAX_SINGLE_FILE_BYTES ||
-          totalBytes > MAX_EXPORT_BYTES ||
-          fileCount > MAX_SEED_FILES
-        ) {
-          throw new BadRequestException(
-            'Workspace exceeds the export size limit.',
-          );
-        }
-        zip.file(relativePath, bytes);
-        sourceFiles[relativePath] = bytes.toString('utf8');
+      for (const [path, bytes] of files) {
+        zip.file(path, bytes);
+        sourceFiles[path] = bytes.toString('utf8');
       }
+      const fileCount = files.size;
       const body = await zip.generateAsync({
         type: 'nodebuffer',
         compression: 'DEFLATE',
@@ -1734,17 +1866,20 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
           version,
           parentArtifactId: record.artifactId,
           sourceArtifactId: record.artifactId,
+          restoredFromArtifactId: undefined,
           fileCount,
           sourceEdited: true,
-          ...(task
-            ? {
-                codingTaskId: task.taskId,
-                role: task.role,
-                taskType: 'code',
-                parentRunId: task.parentRunId,
-                traceId: task.traceId,
-              }
-            : {}),
+          verifiedFilesSha256: proof?.source.filesSha256,
+          verificationChecksSha256: proof?.checksSha256,
+          verifiedAt: proof?.checkedAt,
+          deliveryZipSha256: proof
+            ? createHash('sha256').update(body).digest('hex')
+            : undefined,
+          codingTaskId: task?.taskId,
+          role: task?.role ?? sourceMetadata.role,
+          taskType: task ? 'code' : undefined,
+          parentRunId: task?.parentRunId,
+          traceId: task?.traceId,
         },
       });
       return artifact;
@@ -2028,6 +2163,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         typeof value.threadId !== 'string' ||
         typeof value.sandboxId !== 'string' ||
         !Number.isInteger(value.port) ||
+        typeof value.commandId !== 'string' ||
         typeof value.expiresAt !== 'number'
       ) {
         throw new Error('invalid ticket');

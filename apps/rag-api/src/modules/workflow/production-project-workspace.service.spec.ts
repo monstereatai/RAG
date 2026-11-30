@@ -6,8 +6,16 @@ import {
 import JSZip from 'jszip';
 import { Sandbox } from '@alibaba-group/opensandbox';
 import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ProductionProjectWorkspaceService } from './production-project-workspace.service';
 import type { ProductionGitRepository } from './production-git-provider.service';
+import {
+  MAX_SINGLE_FILE_BYTES,
+  WORKSPACE_LOCK_WAIT_MS,
+} from './production-project-workspace.shared';
 
 const identityKey = (
   tenantId: string | undefined,
@@ -530,7 +538,10 @@ describe('ProductionProjectWorkspaceService', () => {
     });
 
     const [prepareCommand, prepareOptions] = sandbox.commands.run.mock.calls[1];
-    expect(prepareCommand).toContain('core.hooksPath=/dev/null add -A');
+    expect(prepareCommand).toContain('git symbolic-ref -q HEAD');
+    expect(prepareCommand).toContain('diff --cached --quiet HEAD');
+    expect(prepareCommand).not.toContain('add -A');
+    expect(prepareCommand).not.toContain('reset');
     expect(prepareCommand).toContain('remote.origin.url');
     expect(prepareCommand).toContain('remote get-url --push --all origin');
     expect(prepareCommand).toContain('pushinsteadof');
@@ -544,7 +555,149 @@ describe('ProductionProjectWorkspaceService', () => {
     );
     expect(pushCommand).toContain('https://github.com/team/web.git');
     expect(pushCommand).not.toContain('--force');
+    expect(pushCommand).toContain(`${head}:refs/heads/codex/thread-1`);
     expect(pushOptions.envs).toEqual({ GIT_CONFIG_COUNT: '10' });
+  });
+
+  it('keeps Git changes intact unless separately authorized and never overwrites a diverged ref', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'rag-git-push-'));
+    const workspace = join(root, 'workspace');
+    const origin = join(root, 'origin.git');
+    const peer = join(root, 'peer');
+    mkdirSync(workspace);
+    const env = {
+      ...process.env,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-C', cwd, ...args], {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+    const commit = (cwd: string, message: string) =>
+      git(
+        cwd,
+        '-c',
+        'user.email=fixture@example.test',
+        '-c',
+        'user.name=Fixture',
+        'commit',
+        '-qm',
+        message,
+      );
+    git(workspace, 'init', '-q', '--initial-branch=main');
+    const sample = join(workspace, 'work.txt');
+    writeFileSync(sample, 'base\n');
+    git(workspace, 'add', 'work.txt');
+    commit(workspace, 'base');
+    const initialHead = git(workspace, 'rev-parse', 'HEAD');
+    git(root, 'clone', '-q', '--bare', workspace, origin);
+    git(workspace, 'remote', 'add', 'origin', origin);
+    git(workspace, 'checkout', '-qb', 'codex/thread-1');
+    const remoteWorkspace = () =>
+      git(
+        origin,
+        'for-each-ref',
+        '--format=%(objectname)',
+        'refs/heads/codex/thread-1',
+      );
+    redisValues.set(
+      identityKey('tenant-1', 'owner-1', 'thread-1'),
+      JSON.stringify({
+        ...workspaceRecord(),
+        repository: {
+          id: 'isolated',
+          provider: 'github',
+          name: 'fixture',
+          fullName: 'fixture/workspace',
+          defaultBranch: 'main',
+          branch: 'codex/thread-1',
+          cloneUrl: origin,
+        },
+      }),
+    );
+    gitProviders.cloneEnvironment.mockReturnValue({});
+    sandbox.commands.run.mockImplementation((command: string) => {
+      const result = spawnSync('/bin/sh', ['-c', command], {
+        env,
+        cwd: workspace,
+        encoding: 'utf8',
+      });
+      if (result.error) throw result.error;
+      return Promise.resolve({
+        exitCode: result.status,
+        logs: { stdout: [{ text: result.stdout }] },
+      });
+    });
+    const push = (confirm: boolean, include?: boolean) =>
+      service.pushWorkspaceBranch(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        confirm,
+        include,
+      );
+
+    writeFileSync(sample, 'staged\n');
+    git(workspace, 'add', 'work.txt');
+    await expect(push(false, true)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(
+      service.pushWorkspaceBranch(
+        'thread-1',
+        'other-owner',
+        'tenant-1',
+        true,
+        true,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(sandbox.commands.run).not.toHaveBeenCalled();
+    await expect(push(true, true)).rejects.toThrow(
+      'already has staged changes',
+    );
+    expect(git(workspace, 'show', ':work.txt')).toBe('staged');
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(initialHead);
+    expect(remoteWorkspace()).toBe('');
+
+    commit(workspace, 'existing user commit');
+    const userHead = git(workspace, 'rev-parse', 'HEAD');
+    writeFileSync(sample, 'working\n');
+    await expect(push(true)).rejects.toThrow('Confirm committing the unstaged');
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(userHead);
+    expect(git(workspace, 'diff', '--cached', '--name-only')).toBe('');
+    expect(readFileSync(sample, 'utf8')).toBe('working\n');
+    expect(remoteWorkspace()).toBe('');
+    await expect(push(true, true)).resolves.toMatchObject({
+      pushed: true,
+      branch: 'codex/thread-1',
+    });
+    const pushedHead = git(workspace, 'rev-parse', 'HEAD');
+    expect(remoteWorkspace()).toBe(pushedHead);
+    expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(initialHead);
+    expect(git(origin, 'show', 'refs/heads/codex/thread-1:work.txt')).toBe(
+      'working',
+    );
+
+    git(root, 'clone', '-q', '--branch', 'codex/thread-1', origin, peer);
+    writeFileSync(join(peer, 'work.txt'), 'remote successor\n');
+    git(peer, 'add', 'work.txt');
+    commit(peer, 'remote successor');
+    git(peer, 'push', '-q', 'origin', 'codex/thread-1');
+    const remoteSuccessor = remoteWorkspace();
+    writeFileSync(sample, 'local pending\n');
+    await expect(push(true, true)).rejects.toThrow(
+      'remote workspace branch has diverged',
+    );
+    expect(remoteWorkspace()).toBe(remoteSuccessor);
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(pushedHead);
+    expect(git(workspace, 'diff', '--cached', '--name-only')).toBe('');
+    expect(readFileSync(sample, 'utf8')).toBe('local pending\n');
+
+    git(workspace, 'checkout', '-qb', 'unexpected-local-branch');
+    await expect(push(true, true)).rejects.toThrow('workspace branch, remote configuration');
+    expect(remoteWorkspace()).toBe(remoteSuccessor);
+    expect(git(workspace, 'rev-parse', 'HEAD')).toBe(pushedHead);
   });
 
   it('does not create a remote branch when the repository has no changes', async () => {
@@ -992,6 +1145,26 @@ describe('ProductionProjectWorkspaceService', () => {
     expect(redisLocks.size).toBe(0);
   });
 
+  it('stops waiting for a busy workspace without releasing another task lease', async () => {
+    const leaseKey = `${identityKey('tenant-1', 'owner-1', 'thread-1')}:task-execution-lease`;
+    redisLocks.add(leaseKey);
+    redisLockTokens.set(leaseKey, 'another-task');
+    const operation = jest.fn();
+
+    jest.useFakeTimers();
+    try {
+      const pending = expect(
+        service.withWorkspaceTaskLease('thread-1', 'owner-1', 'tenant-1', operation),
+      ).rejects.toBeInstanceOf(ConflictException);
+      await jest.advanceTimersByTimeAsync(WORKSPACE_LOCK_WAIT_MS);
+      await pending;
+      expect(operation).not.toHaveBeenCalled();
+      expect(redisLockTokens.get(leaseKey)).toBe('another-task');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('rejects unsafe ZIP paths before creating a sandbox', async () => {
     const archive = await makeArchive('../escape.ts', 'unsafe');
     artifacts.getStudioVersionFile.mockResolvedValue({ body: archive });
@@ -1000,6 +1173,52 @@ describe('ProductionProjectWorkspaceService', () => {
       service.startWorkspace('thread-1', 'owner-1', 'tenant-1', 'artifact-1'),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(createSandbox).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized source files before opening a decompression stream', async () => {
+    const archive = await new JSZip()
+      .file('assembly.txt', Buffer.alloc(MAX_SINGLE_FILE_BYTES + 1, 65))
+      .generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    artifacts.getStudioVersionFile.mockResolvedValue({ body: archive });
+    const entry = (await JSZip.loadAsync(archive)).file('assembly.txt')!;
+    const prototype = Object.getPrototypeOf(entry) as JSZip.JSZipObject;
+    const stream = jest
+      .spyOn(prototype, 'nodeStream')
+      .mockImplementation(() => {
+        throw new Error('Oversized file should not be read.');
+      });
+    try {
+      await expect(
+        service.startWorkspace('thread-1', 'owner-1', 'tenant-1', 'artifact-1'),
+      ).rejects.toThrow('Code ZIP contains an oversized file.');
+      expect(stream).not.toHaveBeenCalled();
+      expect(createSandbox).not.toHaveBeenCalled();
+    } finally {
+      stream.mockRestore();
+    }
+  });
+
+  it('preserves empty files and rejects ZIP data damaged in storage', async () => {
+    const contents = 'test fixture file body';
+    const archive = await new JSZip()
+      .file('empty.ts', '')
+      .file('sample.ts', contents)
+      .generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+    const damaged = Buffer.from(archive);
+    damaged[archive.indexOf(contents)] = 33;
+    artifacts.getStudioVersionFile
+      .mockResolvedValueOnce({ body: damaged })
+      .mockResolvedValueOnce({ body: archive });
+
+    await expect(
+      service.startWorkspace('thread-1', 'owner-1', 'tenant-1', 'artifact-1'),
+    ).rejects.toThrow('Code ZIP contains an invalid file entry.');
+    expect(createSandbox).not.toHaveBeenCalled();
+    await service.startWorkspace('thread-1', 'owner-1', 'tenant-1', 'artifact-1');
+    expect(sandbox.files.writeFiles).toHaveBeenCalledWith([
+      { path: '/root/workspace/empty.ts', data: Buffer.alloc(0) },
+      { path: '/root/workspace/sample.ts', data: Buffer.from(contents) },
+    ]);
   });
 
   it('rejects invalid commands and clamps command output to 16 KiB', async () => {
@@ -1149,6 +1368,19 @@ describe('ProductionProjectWorkspaceService', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
+    const key = identityKey('tenant-1', 'owner-1', 'thread-1');
+    redisValues.set(key, JSON.stringify({
+      ...record,
+      devServer: { ...record.devServer, commandId: 'new-command-same-port' },
+    }));
+    await expect(
+      service.proxyPreview(ticket, 'thread-1', { method: 'GET', path: '' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    redisValues.set(key, JSON.stringify({ ...record, expiresAt: Date.now() - 1 }));
+    await expect(
+      service.proxyPreview(ticket, 'thread-1', { method: 'GET', path: '' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    redisValues.set(key, JSON.stringify(record));
     const ticketEntry = [...redisValues.entries()].find(([key]) =>
       key.startsWith('workspace:preview:v1:'),
     );
@@ -1186,7 +1418,10 @@ describe('ProductionProjectWorkspaceService', () => {
     const fetchMock = jest.fn().mockResolvedValue(
       new Response(null, {
         status: 302,
-        headers: { location: 'http://169.254.169.254/latest/meta-data' },
+        headers: {
+          location: 'http://169.254.169.254/latest/meta-data',
+          'cache-control': 'public, max-age=3600',
+        },
       }),
     );
     jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
@@ -1204,6 +1439,7 @@ describe('ProductionProjectWorkspaceService', () => {
     );
     expect(response.status).toBe(302);
     expect(response.headers.location).toBeUndefined();
+    expect(response.headers['cache-control']).toBe('private, no-store');
     expect(response.headers['content-security-policy']).toContain('sandbox');
   });
 
@@ -1420,5 +1656,79 @@ describe('ProductionProjectWorkspaceService', () => {
       'not_applicable',
     ]);
     expect(sandbox.commands.run).not.toHaveBeenCalled();
+  });
+
+  it('delivers only the checked source bytes and refuses a changed workspace', async () => {
+    redisValues.set(
+      identityKey('tenant-1', 'owner-1', 'thread-1'),
+      JSON.stringify(workspaceRecord()),
+    );
+    const manifest = JSON.stringify({ scripts: { build: 'vite build' } });
+    artifacts.getStudioVersionFile.mockResolvedValue({
+      body: await new JSZip()
+        .file('package.json', manifest)
+        .file('src/app.ts', 'old')
+        .generateAsync({ type: 'nodebuffer' }),
+    });
+    const path = '/root/workspace/src/app.ts';
+    const contents: Record<string, Buffer> = {
+      [path]: Buffer.from('checked'),
+      '/root/workspace/package.json': Buffer.from(manifest),
+    };
+    sandbox.files.listDirectory.mockImplementation(() =>
+      Promise.resolve(
+        Object.keys(contents).map((name) => ({ path: name, type: 'file' })),
+      ),
+    );
+    sandbox.files.readBytes.mockImplementation((name: string) =>
+      Promise.resolve(contents[name]),
+    );
+    sandbox.commands.run.mockImplementation(() => {
+      contents['/root/workspace/dist/app.js'] = Buffer.from('generated');
+      return Promise.resolve({ exitCode: 0 });
+    });
+
+    const result = await service.verifyWorkspace(
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+    );
+    if (!result.source) throw new Error('Expected a checked source snapshot');
+    const checksSha256 = 'b'.repeat(64);
+    const task = {
+      taskId: 'coding-task-1',
+      role: 'frontend' as const,
+      parentRunId: 'workflow-run-1',
+      traceId: 'coding-run-1',
+      verification: {
+        source: result.source,
+        checkedAt: result.checkedAt,
+        checksSha256,
+      },
+    };
+    expect(result.checks.build.status).toBe('passed');
+
+    contents[path] = Buffer.from('changed after check');
+    await expect(
+      service.exportWorkspace('thread-1', 'owner-1', 'tenant-1', task),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(artifacts.createStudioVersion).not.toHaveBeenCalled();
+
+    contents[path] = Buffer.from('checked');
+    await service.exportWorkspace('thread-1', 'owner-1', 'tenant-1', task);
+    const body = createdStudioVersionInput?.body;
+    if (!Buffer.isBuffer(body)) throw new Error('Expected ZIP bytes');
+    const exported = await JSZip.loadAsync(body);
+    await expect(exported.file('src/app.ts')!.async('string')).resolves.toBe(
+      'checked',
+    );
+    expect(exported.file('dist/app.js')).toBeNull();
+    expect(createdStudioVersionInput?.metadata).toMatchObject({
+      sourceArtifactId: 'artifact-1',
+      verifiedFilesSha256: result.source.filesSha256,
+      verificationChecksSha256: checksSha256,
+      deliveryZipSha256: createHash('sha256').update(body).digest('hex'),
+    });
   });
 });

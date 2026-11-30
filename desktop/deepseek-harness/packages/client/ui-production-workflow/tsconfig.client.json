@@ -1,0 +1,51 @@
+{
+  "extends": "../../../tsconfig.base.client.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.client.tsbuildinfo"
+  },
+  "files": [
+    "src/client/index.ts",
+    "src/client/CollaborationPanel.tsx",
+    "src/client/ProjectAnalytics.tsx",
+    "src/client/ProjectAnalyticsSubscriptions.tsx",
+    "src/client/ProjectOperations.tsx",
+    "src/client/ProjectIncidents.tsx",
+    "src/client/ProjectRunbooks.tsx",
+    "src/client/ProjectRecoveryReport.tsx",
+    "src/client/operations-project-reference.ts",
+    "src/client/ProjectEcommerceReports.tsx",
+    "src/client/commerce-project-reference.ts",
+    "src/client/ProjectCodingTask.tsx",
+    "src/client/ProjectWorkflowFollowups.tsx",
+    "src/client/ProjectSandbox.tsx",
+    "src/client/ProjectVersionProposals.tsx",
+    "src/client/artifact-download.ts",
+    "src/client/artifact-status.ts",
+    "src/client/workflow-list.ts",
+    "src/client/locales.ts",
+    "src/client/TaskCenterPage.tsx",
+    "src/client/TaskCenterLogin.tsx",
+    "src/client/WorkBuddyPage.tsx",
+    "src/client/WorkBuddyLauncher.tsx",
+    "src/types.ts",
+    "src/css-modules.d.ts"
+  ],
+  "references": [
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../typert/protocol" },
+    { "path": "../locale/tsconfig.client.json" },
+    { "path": "../ui-slots" },
+    { "path": "../ui-primitives" },
+    { "path": "../ui-layout" },
+    { "path": "../ui-session" },
+    { "path": "../ui-workspace" },
+    { "path": "../ui-plugin-manager/tsconfig.client.json" },
+    { "path": "../ui-sidebar-right" },
+    { "path": "../../util/workspace-path" },
+    { "path": "../ui-renderer" },
+    { "path": "../ui-sidebar" },
+    { "path": "../../api/remotes/tsconfig.client.json" }
+  ]
+}

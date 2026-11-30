@@ -2,6 +2,8 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument */
 
 import { SchedulerRegistry } from '@nestjs/schedule';
+import { FindOperator } from 'typeorm';
+import type { CreateJobInput } from './job.types';
 import { JobsService } from './jobs.service';
 
 const flushPromises = () =>
@@ -12,7 +14,7 @@ describe('JobsService', () => {
   let service: JobsService;
   let scheduler: SchedulerRegistry;
   let mockJobRepo: any;
-  let mockJobsMap: Map<string, any>;
+  let mockJobsMap: Map<string, Record<string, unknown>>;
   let mockSupervisorService: any;
   let mockScheduledAnalysis: any;
   let mockRedisProvider: any;
@@ -23,6 +25,14 @@ describe('JobsService', () => {
     redisEnabled = false;
     scheduler = new SchedulerRegistry();
     mockJobsMap = new Map();
+    const findMatchingJobs = (where: Record<string, unknown> = {}) =>
+      Array.from(mockJobsMap.values()).filter((job) =>
+        Object.entries(where).every(([key, value]) =>
+          value instanceof FindOperator && value.type === 'in'
+            ? (value.value as unknown[]).includes(job[key])
+            : job[key] === value,
+        ),
+      );
     mockJobRepo = {
       create: jest.fn().mockImplementation((dto: Record<string, unknown>) => {
         return {
@@ -35,11 +45,11 @@ describe('JobsService', () => {
         mockJobsMap.set(entity.id, entity);
         return Promise.resolve(entity);
       }),
-      findOneBy: jest.fn().mockImplementation(({ id }) => {
-        return Promise.resolve(mockJobsMap.get(id) || null);
+      findOneBy: jest.fn().mockImplementation((where) => {
+        return Promise.resolve(findMatchingJobs(where)[0] ?? null);
       }),
-      find: jest.fn().mockImplementation(() => {
-        return Promise.resolve(Array.from(mockJobsMap.values()));
+      find: jest.fn().mockImplementation(({ where }) => {
+        return Promise.resolve(findMatchingJobs(where));
       }),
       remove: jest.fn().mockImplementation((entity) => {
         mockJobsMap.delete(entity.id);
@@ -134,6 +144,80 @@ describe('JobsService', () => {
     expect(mockJobRepo.save).not.toHaveBeenCalled();
   });
 
+  it('keeps project analytics out of generic job management and execution', async () => {
+    const genericJob = await service.create({
+      type: 'every',
+      everyMs: 60_000,
+      instruction: 'generic reporting',
+      enabled: false,
+    });
+    const projectJob = {
+      ...genericJob,
+      id: 'project-analytics',
+      taskKind: 'project_analytics',
+      enabled: true,
+    } as const;
+    mockJobsMap.set(projectJob.id, projectJob);
+
+    await expect(
+      service.create({
+        type: 'every',
+        everyMs: projectJob.everyMs,
+        instruction: 'invalid project job',
+        taskKind: 'project_analytics',
+      } as unknown as CreateJobInput),
+    ).rejects.toThrow('invalid job taskKind');
+
+    expect(await service.list()).toEqual([genericJob]);
+    expect(await service.listVersions(genericJob.id)).toEqual([genericJob]);
+    for (const operation of [
+      () => service.get(projectJob.id),
+      () => service.getExecutions(projectJob.id),
+      () => service.listVersions(projectJob.id),
+      () => service.copy(projectJob.id),
+      () => service.start(projectJob.id),
+      () => service.stop(projectJob.id),
+      () => service.delete(projectJob.id),
+      () => service.runNow(projectJob.id),
+    ]) {
+      await expect(operation()).rejects.toThrow('not found');
+    }
+    expect(mockExecutionRepo.find).not.toHaveBeenCalled();
+
+    const scheduledQueue = {
+      enabled: true,
+      setProcessor: jest.fn(),
+      schedule: jest.fn(),
+    };
+    const queueService = new JobsService(
+      scheduler,
+      mockJobRepo,
+      mockExecutionRepo,
+      mockSupervisorService,
+      mockScheduledAnalysis,
+      { observeScheduledJob: jest.fn() } as any,
+      { emit: jest.fn() } as any,
+      mockRedisProvider,
+      scheduledQueue as any,
+    );
+    await queueService.onModuleInit();
+    expect(scheduledQueue.schedule).not.toHaveBeenCalled();
+    const processor = scheduledQueue.setProcessor.mock.calls[0][0] as (
+      id: string,
+    ) => Promise<void>;
+    await expect(processor(projectJob.id)).rejects.toThrow('not found');
+    expect(mockSupervisorService.query).not.toHaveBeenCalled();
+    expect(mockScheduledAnalysis.execute).not.toHaveBeenCalled();
+    expect(mockExecutionRepo.save).not.toHaveBeenCalled();
+
+    await service.start(genericJob.id);
+    expect(mockJobRepo.save).not.toHaveBeenCalledWith(projectJob);
+    expect(mockJobsMap.get(projectJob.id)).toMatchObject({
+      enabled: true,
+      isCurrent: true,
+    });
+  });
+
   it('uses a Redis lease when running in a multi-instance deployment', async () => {
     redisEnabled = true;
     const job = await service.create({
@@ -194,6 +278,7 @@ describe('JobsService', () => {
     );
     const job = {
       id: 'restore-required-queue',
+      taskKind: 'agent',
       type: 'every',
       everyMs: 60_000,
       enabled: true,

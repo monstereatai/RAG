@@ -314,6 +314,50 @@ describe('CodingTaskService', () => {
     );
   });
 
+  it('refuses to download an altered delivery ZIP even when its task metadata matches', async () => {
+    const { service, tasks, artifacts } = createService();
+    const zip = Buffer.from('original delivery bytes');
+    const filesSha256 = 'a'.repeat(64);
+    const checksSha256 = 'b'.repeat(64);
+    tasks.findOwnedCodingTask.mockResolvedValue({
+      id: taskId,
+      threadId,
+      tenantId,
+      outputArtifactId: 'delivery-1',
+      codingContext: JSON.stringify({
+        source: 'zip',
+        artifactId: body.artifactId,
+        instruction: body.instruction,
+      }),
+      verification: JSON.stringify({
+        source: { baseArtifactId: body.artifactId, filesSha256 },
+        checksSha256,
+      }),
+    });
+    const artifact = {
+      kind: 'code',
+      filename: 'delivery.zip',
+      metadata: {
+        codingTaskId: taskId,
+        sourceArtifactId: body.artifactId,
+        verifiedFilesSha256: filesSha256,
+        verificationChecksSha256: checksSha256,
+        deliveryZipSha256: createHash('sha256').update(zip).digest('hex'),
+      },
+    };
+    artifacts.getFileOwned
+      .mockResolvedValueOnce({ artifact, body: zip })
+      .mockResolvedValueOnce({ artifact, body: Buffer.from('altered bytes') });
+    const input = { taskId, threadId, ownerUserId, tenantId };
+    await expect(service.getDeliveryFile(input)).resolves.toEqual({
+      artifact,
+      body: zip,
+    });
+    await expect(service.getDeliveryFile(input)).rejects.toMatchObject({
+      message: '交付包与编码任务的源码或检查记录不一致',
+    });
+  });
+
   it('scopes QA report downloads to the owning tenant and task', async () => {
     const { service, tasks, artifacts } = createService();
     const file = { artifact: { filename: 'qa-report.json' }, body: Buffer.from('{}') };
@@ -493,6 +537,7 @@ describe('CodingTaskService', () => {
     });
     workspace.verifyWorkspace.mockResolvedValue({
       checkedAt: new Date().toISOString(),
+      source: { baseArtifactId: 'artifact-1', filesSha256: 'a'.repeat(64) },
       diff: {
         added: [{ path: 'src/main.ts', sha256: 'hash' }],
         modified: [],
@@ -548,6 +593,18 @@ describe('CodingTaskService', () => {
         role: 'frontend',
         parentRunId: 'parent-run',
         traceId: runId,
+        verification: expect.objectContaining({
+          source: { baseArtifactId: 'artifact-1', filesSha256: 'a'.repeat(64) },
+          checksSha256: createHash('sha256')
+            .update(
+              JSON.stringify([
+                ['lint', 'not_applicable', null, null],
+                ['test', 'not_applicable', null, null],
+                ['build', 'not_applicable', null, null],
+              ]),
+            )
+            .digest('hex'),
+        }),
       }),
     );
     expect(tasks.updateCodingTask).toHaveBeenLastCalledWith(
@@ -716,6 +773,7 @@ describe('CodingTaskService', () => {
     });
     workspace.verifyWorkspace.mockResolvedValue({
       checkedAt: new Date().toISOString(),
+      source: { baseArtifactId: 'artifact-1', filesSha256: 'a'.repeat(64) },
       diff: { added: [{ path: 'src/a.ts', sha256: 'hash' }], modified: [], deleted: [] },
       checks: {
         lint: { status: 'passed', command: 'npm run lint', exitCode: 0, output: '' },

@@ -1,0 +1,35 @@
+.entry {
+  width: calc(100% - 4px);
+  min-height: 47px;
+  margin: 3px 0 8px;
+  padding: 5px 9px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  text-align: left;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-tertiary);
+}
+
+.copy { min-width: 0; display: flex; flex: 1; flex-direction: column; gap: 3px; }
+.copy strong { color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 550; }
+.copy small { overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.active { border-color: var(--dsw-alias-state-business-tertiary); background: var(--dsw-alias-state-business-tertiary); }
+
+@media (hover: hover) { .entry:hover { background: var(--dsw-alias-interactive-bg-hover); } }
+.entry:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }

@@ -7,12 +7,12 @@ import {
 } from '@nestjs/common';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { CronJob, CronTime } from 'cron';
 import { randomUUID } from 'node:crypto';
 import { ScheduledJobEntity } from '../../providers/db/entities/job.entity';
 import { JobExecutionEntity } from '../../providers/db/entities/job-execution.entity';
-import type { CreateJobInput } from './job.types';
+import type { CreateJobInput, ScheduledJobKind } from './job.types';
 import { SupervisorService } from '../supervisor/supervisor.service';
 import { ScheduledAnalysisService } from './scheduled-analysis.service';
 import { MetricsService } from '../metrics/metrics.service';
@@ -21,6 +21,7 @@ import { RedisProvider } from '../../providers/redis/redis.provider';
 import { ScheduledJobQueueService } from './scheduled-job-queue.service';
 
 const SCHEDULE_TIMEZONE = 'Asia/Shanghai';
+const GENERIC_JOB_KINDS: readonly ScheduledJobKind[] = ['agent', 'analysis'];
 
 @Injectable()
 export class JobsService implements OnModuleInit {
@@ -44,7 +45,7 @@ export class JobsService implements OnModuleInit {
   async onModuleInit(): Promise<void> {
     this.scheduledQueue?.setProcessor(async (jobId) => {
       const execution = await this.run(jobId);
-      const current = await this.jobRepo.findOneBy({ id: jobId });
+      const current = await this.findGenericJob(jobId);
       if (
         current?.type === 'at' &&
         ['completed', 'failed'].includes(execution.status)
@@ -56,7 +57,9 @@ export class JobsService implements OnModuleInit {
       }
     });
     try {
-      const activeJobs = await this.jobRepo.find({ where: { enabled: true } });
+      const activeJobs = await this.jobRepo.find({
+        where: { enabled: true, taskKind: In(GENERIC_JOB_KINDS) },
+      });
       this.logger.log(
         `Restoring ${activeJobs.length} active scheduled jobs...`,
       );
@@ -82,6 +85,7 @@ export class JobsService implements OnModuleInit {
 
   async list(): Promise<ScheduledJobEntity[]> {
     return this.jobRepo.find({
+      where: { taskKind: In(GENERIC_JOB_KINDS) },
       order: { createdAt: 'DESC' },
     });
   }
@@ -98,6 +102,7 @@ export class JobsService implements OnModuleInit {
     jobId: string,
     limit = 20,
   ): Promise<JobExecutionEntity[]> {
+    await this.get(jobId);
     return this.executionRepo.find({
       where: { jobId },
       order: { startedAt: 'DESC' },
@@ -139,11 +144,15 @@ export class JobsService implements OnModuleInit {
   }
 
   async get(id: string): Promise<ScheduledJobEntity> {
-    const job = await this.jobRepo.findOneBy({ id });
+    const job = await this.findGenericJob(id);
     if (!job) {
       throw new BadRequestException(`job ${id} not found`);
     }
     return job;
+  }
+
+  private findGenericJob(id: string): Promise<ScheduledJobEntity | null> {
+    return this.jobRepo.findOneBy({ id, taskKind: In(GENERIC_JOB_KINDS) });
   }
 
   async start(id: string): Promise<ScheduledJobEntity> {
@@ -168,7 +177,7 @@ export class JobsService implements OnModuleInit {
     const job = await this.get(id);
     const groupId = job.versionGroupId ?? job.id;
     const versions = await this.jobRepo.find({
-      where: { versionGroupId: groupId },
+      where: { versionGroupId: groupId, taskKind: In(GENERIC_JOB_KINDS) },
     });
     return versions
       .filter((item) => (item.versionGroupId ?? item.id) === groupId)
@@ -231,6 +240,9 @@ export class JobsService implements OnModuleInit {
   }
 
   private validateInput(input: CreateJobInput): void {
+    if (!GENERIC_JOB_KINDS.includes(input.taskKind ?? 'agent')) {
+      throw new BadRequestException('invalid job taskKind');
+    }
     if (input.type === 'cron') {
       if (!input.cron) {
         throw new BadRequestException('type=cron requires cron');
@@ -292,7 +304,7 @@ export class JobsService implements OnModuleInit {
   ): Promise<void> {
     const groupId = job.versionGroupId ?? job.id;
     const versions = await this.jobRepo.find({
-      where: { versionGroupId: groupId },
+      where: { versionGroupId: groupId, taskKind: In(GENERIC_JOB_KINDS) },
     });
     for (const other of versions) {
       if (other.id === job.id || (other.versionGroupId ?? other.id) !== groupId)
@@ -351,11 +363,8 @@ export class JobsService implements OnModuleInit {
     const ref = setTimeout(() => {
       void this.dispatch(job.id, `at:${job.at}`)
         .then(async (execution) => {
-          if (
-            execution &&
-            ['completed', 'failed'].includes(execution.status)
-          ) {
-            const current = await this.jobRepo.findOneBy({ id: job.id });
+          if (execution && ['completed', 'failed'].includes(execution.status)) {
+            const current = await this.findGenericJob(job.id);
             if (current) {
               current.enabled = false;
               current.running = false;
@@ -384,8 +393,7 @@ export class JobsService implements OnModuleInit {
   }
 
   private async run(id: string): Promise<JobExecutionEntity> {
-    const job = await this.jobRepo.findOneBy({ id });
-    if (!job) throw new BadRequestException(`job ${id} not found`);
+    const job = await this.get(id);
     if (this.executingJobs.has(id)) {
       throw new BadRequestException(`job ${id} is already running`);
     }

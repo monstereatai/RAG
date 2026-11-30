@@ -1,5 +1,12 @@
+import { EnterpriseCollaborationModule } from '../enterprise-collaboration/enterprise-collaboration.module';
 import { Module } from '@nestjs/common';
 import { WorkflowController } from './workflow.controller';
+import { ProjectArtifactVersionsController } from './project-artifact-versions.controller';
+import { ProjectArtifactVersionsService } from './project-artifact-versions.service';
+import { ProjectWorkflowFollowupsController } from './project-workflow-followups.controller';
+import { ProjectWorkflowFollowupsService } from './project-workflow-followups.service';
+import { ProjectCodingTasksController } from './project-coding-tasks.controller';
+import { ProjectSandboxController } from './project-sandbox.controller';
 import { LlmModule } from '../../providers/llm/llm.module';
 import { ProductionWorkflowService } from './production-workflow.service';
 import { RagModule } from '../../rag/rag.module';
@@ -25,6 +32,7 @@ import { ProductionGitProviderService } from './production-git-provider.service'
 
 @Module({
   imports: [
+    EnterpriseCollaborationModule,
     LlmModule,
     RagModule,
     ArtifactsModule,
@@ -39,7 +47,13 @@ import { ProductionGitProviderService } from './production-git-provider.service'
     AgentLoopModule,
     GraphModule,
   ],
-  controllers: [WorkflowController],
+  controllers: [
+    WorkflowController,
+    ProjectCodingTasksController,
+    ProjectWorkflowFollowupsController,
+    ProjectSandboxController,
+    ProjectArtifactVersionsController,
+  ],
   providers: [
     ProductionWorkflowService,
     ProductionWorkflowTools,
@@ -50,6 +64,8 @@ import { ProductionGitProviderService } from './production-git-provider.service'
     ProductionProjectWorkspaceAgentService,
     ProductionTestAgentService,
     CodingTaskService,
+    ProjectArtifactVersionsService,
+    ProjectWorkflowFollowupsService,
   ],
   exports: [
     ProductionWorkflowService,

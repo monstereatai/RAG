@@ -176,7 +176,7 @@ describe('ProductionTestAgentService', () => {
         parentRunId: 'workflow-run-1',
         traceId: 'qa-run-1',
         checks: [
-          { name: 'lint', status: 'passed', exitCode: 0 },
+          { name: 'lint', status: 'passed', exitCode: 0, command: 'npm run lint' },
           { name: 'test', status: 'passed', exitCode: 0 },
           { name: 'build', status: 'passed', exitCode: 0 },
         ],

@@ -14,3 +14,6 @@
 
 - [未来产研工作流产物：Schema、Vue/React 与数字大屏](future-features.md)
 - [RAG Coding Task 与 Git 交付改造路线图（待确认）](002-coding-task-git-delivery.md)
+- [企业数字员工协作平台实施方案（进行中）](003-enterprise-agent-workspace.md)
+
+企业数字员工协作平台的执行记录统一放在 `enterprise-agent-workspace/`。父任务、子任务、决策、验证和阻塞各有一个固定文件，按源清单编号定位。实施期间保留记录和失败证据，结项后随项目计划归档。

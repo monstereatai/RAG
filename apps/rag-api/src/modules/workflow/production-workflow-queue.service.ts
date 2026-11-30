@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
-import { workerSettings } from './workflow-dispatch-contract';
+import { type FollowupWorkflowDispatchInput, workerSettings } from './workflow-dispatch-contract';
 import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
 import {
@@ -113,6 +113,14 @@ export type ProductionWorkflowJob =
       userId: string;
       tenantId?: string;
       dto: ReviseProductionWorkflowDto;
+    }
+  | {
+      id: string;
+      operation: 'followup';
+      threadId: string;
+      userId: string;
+      tenantId?: string;
+      dto: FollowupWorkflowDispatchInput;
     }
   | {
       id: string;

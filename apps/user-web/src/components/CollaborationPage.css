@@ -1,0 +1,245 @@
+.collaboration-page {
+  --collaboration-line: #e8e8e8;
+  --collaboration-blue: #1369b2;
+  --collaboration-muted: #595959;
+  display: grid;
+  grid-template-columns: minmax(225px, 280px) minmax(0, 1fr);
+  gap: 16px;
+  text-wrap: pretty;
+}
+
+.collaboration-sidebar,
+.collaboration-panel {
+  background: #fff;
+  border: 1px solid var(--collaboration-line);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+  align-self: start;
+}
+
+.collaboration-sidebar,
+.collaboration-panel,
+.collaboration-form,
+.collaboration-details,
+.collaboration-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.collaboration-sections,
+.collaboration-search,
+.collaboration-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collaboration-panel-heading {
+  justify-content: space-between;
+}
+
+.collaboration-panel-heading h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-panel-heading h3,
+.collaboration-details h3 {
+  font-size: 15px;
+}
+
+.collaboration-page button,
+.collaboration-page input,
+.collaboration-page select,
+.collaboration-page textarea {
+  border: 1px solid #d9d9d9;
+  border-radius: 4px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+  padding: 7px 10px;
+}
+
+.collaboration-page button:enabled {
+  cursor: pointer;
+}
+
+.collaboration-page :is(button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--collaboration-blue);
+  outline-offset: 2px;
+}
+
+.collaboration-page button:disabled {
+  opacity: .55;
+}
+
+.collaboration-page button:enabled:hover {
+  border-color: var(--collaboration-blue);
+}
+
+.collaboration-page button[aria-pressed=true] {
+  border-color: var(--collaboration-blue);
+  background: #f0f9ff;
+  color: var(--collaboration-blue);
+}
+
+.collaboration-page .collaboration-primary {
+  align-self: flex-end;
+  border-color: var(--collaboration-blue);
+  background: var(--collaboration-blue);
+  color: #fff;
+}
+
+.collaboration-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.collaboration-search input {
+  flex: 1;
+}
+
+.collaboration-resource-list,
+.collaboration-messages ol,
+.collaboration-details ul {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.collaboration-resource-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-messages,
+.collaboration-details {
+  border-top: 1px solid var(--collaboration-line);
+  padding-top: 12px;
+}
+
+.collaboration-messages ol {
+  max-height: min(54vh, 520px);
+  overflow: auto;
+}
+
+.collaboration-messages li {
+  background: #fafafa;
+  border: 1px solid var(--collaboration-line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-messages li p {
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+
+.collaboration-reply {
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-inline-start: 2px solid var(--collaboration-line);
+  overflow-wrap: anywhere;
+}
+
+.collaboration-messages time,
+.collaboration-empty,
+.collaboration-placeholder {
+  color: var(--collaboration-muted);
+  font-size: 14px;
+}
+
+.collaboration-messages time,
+.collaboration-details li button {
+  margin-left: 8px;
+}
+
+.collaboration-details summary {
+  cursor: pointer;
+}
+
+.collaboration-details ul {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-error {
+  color: #a82424;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .app-header:has(#tab-collaboration) {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .app-header:has(#tab-collaboration) .tabs {
+    flex-wrap: wrap;
+  }
+
+  .collaboration-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.collaboration-output-preview {
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.collaboration-sales-chart {
+  margin: 0;
+}
+
+.collaboration-sales-chart ol {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.collaboration-sales-chart li {
+  display: grid;
+  grid-template-columns: auto minmax(2rem, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.collaboration-sales-axis {
+  position: relative;
+  height: .85rem;
+  background: linear-gradient(to right, transparent 49.5%, currentColor 49.5%, currentColor 50.5%, transparent 50.5%);
+}
+
+.collaboration-sales-bar {
+  position: absolute;
+  inset-block: 16%;
+  background: #16785d;
+}
+
+.collaboration-sales-bar.negative {
+  background: #a82424;
+}
+
+.collaboration-metric-card {
+  margin: 0.5rem 0;
+  padding: 0.7rem 0.85rem;
+  border-inline-start: 3px solid currentColor;
+}
+
+.collaboration-metric-card p {
+  white-space: pre-line;
+}

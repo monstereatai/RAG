@@ -252,6 +252,7 @@ export class CodingTaskService implements OnModuleInit {
     threadId: string;
     ownerUserId: string;
     tenantId?: string;
+    omitRuntimeEvents?: boolean;
   }) {
     const task = await this.tasks.findOwnedCodingTask(
       input.taskId,
@@ -260,13 +261,15 @@ export class CodingTaskService implements OnModuleInit {
       input.threadId,
     );
     const context = this.parseContext(task.codingContext);
-    const events = await this.runtimeEvents.list(
-      task.threadId,
-      task.runId ?? undefined,
-      task.tenantId?.trim() || 'legacy',
-      undefined,
-      200,
-    );
+    const events = input.omitRuntimeEvents
+      ? []
+      : await this.runtimeEvents.list(
+          task.threadId,
+          task.runId ?? undefined,
+          task.tenantId?.trim() || 'legacy',
+          undefined,
+          200,
+        );
     return {
       taskId: task.id,
       runId: task.runId,
@@ -291,6 +294,52 @@ export class CodingTaskService implements OnModuleInit {
     };
   }
 
+  async getVerifiedSourceFile(input: {
+    taskId: string;
+    threadId: string;
+    ownerUserId: string;
+    tenantId: string;
+  }) {
+    const task = await this.tasks.findOwnedCodingTask(
+      input.taskId,
+      input.ownerUserId,
+      input.tenantId,
+      input.threadId,
+    );
+    const context = this.parseContext(task.codingContext);
+    const report = this.parseJson(task.verification) as
+      | Record<string, unknown>
+      | null;
+    if (
+      context.role !== 'qa' ||
+      context.task !== 'verify' ||
+      report?.artifactId !== context.artifactId ||
+      typeof report.artifactVersion !== 'string'
+    ) {
+      throw new ConflictException('没有可定位的 QA 源码版本');
+    }
+    const artifact = await this.artifacts.getStudioVersion(
+      context.artifactId,
+      input.ownerUserId,
+      input.threadId,
+    );
+    const metadata = this.parseJson(artifact.metadata) as
+      | Record<string, unknown>
+      | null;
+    if (
+      artifact.tenantId !== input.tenantId ||
+      artifact.kind !== 'code' ||
+      !artifact.filename.toLowerCase().endsWith('.zip') ||
+      String(metadata?.version ?? artifact.id) !== report.artifactVersion
+    ) {
+      throw new ConflictException('QA 报告与源码版本不匹配');
+    }
+    return this.artifacts.getFileOwned(artifact.id, input.ownerUserId, {
+      tenantId: input.tenantId,
+      threadId: input.threadId,
+    });
+  }
+
   async getReportFile(input: {
     taskId: string;
     threadId: string;
@@ -309,6 +358,48 @@ export class CodingTaskService implements OnModuleInit {
     }
     const artifact = await this.getQaArtifact(task, task.outputArtifactId, 'qa-report', input);
     return this.artifacts.getFileOwned(artifact.id, input.ownerUserId);
+  }
+
+  async getDeliveryFile(input: {
+    taskId: string;
+    threadId: string;
+    ownerUserId: string;
+    tenantId: string;
+  }) {
+    const task = await this.get({ ...input, omitRuntimeEvents: true });
+    if (task.taskType !== 'code' || !task.outputArtifactId) {
+      throw new ConflictException('编码任务没有已绑定的交付包');
+    }
+    const report = task.verification as {
+      checksSha256?: unknown;
+      source?: {
+        baseArtifactId?: unknown;
+        filesSha256?: unknown;
+      };
+    } | null;
+    if (!report?.source?.filesSha256 || !report.checksSha256) {
+      throw new ConflictException('交付包缺少与检查匹配的源码记录');
+    }
+    const file = await this.artifacts.getFileOwned(
+      task.outputArtifactId,
+      input.ownerUserId,
+      { tenantId: input.tenantId, threadId: input.threadId },
+    );
+    const metadata = file.artifact.metadata;
+    if (
+      file.artifact.kind !== 'code' ||
+      !file.artifact.filename.toLowerCase().endsWith('.zip') ||
+      report.source.baseArtifactId !== task.artifactId ||
+      metadata?.codingTaskId !== task.taskId ||
+      metadata.sourceArtifactId !== task.artifactId ||
+      metadata.verifiedFilesSha256 !== report.source.filesSha256 ||
+      metadata.verificationChecksSha256 !== report.checksSha256 ||
+      metadata.deliveryZipSha256 !==
+        createHash('sha256').update(file.body).digest('hex')
+    ) {
+      throw new ConflictException('交付包与编码任务的源码或检查记录不一致');
+    }
+    return file;
   }
 
   async getLogsFile(input: {
@@ -765,11 +856,22 @@ export class CodingTaskService implements OnModuleInit {
         };
         verification = {
           checkedAt: new Date().toISOString(),
+          source: null,
           diff: { added: [], modified: [], deleted: [] },
           checks: { lint: check, test: check, build: check },
         };
       }
       const checks = Object.values(verification.checks);
+      const checksSha256 = createHash('sha256')
+        .update(
+          JSON.stringify(
+            (['lint', 'test', 'build'] as const).map((name) => {
+              const { status, command, exitCode } = verification.checks[name];
+              return [name, status, command, exitCode];
+            }),
+          ),
+        )
+        .digest('hex');
       const hasApplicableCheck = checks.some(
         (check) => check.status === 'passed' || check.status === 'failed',
       );
@@ -793,6 +895,9 @@ export class CodingTaskService implements OnModuleInit {
       let outputArtifactId: string | null = null;
       if (hasDiff) {
         try {
+          if (!verification.source) {
+            throw new ConflictException('缺少交付所需的源码检查记录');
+          }
           const outputArtifact = await this.workspace.exportWorkspace(
             task.threadId,
             task.ownerUserId!,
@@ -802,6 +907,11 @@ export class CodingTaskService implements OnModuleInit {
               role: context.role as 'frontend' | 'backend',
               parentRunId: context.parentRunId,
               traceId: task.runId!,
+              verification: {
+                source: verification.source,
+                checkedAt: verification.checkedAt,
+                checksSha256,
+              },
             },
           );
           outputArtifactId = outputArtifact.id;
@@ -852,7 +962,7 @@ export class CodingTaskService implements OnModuleInit {
           status === 'verification_failed'
             ? '一项或多项声明的 package script 检查失败。'
             : null,
-        verification: JSON.stringify(verification),
+        verification: JSON.stringify({ ...verification, checksSha256 }),
         outputArtifactId,
         lastCompletedStep: output.steps.length,
       });

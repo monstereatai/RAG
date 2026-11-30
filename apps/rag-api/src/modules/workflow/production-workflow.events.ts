@@ -323,6 +323,9 @@ export class ProductionWorkflowEvents {
       pluginKeys: state.pluginKeys,
       pluginTools: state.pluginTools,
       projectId: state.projectId,
+      ...(state.collaborationProjectId
+        ? { collaborationProjectId: state.collaborationProjectId }
+        : {}),
       userId,
       tenantId: state.tenantId,
       currentRole: state.currentRole,

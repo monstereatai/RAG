@@ -239,13 +239,14 @@ describe('AgentOpsAdminController task owner isolation', () => {
         'thread-1',
         'owner-1',
         'tenant-1',
-        { confirmPush: true },
+        { confirmPush: true, includeWorkingChanges: true },
       ),
     ).resolves.toMatchObject({ branch: 'codex/thread-1' });
     expect(projectWorkspace.pushWorkspaceBranch).toHaveBeenCalledWith(
       'thread-1',
       'owner-1',
       'tenant-1',
+      true,
       true,
     );
   });

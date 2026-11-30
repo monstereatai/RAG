@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/api/mcp-connectors-controller/README.md
+/:
+  en: 6e2989b4f1f69fc3
+  zh: 375db4585daf0270
+/deepseek-ai-dsh-api-mcp-connectors-controller:
+  en: 5d7e3a7b13ccc7bf
+  zh: 1612db0225b19aee
+/deepseek-ai-dsh-api-mcp-connectors-controller/summary:
+  en: 3ccaea61a7bcc480
+  zh: 5f9d9b0c558785d5
+/deepseek-ai-dsh-api-mcp-connectors-controller/use-this-package:
+  en: 152c0b745d72f775
+  zh: 109ac6bddf3237b8
+/deepseek-ai-dsh-api-mcp-connectors-controller/understand-the-implementation:
+  en: c972da7cec1ee4d5
+  zh: ec05dbe25d0842c7
+/deepseek-ai-dsh-api-mcp-connectors-controller/known-limitations:
+  en: 67ae4c1a20c8a4b8
+  zh: a416ce5554e67ae0
