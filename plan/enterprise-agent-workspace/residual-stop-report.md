@@ -19,6 +19,9 @@ blocked≠通过；不伪报 Goal 完成。
 - `desktop-host-policy.spec.ts`（N02–N08 契约 6 passed）
 - Nest 入站/店铺路由已注册（`ImInboundController` / `ShopSyncController`，无凭证 fail-closed）
 - 入站成功后生成 ack/审批卡 `dispatch`（`planned_not_sent`，不伪发送）
+- HTTP 面单测：`im-inbound.controller.spec.ts` 5 passed
+- 父任务原文验收对照：[incomplete-parents-acceptance.md](incomplete-parents-acceptance.md)
+- N09.05 签名探测：`npm run probe:desktop-signing` → evidence blocked（不冒充真机安装通过）
 - H05.03 soft 已验；硬磁盘仅为残余增强手册
 
 ## 下次首个可执行任务（需主人输入）

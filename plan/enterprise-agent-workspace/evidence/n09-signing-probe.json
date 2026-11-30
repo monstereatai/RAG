@@ -1,0 +1,11 @@
+{
+  "id": "n09_05_signing_probe",
+  "checkedAt": "2026-11-30T13:33:47.041Z",
+  "platform": "darwin",
+  "macCodesignIdentityPresent": false,
+  "windowsCertEnvPresent": false,
+  "appleNotaryEnvPresent": false,
+  "unitContracts": "desktop/deepseek-harness/apps/desktop/tests/primary-runtime-signing.spec.ts",
+  "status": "blocked",
+  "blocker": "real OS install/upgrade/failure evidence requires owner signing certs; probe does not claim pass"
+}
