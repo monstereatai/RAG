@@ -117,4 +117,33 @@ describe('ImInboundController HTTP surface', () => {
       .send({ Encrypt: 'cipher' });
     expect(res.status).toBe(400);
   });
+
+  it('ingests WeCom aibot inbound when BotID/Secret configured', async () => {
+    map['wecom.botId'] = 'bot-1';
+    map['wecom.botSecret'] = 'sec-1';
+    const res = await request(app!.getHttpServer())
+      .post('/channels/wecom/aibot/inbound')
+      .set('x-tenant-id', 't1')
+      .send({
+        msgid: 'http-aibot-1',
+        aibotid: 'bot-1',
+        chattype: 'group',
+        chatid: 'g1',
+        from: { userid: 'u1' },
+        msgtype: 'text',
+        text: { content: '@bot hello' },
+      });
+    expect([200, 201]).toContain(res.status);
+    expect(res.body.mode).toBe('aibot_ws');
+    expect(res.body.result.ok).toBe(true);
+    expect(res.body.dispatch.delivery).toBe('planned_not_sent');
+  });
+
+  it('fail-closes DingTalk stream probe without ClientId/Secret', async () => {
+    const res = await request(app!.getHttpServer()).post(
+      '/channels/dingtalk/stream/probe',
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.message?.code || res.body.code).toBeTruthy();
+  });
 });

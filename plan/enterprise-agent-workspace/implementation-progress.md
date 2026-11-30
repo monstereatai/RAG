@@ -168,11 +168,11 @@
 | --- | --- | --- | --- | --- | --- |
 | C05 | P1 | 工作群与渠道管理 | verified | 5/5 | [群管理复用](c05-group-admin.md) |
 | J04 | P1 | 钉钉接入调研与配置 | verified | 5/5 | [钉钉调研](j04-dingtalk-research.md) · 2026-11-30 |
-| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | `dingtalk-bot-adapter` + Stream 会话 · J05.05 live 群待确认 |
-| J06 | P1 | 钉钉回复与任务卡片 | blocked | 4/5 | 文本/卡片/关联/时限已验 · J06.05 live 显示待确认 |
+| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | Stream 运行时+本地 WS 契约已验 · J05.05 待 ClientId/真群 |
+| J06 | P1 | 钉钉回复与任务卡片 | blocked | 4/5 | sessionWebhook ack 已挂 · J06.05 待 ClientId live |
 | J07 | P1 | 企业微信接入调研与配置 | verified | 5/5 | [企微调研](j07-wecom-research.md) · 2026-11-30 |
-| J08 | P1 | 企业微信消息接收 | blocked | 4/5 | `wecom-bot-adapter` + Stream 会话 · J08.05 live 群待确认 |
-| J09 | P1 | 企业微信回复与任务卡片 | blocked | 4/5 | 文本/卡片/关联/被动窗已验 · J09.05 live 显示待确认 |
+| J08 | P1 | 企业微信消息接收 | blocked | 4/5 | aibot 长连接+本地 WS 契约已验 · J08.05 待本机 live |
+| J09 | P1 | 企业微信回复与任务卡片 | blocked | 4/5 | aibot_respond_msg ack 已挂 · J09.05 待本机 live |
 | J10 | P1 | 单机器人多岗位路由 | verified | 5/5 | `channel-adapter-contract` 岗位别名 |
 | J12 | P1 | 群数据与消息同步 | verified | 5/5 | `channel-sync` · loop dedupe |
 | J13 | P1 | 外部审批交互 | verified | 5/5 | `channel-approval-callback` |

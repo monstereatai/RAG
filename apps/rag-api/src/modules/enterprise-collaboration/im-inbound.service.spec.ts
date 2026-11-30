@@ -119,4 +119,27 @@ describe('ImInboundService (Nest fail-closed bootstrap)', () => {
     expect(dispatch?.delivery).toBe('planned_not_sent');
     expect(dispatch?.channel).toBe('wecom');
   });
+
+  it('deliverDingTalkSessionWebhook posts when unexpired', async () => {
+    const svc = new ImInboundService(configWith({}));
+    const original = global.fetch;
+    global.fetch = jest.fn(async () => ({ ok: true })) as unknown as typeof fetch;
+    try {
+      const ok = await svc.deliverDingTalkSessionWebhook(
+        'https://example.test/session',
+        Date.now() + 60_000,
+        { msgtype: 'text', text: { content: 'ack' } },
+      );
+      expect(ok).toBe(true);
+      expect(global.fetch).toHaveBeenCalled();
+      const expired = await svc.deliverDingTalkSessionWebhook(
+        'https://example.test/session',
+        Date.now() - 1,
+        { msgtype: 'text', text: { content: 'ack' } },
+      );
+      expect(expired).toBe(false);
+    } finally {
+      global.fetch = original;
+    }
+  });
 });

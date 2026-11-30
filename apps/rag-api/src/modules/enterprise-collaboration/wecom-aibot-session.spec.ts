@@ -1,7 +1,11 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer } from 'ws';
 import {
   buildAibotRespondStream,
   isAibotMsgCallback,
   parseWeComAibotMsgCallback,
+  WeComAibotLiveSession,
 } from './wecom-aibot-session';
 
 describe('wecom-aibot-session', () => {
@@ -66,5 +70,82 @@ describe('wecom-aibot-session', () => {
     expect(parsed.body.msgtype).toBe('stream');
     expect(parsed.body.stream.finish).toBe(true);
     expect(parsed.body.stream.content).toBe('已接收，处理中');
+  });
+
+  it('live session subscribes and handles aibot_msg_callback over local WS', async () => {
+    const httpServer = createServer();
+    const wss = new WebSocketServer({ server: httpServer });
+    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const { port } = httpServer.address() as AddressInfo;
+
+    wss.on('connection', (socket) => {
+      socket.on('message', (data) => {
+        const msg = JSON.parse(String(data)) as {
+          cmd?: string;
+          headers?: { req_id?: string };
+        };
+        if (msg.cmd === 'aibot_subscribe') {
+          socket.send(
+            JSON.stringify({
+              headers: { req_id: msg.headers?.req_id },
+              errcode: 0,
+              errmsg: 'ok',
+            }),
+          );
+          socket.send(
+            JSON.stringify({
+              cmd: 'aibot_msg_callback',
+              headers: { req_id: 'cb-1' },
+              body: {
+                msgid: 'local-m1',
+                aibotid: 'bot-1',
+                chattype: 'single',
+                from: { userid: 'u1' },
+                msgtype: 'text',
+                text: { content: 'ping' },
+              },
+            }),
+          );
+        }
+      });
+    });
+
+    const got = await new Promise<{
+      subscribed: boolean;
+      msgid?: string;
+    }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('local_ws_timeout')), 5_000);
+      let subscribed = false;
+      const session = new WeComAibotLiveSession(
+        {
+          botId: 'bot-1',
+          secret: 'sec-1',
+          wsUrl: `ws://127.0.0.1:${port}`,
+        },
+        {
+          onSubscribed: (r) => {
+            subscribed = r.ok;
+          },
+          onMessage: ({ body }) => {
+            clearTimeout(timer);
+            session.stop();
+            resolve({ subscribed, msgid: body.msgid });
+          },
+          onError: (err) => {
+            clearTimeout(timer);
+            session.stop();
+            reject(new Error(err));
+          },
+        },
+        { pingIntervalMs: 60_000, maxBackoffMs: 1_000 },
+      );
+      session.start();
+    });
+
+    expect(got.subscribed).toBe(true);
+    expect(got.msgid).toBe('local-m1');
+
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   });
 });
