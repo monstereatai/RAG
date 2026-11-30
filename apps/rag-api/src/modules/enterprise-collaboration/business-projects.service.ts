@@ -40,8 +40,10 @@ import type {
   ResourcePage,
   ResourceUpdate,
 } from './collaboration.dto';
-
-const workflowRoute = 'production_workflow';
+import {
+  WORKFLOW_ROUTE as workflowRoute,
+  resourceIdColumnFor,
+} from './domain-resource-ids';
 
 const contextResources = {
   task: 'target.resultSummary',
@@ -1224,7 +1226,8 @@ export class BusinessProjectsService {
           "target.verification IS NOT NULL AND target.verification <> ''",
         );
     }
-    return { idColumn: type === 'workflow' ? 'threadId' : 'id', owner, label };
+    // Workflow links intentionally key by production threadId, never a bare chat id.
+    return { idColumn: resourceIdColumnFor(type), owner, label };
   }
 
   private async authorize(

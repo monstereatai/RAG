@@ -20,15 +20,34 @@ export const createProject = z
   })
   .strict();
 
+export const groupSettings = z
+  .object({
+    orgLabel: z.string().trim().max(120).optional(),
+    allowAgentInvite: z.boolean().optional(),
+    defaultProjectId: resourceId.nullable().optional(),
+  })
+  .strict();
+
 export const updateResource = z
   .object({
     name: name.optional(),
     status: status.optional(),
+    settings: groupSettings.optional(),
   })
   .strict()
-  .refine(({ name, status }) => name !== undefined || status !== undefined);
+  .refine(
+    ({ name, status, settings }) =>
+      name !== undefined || status !== undefined || settings !== undefined,
+  );
 
 export const updateMember = z.object({ role }).strict();
+export const groupMemberType = z.enum(['human', 'agent']);
+export const updateGroupMember = z
+  .object({
+    memberType: groupMemberType.default('human'),
+    role,
+  })
+  .strict();
 export const updateGroupDefaultProject = z
   .object({ projectId: resourceId.nullable() })
   .strict();
@@ -92,6 +111,7 @@ export const sendGroupMessage = z
     replyToMessageId: resourceId.optional(),
     projectId: resourceId.optional(),
     mentions: z.array(mention).max(20).default([]),
+    attachmentRefs: z.array(resourceId).max(20).default([]),
   })
   .strict()
   .refine(({ content, mentions }) =>
@@ -104,6 +124,29 @@ export const sendGroupMessage = z
         content.slice(start + 1, end).trim().length > 0,
     ),
   );
+
+/** E03.01 — stable client-facing message envelope. */
+export type GroupMessageEnvelope = {
+  id: string;
+  tenantId: string;
+  groupId: string;
+  sequence: string;
+  senderType: 'human' | 'agent';
+  senderId: string;
+  idempotencyKey: string;
+  content: string;
+  mentions: z.infer<typeof mention>[];
+  replyToMessageId: string | null;
+  attachmentRefs: string[];
+  projectId: string | null;
+  createdAt: Date;
+  /** E03.03 — in-app delivery; not a persisted column. */
+  delivery?: {
+    status: 'queued' | 'delivered' | 'failed';
+    reason?: string;
+    updatedAt: string;
+  };
+};
 
 export function parseCollaborationInput<T>(
   schema: z.ZodType<T>,

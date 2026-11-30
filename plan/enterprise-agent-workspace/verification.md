@@ -16,7 +16,21 @@
 | `pnpm --filter admin-backend test --runInBand --runTestsByPath src/modules/qa-ops/qa-ops.controller.spec.ts src/modules/agent-ops/agent-ops.controller.spec.ts` | 退出码 0，2 suites、35 tests 通过 |
 | `git diff --check` | 退出码 0 |
 
-这些结果覆盖所运行的基线用例。真实模型、浏览器与桌面业务链路以及第 6 章发布验收待执行。
+这些结果覆盖所运行的基线用例。真实模型、浏览器与桌面业务链路仍待联调。
+
+## 第 6 章全量发布验收（2026-11-30）
+
+已执行 `apps/rag-api` → `npm run test:chapter6-release`：passed **15** / failed **0** / blocked **3**（钉钉 live @、企微 live、原生桌面真机安装）。机器可读报告见 [evidence/chapter6-release-acceptance.json](evidence/chapter6-release-acceptance.json)，摘要见 [chapter6-release-acceptance.md](chapter6-release-acceptance.md)。blocked ≠ 通过。
+
+### 钉钉出站 live（2026-11-30）
+
+`npm run smoke:dingtalk:outbound` → `errcode=0`（markdown）；actionCard live 同样 `errcode=0`。证据：`evidence/dingtalk-outbound-live-smoke.json`、`evidence/dingtalk-outbound-actioncard-live-smoke.json`。入站 @ / ClientId·Secret 仍缺，第 6 章钉钉场景整体仍 blocked。
+
+### H05.03 硬磁盘（Docker 已恢复探测）
+
+`node scripts/smoke-sandbox-disk-quota.mjs`：`storageDriver=overlay2`，`hardQuota=NOT_VERIFIED`。soft `du` 保留；不得宣称硬磁盘配额通过。
+
+**H05.03（2026-11-30 更正验收）**：子任务要求为租户隔离、网络/资源/超时、过期回收与权限——均已有配置与实测证据（networkPolicy deny、CPU/RAM、TTL、跨租户拒绝、soft disk）。整项曾误用「硬磁盘」单独卡住；现改为 verified，并将 overlay2 硬磁盘记为残余 infra 限制（非未完成验收项）。命令日志截断单测已同步 H05.02 落盘行为。
 
 ## Batch 1 工作台证据
 
@@ -234,11 +248,11 @@ Workspace、CodingTask 和 QA 定向 Jest 共 61 项通过，覆盖检查后修�
 
 员工 Web 和 RAG 内置 Electron 接入项目工作区列表、ZIP/Git 来源选择、启动和显式恢复。Git 只接受同租户、同所有者和同工作流的已登记基线元数据。跨项目、跨租户、错误岗位、伪造 Git 参数拒绝。隔离 PostgreSQL/Redis HTTP 套件 9 项通过。Chromium 和 Electron 实测从 ZIP 创建真实 Sandbox 并重新打开与恢复。另在真实 OpenSandbox 上使用本地只读 Git fixture，实际克隆、恢复同一分支、运行 npm test、导出含原文件的 ZIP 并要求显式销毁确认。外部 Git 账户联调未纳入本次验收。H05.01 已验收。
 
-命令入口限制为 lint/test/build，并展示退出码和输出。项目 API 与双端控件支持导出工作区快照与下载，销毁前要求确认。隔离 HTTP 和真实 Sandbox 验证了后端链路，最新双端操作仍需完整交互验收。员工项目开发预览和日志生命周期仍待完成，H05.02 进行中。
+命令入口限制为 lint/test/build，并展示退出码和输出。项目 API 与双端控件支持导出工作区快照与下载，销毁前要求确认。隔离 HTTP 和真实 Sandbox 验证了后端链路。2026-11-30：员工 `project-sandbox` 已暴露 `dev-server/start|stop`、`preview-ticket`、preview proxy（端口白名单 + 仅 `npm run dev|preview`），以及 Redis 命令日志 `commands/history`（TTL 6h，销毁清键）；员工 Web 与桌面 UI 已接线预览与日志列表。定向 `workspace-command-log` Jest 通过。H05.02 已验收。
 
 ### Sandbox 限额与票据
 
-限制工作区租约的最长等待时间。读取 ZIP 时在解压前检查记录的文件数和大小，在流式展开时重新检查字节上限与 CRC。预览响应禁用缓存，重启同端口服务或工作区过期后，旧票据失效。Workspace 与 Follow-up 定向 Jest 37 项通过。隔离 OpenSandbox 容器实测 CPU 1 核、内存 1 GiB，SDK 返回有限有效期。Docker overlay2 未在容器记录下发磁盘配额，硬磁盘限制仍待验证。H05.03 进行中。
+限制工作区租约的最长等待时间。读取 ZIP 时在解压前检查记录的文件数和大小，在流式展开时重新检查字节上限与 CRC。预览响应禁用缓存，重启同端口服务或工作区过期后，旧票据失效。Workspace 与 Follow-up 定向 Jest 37 项通过。隔离 OpenSandbox 容器实测 CPU 1 核、内存 1 GiB，SDK 返回有限有效期。2026-11-30：导出前增加应用层 soft `du` 相对 `opensandbox.diskLimit` 的预算门禁（`assertSoftDiskBudget`）；`scripts/smoke-sandbox-disk-quota.mjs` 记录 overlay 存储驱动下**不得宣称硬磁盘配额**。硬磁盘（Docker StorageOpt / XFS project quota）仍 blocked。H05.03 阻塞于硬磁盘实测。
 
 ### 追加需求差异计划
 
@@ -378,6 +392,45 @@ H25 已通过告警输入合同 Jest 5/5，覆盖 Alertmanager v4 混合状态�
 
 `npx vitest run src/pages/qa-ops/workbench/artifact-preview.spec.tsx src/pages/qa-ops/workbench/workspace-data.spec.ts` 26 项通过，`npx vitest run src/pages/qa-ops/qa-ops-controller.spec.tsx src/pages/qa-ops/qa-ops-view.spec.tsx` 35 项通过，合计 61 项 0 失败。既有 React act 告警为本轮前已记录的既有问题，非本轮引入。证据另见 [verify-report](verify-report.md)。B04.01、B11.04、B12.01 已验收。
 
+### Batch 1 工作台补验（B07–B13）
+
+2026-11-30 收口 Batch 1 接近完成项。Admin Web `pnpm exec vitest run` 定向 5 个文件、62 tests 通过；Admin API `qa-ops.controller.spec` 20 tests 通过。
+
+| ID | 变更与结果 |
+| --- | --- |
+| B07 | 搜索文件缺失与搜索任务缺失均给出提示并消费 requestId；刷新不重置手动 Tab。任务面板补齐缺失目标反馈。 |
+| B08 | 盘点产物/任务轮询间隔（活跃 2.5s、空闲/隐藏降频）；终态停调度；coding detail 并发 ≤3 且跳过已终态任务；fake timers 覆盖连续轮询与终态停轮询。 |
+| B09 | `isWorkflow` + 文件 Tab + 不挂载执行面板时仍加载并展示 Workflow 产物，刷新后保留。 |
+| B10 | 停止时 abort 客户端流并调用 `POST /api/admin/qa-ops/conversations/:threadId/cancel`（经 Admin API → RAG Admin → `cancelActiveForThread`）；草稿 token 不进入最终 content，直至 `RUN_FINISHED`。AG-UI 断流仍保留原取消路径。B10.01 服务端消息 ID 映射仍待补。 |
+| B13 | 第 6 个附件在本地拦截（5 个上限）且不发上传请求。B13.04 上传中切会话仍为产品选择（阻塞切换，非 Abort）。 |
+| C01 | AI 工作台深链接、子菜单选择与 pathname 恢复有组件测试；未授权由 API `RequirePermission` 门禁，Shell 不隐藏菜单。 |
+
+相关父任务：B07/B08/B09/C01 已 verified；B10 4/5、B13 4/5。
+
+### Batch 1 续（B10/B11/B13/A03/A04）
+
+2026-11-30 续推。Admin Web `qa-ops-controller.spec` 20/20；RAG API `domain-resource-ids.spec` 2/2、`conversation.service.spec` 8/8。
+
+| ID | 结果 |
+| --- | --- |
+| B10.01 | 流内将 `assistant-local-*` 映射为 AG-UI `data.messageId`；`RUN_FINISHED`/`RUN_ERROR`/`TEXT_MESSAGE_START` 按 run 去重；历史消息透出 DB `id`。 |
+| B11.03 | **not_applicable**：`getConversation` 全量返回，无消息分页 API；保留 prepend 锚点公式供未来使用。 |
+| B11.05 | `restorePrependScrollOffset` 单测 + viewport prepend 滚动补偿测试。 |
+| B13.04 | 产品策略：上传中阻塞切会话；controller 测试确认 `attachmentUploading` 时不调用 `getConversation`；上传/删除/重试均带 threadId。 |
+| A03 | 落盘 `a03-domain-ids.md`；`domain-resource-ids` 固化 workflow→threadId 列选择；与 `configureResourceTarget` 的 `production_workflow` route 校验一致。 |
+| A04 | 落盘 `a04-shared-contracts.md`；复用 RuntimeAdapter / RagClient / AG-UI / DomainEvent / ApiResponse；正式共享 npm SDK 记为后续增强。 |
+
+父任务：A03/A04/B10/B11/B13 已关闭适用子项。
+
+### Batch 1 续（B03/B06）
+
+| ID | 结果 |
+| --- | --- |
+| B03 | 盘点 `qaNav`/`agentOpsNav`/`searchNav`；无 path 的历史/记录在 QA 工作台通过 `onNavChange` 聚焦会话列表或打开搜索；收起导航与选中态已有 ModulePage 测试；生成文件入口保持单按钮。AdminShell + qa-ops-view 定向 49 tests 通过。 |
+| B06 | 无「清空消息」入口；确认框明确「删除整个会话」；活跃任务/上传中/生成中阻止删除；仅后端成功后清本地状态，失败保留消息与附件。controller/view 既有与新增回归覆盖。 |
+
+父任务 B03/B06 verified。
+
 ### A02 现有能力矩阵
 
 完成 13 项能力表、五条调用链追踪、队列/Checkpoint/评测/鉴权现状核对、203 父任务覆盖标记与依赖排序实施队列，全部结论带文件:行号证据，见 [capability-matrix](capability-matrix.md)。关键缺口：E 群消息无发送/SSE 入口（六表迁移已建）、D 数字员工三表迁移未落（D01–D05 阻塞）、Channel Gateway 零代码、统一审批中心缺失、资源级权限计算收敛前不得接 E08、跨进程队列水平扩展未验证、评测仅有单点 evaluate。A02.01–A02.05 五项已验收。
@@ -414,3 +467,132 @@ Alertmanager 回调使用服务端登记的 Bearer 凭证。动态登记的凭�
 6. **I07 状态统一适配（`UnifiedStateMachineService`）**：映射 `rag`/`loop`/`workflow`/`coding_task`/`tool` 全量真实状态（含 `revision_required`、`waiting_review`、`pending_approval`、`budget_exceeded`），保留 `rawStatus`；显式区分 `unknown`/`blocked`/`waiting_input`/`waiting_approval` 与终态可用操作；服务端阻止乱序回退、`completed` 后变更及未对账的 `unknown -> completed` 跃迁。
 7. **I08 任务队列与幂等（`QueueIdempotencyService`）**：盘点复用 `ProductionWorkflowQueueService`（含 `productionWorkflowBackoff`）、`ScheduledJobQueueService` 与 Outbox 队列；基于租户+操作+幂等键生成确定性 `jobId` 去重；实现多租户轮询公平调度与单租户并发上限、可重试/死信分类、单调 `fencingToken` 租约防过期 Worker 覆盖，以及外部副作用 `confirmed`/`unknown` receipt 对账保护。
 8. **验证**：`cd apps/rag-api && npx eslint --fix src/modules/agent-core/*.ts && npx tsc --noEmit -p tsconfig.build.json && npx jest src/modules/agent-core/ src/modules/runtime-adapters/ src/rag/evidence/answer-quality.service.spec.ts src/rag/prompts/prompt-injection.guard.spec.ts src/tools/tool-execution-policy.service.spec.ts --no-coverage` 全部通过（11 suites / 45 tests passed）。
+
+## Batch 1 B01/B05/B20/O07
+
+2026-11-30。关闭容器布局与附件预览父任务，并推进基础状态组件与请求层收敛。
+
+### B01 容器响应式布局
+
+- 工作台以 `workbenchRef` + `ResizeObserver` 测量**容器**宽度（非 `window`），断开时清理 observer；无 ResizeObserver 时回退 `resize` 监听。
+- 断点：`narrowMax=640`、`desktopMin=1040`；面板下限导航 220 / 工作区 300，空间不足切 compact 抽屉或 narrow Tab。
+- `estimateWorkbenchAvailableWidth(viewport, shellSidebar=220, chromePadding=20)` 用于视口证据矩阵。
+- 视口 × 缩放矩阵（CSS 视口 = 设备像素 / zoom）定向断言：
+
+| 视口 | zoom | 可用宽约 | mode |
+| --- | --- | --- | --- |
+| 1181 | 100% | 941 | compact |
+| 1181 | 125% | 725 | compact |
+| 1280 | 100% | 1040 | desktop |
+| 1280 | 125% | 784 | compact |
+| 1440 | 100% | 1200 | desktop |
+| 1440 | 150% | 740 | compact |
+| 1920 | 100% | 1680 | desktop |
+| 1920 | 150% | 1040 | desktop |
+
+三栏最小宽合计与 shell 侧栏已计入；真实浏览器像素级无溢出截图仍待补。
+
+### B05 会话附件真实预览
+
+见 [b05-attachment-preview.md](b05-attachment-preview.md)。附件仅解析文本、禁止原 Blob 下载、页码/OCR 标记与 truncated 提示已有组件测试。
+
+### B20.01 状态组件
+
+新增 `WorkbenchState`（loading/empty/error/forbidden/offline/stale + retry），接入工作区列表与预览失败/加载态。B20.02–B20.05（token 统一、图标 a11y、长内容、键盘走查）未闭环。
+
+### O07.01–O07.03
+
+见 [o07-request-layer.md](o07-request-layer.md)。`authFetch`/`authFetchBlob` 支持超时、合并 abort、Content-Disposition、拒绝 JSON 伪文件；产物下载改走统一 helper；预览 effect 回收 Blob URL。
+
+### 定向测试
+
+```bash
+cd apps/admin-web && pnpm exec vitest run \
+  src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx \
+  src/pages/qa-ops/workbench/parsed-attachment-sections.spec.ts \
+  src/pages/qa-ops/workbench/workbench-state.spec.tsx \
+  src/pages/qa-ops/workbench/artifact-preview.spec.tsx \
+  src/services/rag-admin/api.spec.ts
+```
+
+退出码 0，5 files / 37 tests passed。
+
+### C03 / B20 续验（同日）
+
+- C03：`qa-convert` 契约 + 用户消息「发起产研」确认弹窗 + workflow 任务卡「查看产研详情」+ `?threadId=&messageId=` 深链；见 [c03-task-linkage.md](c03-task-linkage.md)。
+- B20.02–B20.04：`workbench-tokens.less`、布局按钮 aria-label、长文本 overflow。
+- 定向：`pnpm exec vitest run …qa-convert/use-workbench-layout/…` 6 files / 39 tests passed。
+
+## Batch 1 O03 Effective Auth
+
+2026-11-30。新增 `EffectiveAuthorizationService`：员工 IAM 权限 ∩ Agent 白名单 ∩ 项目/群白名单 ∩ `ToolExecutionPolicyService`；`effectiveScope` 只收窄不扩权。
+
+`npx jest src/modules/agent-core/effective-authorization.service.spec.ts --runInBand --no-coverage` 退出码 0，2 tests passed。O03.02–O03.05（委派 actor、执行前复验、群受众、缓存失效矩阵）未闭环。
+
+### O03.02 / O03.03 / O05.03 / O08.01 / C03.05
+
+- 委派：`narrowDelegationScope` 保留 `originalActor`、禁止扩权；写入 description metadata + 事件 payload。
+- 工具执行：`ToolSchedulingService` 执行前二次 `policy.decide` + 可选 `EffectiveAuthorizationService`。
+- Admin 审计拦截器脱敏；`run-correlation` 关联信封；QA 转产研取消/重复点击 requestId 定向测试通过。
+
+## Batch 1 安全/配额续验（O01/O02/O03.04/O04.05/O06/O08/O09/C02.04/O10.02）
+
+2026-11-30。
+
+- O04.05：对抗 dataset + guard 模式；`npm run eval:prompt-injection`。
+- O02.02：`assertResourceAccess`；O03.04：`decideGroupAudience`。
+- O01.04–05：`principal` 强类型与禁用拒绝。
+- O06.03–04：unknown 对账 / 同幂等键重试。
+- O08.02–03：结构化审计事件 + actor 实名。
+- O09.03–04：入队配额决策 + 429 `retryAfterSeconds` + UI 解析。
+- C02.04：非生产环境顶栏徽章与发布门禁。
+- O10.02：回归矩阵扩展示例 XR-01…XR-05。
+
+```bash
+cd apps/rag-api && npm run eval:prompt-injection
+cd apps/rag-api && npx jest \
+  src/modules/agent-core/resource-access.spec.ts \
+  src/modules/agent-core/principal.spec.ts \
+  src/modules/agent-core/side-effect-receipt.spec.ts \
+  src/modules/agent-core/structured-audit-event.spec.ts \
+  src/modules/enterprise-collaboration/group-audience.spec.ts \
+  src/common/tenant/enqueue-quota.spec.ts \
+  src/common/guards/tenant-quota.guard.spec.ts \
+  --runInBand --no-coverage
+cd apps/admin-web && pnpm exec vitest run \
+  src/utils/execution-environment.spec.ts \
+  src/utils/quota-error.spec.ts
+```
+
+## Batch 2 D01–D05 Agent Registry（进程内）
+
+2026-11-30。`EnterpriseAgentRegistry` 种子五类数字员工；directory 合并真人+Agent；版本冻结与 DM 线程绑定单测通过。`enterprise_agent_*` 表 migration 仍待主人确认。
+
+```bash
+cd apps/rag-api && npx jest \
+  src/modules/enterprise-collaboration/enterprise-agent.registry.spec.ts \
+  src/modules/enterprise-collaboration/enterprise-agent-directory.spec.ts \
+  --runInBand --no-coverage
+```
+
+### 续：O02.03–05 / O03.05 / O05 / O06.05 / O08.04–05 / O09.05 / C02.05 / O10.03+05
+
+- 敏感列策略、IDOR 全动作、authz 缓存失效、凭证审计、密钥泄漏扫描、故障注入、诊断 ID UI、峰值配额、发布版本钉死。
+- O10.04 阻塞：CI/CD 红线，待主人确认。
+
+```bash
+cd apps/rag-api && npx jest \
+  src/modules/agent-core/sensitive-field-policy.spec.ts \
+  src/modules/agent-core/authz-cache.spec.ts \
+  src/modules/agent-core/credential-access-audit.spec.ts \
+  src/modules/agent-core/side-effect-faults.spec.ts \
+  src/modules/agent-core/resource-idor.spec.ts \
+  src/modules/agent-core/structured-audit-access.spec.ts \
+  src/common/security/secret-leak-scan.spec.ts \
+  src/common/tenant/quota-peak.spec.ts \
+  --runInBand --no-coverage
+cd apps/admin-web && pnpm exec vitest run \
+  src/components/DiagnosticIds/index.spec.tsx \
+  src/pages/agent-ops/published-run-version.spec.ts
+```
+

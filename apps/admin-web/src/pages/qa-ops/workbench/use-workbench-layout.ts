@@ -29,7 +29,8 @@ const DEFAULT_PREFERENCES: WorkbenchLayoutPreferences = {
   navigationSize: 280,
   workspaceSize: 360,
   navigationCollapsed: false,
-  workspaceCollapsed: false,
+  /** B16.02 — pure QA defaults to a collapsed right workspace. */
+  workspaceCollapsed: true,
 };
 
 function clamp(

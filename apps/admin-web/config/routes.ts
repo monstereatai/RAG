@@ -116,6 +116,11 @@ export default [
         component: './agent-ops',
       },
       {
+        path: '/agent-ops/digital-employees',
+        name: 'agent-ops-digital-employees',
+        component: './agent-ops/digital-employees',
+      },
+      {
         path: '/agent-ops/run-center',
         name: 'agent-ops-run-center',
         component: './agent-ops',

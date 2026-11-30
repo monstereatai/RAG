@@ -1259,7 +1259,18 @@ describe('ProductionProjectWorkspaceService', () => {
       outputTruncated: true,
     });
     expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(16 * 1024);
-    expect(redis.setRequiredOrThrow).not.toHaveBeenCalled();
+    // H05.02 command log persists truncated output; workspace identity key is unchanged.
+    expect(redis.setRequiredOrThrow).toHaveBeenCalledWith(
+      'workspace:cmdlog:v1:tenant-1:owner-1:thread-1',
+      expect.stringContaining('"outputTruncated":true'),
+      expect.any(Number),
+    );
+    expect(
+      redis.setRequiredOrThrow.mock.calls.some(
+        (call: [string, ...unknown[]]) =>
+          call[0] === identityKey('tenant-1', 'owner-1', 'thread-1'),
+      ),
+    ).toBe(false);
   });
 
   it('aborts a timed out command and reports the timeout', async () => {

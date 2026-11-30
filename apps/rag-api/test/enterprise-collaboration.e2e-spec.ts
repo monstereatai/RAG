@@ -25,6 +25,7 @@ import { DomainEventsService } from '../src/modules/domain-events/domain-events.
 import { BusinessProjectsService } from '../src/modules/enterprise-collaboration/business-projects.service';
 import { CollaborationAccessService } from '../src/modules/enterprise-collaboration/collaboration-access.service';
 import { CollaborationGroupsService } from '../src/modules/enterprise-collaboration/collaboration-groups.service';
+import { EnterpriseAgentRegistry } from '../src/modules/enterprise-collaboration/enterprise-agent.registry';
 import {
   BusinessProjectsController,
   CollaborationDirectoryController,
@@ -316,8 +317,9 @@ describeIsolated(
           passwordHash: 'fixture-unused',
         },
       ]);
-      const access = new CollaborationAccessService(iam, db);
-      const groups = new CollaborationGroupsService(db, events, access);
+      const agents = new EnterpriseAgentRegistry();
+      const access = new CollaborationAccessService(iam, db, agents);
+      const groups = new CollaborationGroupsService(db, events, access, agents);
       const projects = new BusinessProjectsService(db, access, groups);
       const artifactObjects = new Map([
         [

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { AnalyticsSubscriptionsController } from './analytics-subscriptions.controller';
 import { AnalyticsSubscriptionsService } from './analytics-subscriptions.service';
 import { AnalyticsAgentController } from './analytics-agent.controller';
@@ -26,9 +27,17 @@ import {
   CollaborationDirectoryController,
   CollaborationGroupsController,
 } from './enterprise-collaboration.controller';
+import { EnterpriseAgentsAdminController } from './enterprise-agents-admin.controller';
+import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
+import { GroupMessagePrefsService } from './group-message-prefs.service';
+import { ImInboundController } from './im-inbound.controller';
+import { ImInboundService } from './im-inbound.service';
+import { ShopSyncController } from './shop-sync.controller';
+import { ShopSyncService } from './shop-sync.service';
 
 @Module({
   imports: [
+    ConfigModule,
     DomainEventsModule,
     IamModule,
     ArtifactsModule,
@@ -45,8 +54,17 @@ import {
     CollaborationGroupsController,
     BusinessProjectsController,
     CollaborationDirectoryController,
+    EnterpriseAgentsAdminController,
+    ImInboundController,
+    ShopSyncController,
   ],
-  exports: [BusinessProjectsService, CollaborationAccessService],
+  exports: [
+    BusinessProjectsService,
+    CollaborationAccessService,
+    EnterpriseAgentRegistry,
+    ImInboundService,
+    ShopSyncService,
+  ],
   providers: [
     AnalyticsSubscriptionsService,
     AnalyticsAgentService,
@@ -56,9 +74,14 @@ import {
     OperationsRecoveryService,
     OperationsIncidentsService,
     EcommerceAgentService,
+    EnterpriseAgentRegistry,
     CollaborationAccessService,
     CollaborationGroupsService,
     BusinessProjectsService,
+    GroupMessagePrefsService,
+    ImInboundService,
+    ShopSyncService,
   ],
 })
 export class EnterpriseCollaborationModule {}
+

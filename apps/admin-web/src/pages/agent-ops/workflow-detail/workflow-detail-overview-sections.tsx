@@ -7,6 +7,7 @@ import { XMarkdown } from '@ant-design/x-markdown';
 import { history } from '@umijs/max';
 import { Button, Card, Collapse, Descriptions, Steps, Tag } from 'antd';
 import type { WorkflowDetailLoadedController } from './workflow-detail-controller';
+import { projectScopedQaPath } from '../../qa-ops/workbench/qa-convert';
 import {
   normalizeMarkdown,
   ROLE_LABELS,
@@ -41,6 +42,21 @@ export function renderWorkflowOverview(
               onRefresh={() => void loadDetail()}
               loading={loading}
             />
+            <Button
+              aria-label="打开项目级对话"
+              onClick={() =>
+                history.push(
+                  projectScopedQaPath({
+                    projectId: workflow.projectId,
+                    collaborationProjectId: workflow.collaborationProjectId,
+                    threadId: workflow.threadId,
+                  }),
+                )
+              }
+              style={{ marginLeft: 8 }}
+            >
+              项目对话
+            </Button>
             {['running', 'pending_approval', 'revision_required'].includes(
               workflow.status,
             ) && (

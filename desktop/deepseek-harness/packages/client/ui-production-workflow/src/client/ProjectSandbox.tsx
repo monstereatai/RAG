@@ -28,10 +28,21 @@ type Status = {
   expired?: boolean
   artifactId?: string
   repository?: { fullName: string; branch: string }
+  devServer?: { port: number; startedAt: string } | null
 }
 type Command = 'lint' | 'test' | 'build'
-type CommandResult = { command: string; output: string; exitCode: number | null; timedOut: boolean; outputTruncated: boolean }
+type CommandResult = {
+  command: string
+  output: string
+  exitCode: number | null
+  timedOut: boolean
+  outputTruncated: boolean
+  at?: string
+}
 type Export = { id: string; filename: string }
+type PreviewTicket = { ticket: string }
+
+const PREVIEW_PORTS = [5173, 4173, 3000, 8080] as const
 
 export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, t }: {
   projectId: string
@@ -47,9 +58,12 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
   const [origin, setOrigin] = useState<'zip' | 'git'>('zip')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [log, setLog] = useState<CommandResult>()
+  const [logs, setLogs] = useState<CommandResult[]>([])
   const [archive, setArchive] = useState<Export>()
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [previewPort, setPreviewPort] = useState<(typeof PREVIEW_PORTS)[number]>(5173)
+  const [previewScript, setPreviewScript] = useState<'dev' | 'preview'>('dev')
+  const [previewTicket, setPreviewTicket] = useState('')
   const pending = useRef<AbortController | undefined>(undefined)
 
   useEffect(() => () => pending.current?.abort(), [])
@@ -70,11 +84,22 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
     }
   }
 
+  async function refreshHistory(signal: AbortSignal) {
+    const history = await sandboxResult<{ items: CommandResult[] }>(
+      requestSandbox(projectId, threadId, 'commandHistory', null, signal),
+    )
+    if (!signal.aborted) setLogs(history.items)
+  }
+
   useEffect(() => {
     const controller = new AbortController()
     void sandboxResult<Status>(requestSandbox(projectId, threadId, 'status', null, controller.signal))
-      .then((value) => { if (!controller.signal.aborted) setStatus(value); })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); })
+      .then(async (value) => {
+        if (controller.signal.aborted) return
+        setStatus(value)
+        if (value.active) await refreshHistory(controller.signal)
+      })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message) })
     return () => controller.abort()
   }, [projectId, threadId, requestSandbox])
 
@@ -100,9 +125,8 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
 
   function runCommand(task: Command) {
     void work(async (signal) => {
-      setLog(undefined)
-      const result = await sandboxResult<CommandResult>(requestSandbox(projectId, threadId, 'commands', { task }, signal))
-      if (!signal.aborted) setLog(result)
+      await sandboxResult<CommandResult>(requestSandbox(projectId, threadId, 'commands', { task }, signal))
+      if (!signal.aborted) await refreshHistory(signal)
     })
   }
 
@@ -119,7 +143,8 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
       if (!signal.aborted) {
         setStatus({ active: false, ready: false })
         setConfirmDiscard(false)
-        setLog(undefined)
+        setLogs([])
+        setPreviewTicket('')
       }
     })
   }
@@ -129,10 +154,14 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
       status.active ? t('collaboration.sandbox.state.unavailable') : t('collaboration.sandbox.state.inactive') : t('collaboration.sandbox.state.loading')}</p>
     {status?.artifactId && <p>{t('collaboration.sandbox.base')} <code>{status.artifactId}</code></p>}
     {status?.repository && <p>{status.repository.fullName} · <code>{status.repository.branch}</code></p>}
+    {status?.devServer && <p role="status">{t('collaboration.sandbox.devRunning', { port: status.devServer.port })}</p>}
     {error && <p role="alert">{error}</p>}
     <button className={styles.secondaryButton} type="button" disabled={busy} onClick={() => void work(async (signal) => {
       const value = await sandboxResult<Status>(requestSandbox(projectId, threadId, 'status', null, signal))
-      if (!signal.aborted) setStatus(value)
+      if (!signal.aborted) {
+        setStatus(value)
+        if (value.active) await refreshHistory(signal)
+      }
     })}>{t('collaboration.sandbox.refresh')}</button>
     {editable && status?.active && !status.expired && <button className={styles.secondaryButton} type="button" disabled={busy} onClick={() =>
       void work(async (signal) => {
@@ -144,17 +173,49 @@ export function ProjectSandbox({ projectId, threadId, requestSandbox, editable, 
         type="button" disabled={busy} onClick={() => runCommand(task)}>{t('collaboration.sandbox.command', { task })}</button>)}
       <button className={styles.secondaryButton} type="button" disabled={busy}
         onClick={exportWorkspace}>{t('collaboration.sandbox.export')}</button>
+      <label>{t('collaboration.sandbox.previewScript')} <select value={previewScript} disabled={busy}
+        onChange={(event) => setPreviewScript(event.target.value === 'preview' ? 'preview' : 'dev')}>
+        <option value="dev">{t('collaboration.sandbox.script.dev')}</option>
+        <option value="preview">{t('collaboration.sandbox.script.preview')}</option>
+      </select></label>
+      <label>{t('collaboration.sandbox.previewPort')} <select value={previewPort} disabled={busy}
+        onChange={(event) => setPreviewPort(Number(event.target.value) as (typeof PREVIEW_PORTS)[number])}>
+        {PREVIEW_PORTS.map((port) => <option key={port} value={port}>{port}</option>)}
+      </select></label>
+      <button className={styles.secondaryButton} type="button" disabled={busy} onClick={() => void work(async (signal) => {
+        const next = await sandboxResult<Status>(requestSandbox(projectId, threadId, 'devServerStart', {
+          port: previewPort, script: previewScript,
+        }, signal))
+        if (!signal.aborted) setStatus(next)
+      })}>{t('collaboration.sandbox.startPreview')}</button>
+      <button className={styles.secondaryButton} type="button" disabled={busy || !status.devServer} onClick={() => void work(async (signal) => {
+        await sandboxResult(requestSandbox(projectId, threadId, 'devServerStop', null, signal))
+        const next = await sandboxResult<Status>(requestSandbox(projectId, threadId, 'status', null, signal))
+        if (!signal.aborted) {
+          setStatus(next)
+          setPreviewTicket('')
+        }
+      })}>{t('collaboration.sandbox.stopPreview')}</button>
+      <button className={styles.secondaryButton} type="button" disabled={busy || !status.devServer} onClick={() => void work(async (signal) => {
+        const ticket = await sandboxResult<PreviewTicket>(requestSandbox(projectId, threadId, 'previewTicket', {
+          port: previewPort,
+        }, signal))
+        if (!signal.aborted) setPreviewTicket(ticket.ticket)
+      })}>{t('collaboration.sandbox.openPreview')}</button>
     </>}
+    {previewTicket && <p><code aria-label={t('collaboration.sandbox.previewFrame')}>{previewTicket}</code></p>}
     {archive && <button className={styles.secondaryButton} type="button" disabled={busy} onClick={() => void work(async (signal) => {
       const file = await sandboxResult<{ filename: string; base64: string }>(requestSandbox(projectId, threadId, 'download', archive.id, signal))
       signal.throwIfAborted()
       saveArtifactDownload(file)
     })}>{t('collaboration.sandbox.download', { name: archive.filename })}</button>}
-    {log && <section aria-label={t('collaboration.sandbox.log')}>
-      <p>{log.command} · {log.timedOut ? t('collaboration.sandbox.timedOut') :
-        log.exitCode === null ? t('collaboration.sandbox.noExitCode') : t('collaboration.qaExitCode', { code: log.exitCode })}</p>
-      <pre className={collaborationStyles.outputPreview}>{log.output}</pre>
-      {log.outputTruncated && <p>{t('collaboration.qaOutputTruncated')}</p>}
+    {logs.length > 0 && <section aria-label={t('collaboration.sandbox.log')}>
+      {logs.map((log, index) => <article key={`${log.command}-${log.at ?? index}`}>
+        <p>{log.command} · {log.timedOut ? t('collaboration.sandbox.timedOut') :
+          log.exitCode === null ? t('collaboration.sandbox.noExitCode') : t('collaboration.qaExitCode', { code: log.exitCode })}</p>
+        <pre className={collaborationStyles.outputPreview}>{log.output}</pre>
+        {log.outputTruncated && <p>{t('collaboration.qaOutputTruncated')}</p>}
+      </article>)}
     </section>}
     {editable && status?.active && (confirmDiscard ? <div>
       <p>{t('collaboration.sandbox.discardMessage')}</p>

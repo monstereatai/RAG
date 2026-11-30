@@ -36,10 +36,21 @@ import { ModulePage, qaNav } from '@/components/AdminShell';
 import {
   getAgentTasks,
   getProductionWorkflow,
+  startProductionWorkflow,
   unwrapData,
+  type ProductionWorkflow,
 } from '../agent-ops/service';
 import { getProductionWorkspaceCodingTask } from '../agent-ops/workspace-service';
 import type { QaOpsController } from './qa-ops-controller';
+import {
+  buildQaConvertRequest,
+  clearQaConvertPending,
+  workflowDetailPath,
+} from './workbench/qa-convert';
+import {
+  resolveMessageFocusId,
+  type HistoricalMessageFocusRequest,
+} from './workbench/search-message-focus';
 import { TaskProgressPanel } from './workbench/task-progress-panel';
 import type {
   WorkbenchTask,
@@ -65,7 +76,9 @@ import {
   insufficientEvidenceMessage,
   isConversationAttachmentReference,
   isExternalReference,
+  referenceExcerpt,
   referenceLabel,
+  RETRY_AS_NEW_TURN_LABEL,
   routeLabel,
   TypewriterAnswer,
 } from './qa-ops-view-utils';
@@ -278,6 +291,8 @@ export function QaOpsView(props: QaOpsController) {
     modelOptions,
     openArtifactModal,
     pluginKeys,
+    roleCatalog,
+    rolePresetId,
     selectedArtifact,
     setActiveTitle,
     setArtifactModalOpen,
@@ -288,6 +303,7 @@ export function QaOpsView(props: QaOpsController) {
     setModel,
     setConversations,
     setPluginKeys,
+    setRolePresetId,
     setSelectedArtifact,
     setShareModalOpen,
     shareForm,
@@ -298,6 +314,7 @@ export function QaOpsView(props: QaOpsController) {
     threadId,
     threadIdRef,
     ttsStatusByMessageId,
+    activeRolePreset,
     workspaceRefreshKey,
   } = props;
   const [workflowLookup, setWorkflowLookup] = React.useState<{
@@ -317,7 +334,7 @@ export function QaOpsView(props: QaOpsController) {
   const [messageSearchLoading, setMessageSearchLoading] = React.useState(false);
   const [messageSearchError, setMessageSearchError] = React.useState<string>();
   const pendingMessageFocusRef = React.useRef<
-    { threadId: string; messageId: string } | undefined
+    HistoricalMessageFocusRequest | undefined
   >(undefined);
   const [renameTarget, setRenameTarget] = React.useState<
     (typeof conversations)[number] | undefined
@@ -341,6 +358,9 @@ export function QaOpsView(props: QaOpsController) {
     React.useState<WorkspaceSearchSelection>();
   const scopedSearchSelection =
     searchSelection?.threadId === threadId ? searchSelection : undefined;
+  const [moduleNavKey, setModuleNavKey] = React.useState('new');
+  const conversationSearchRef = React.useRef<{ focus: () => void } | null>(null);
+  const conversationPanelRef = React.useRef<HTMLElement>(null);
   const searchRequestId = React.useRef(0);
   const historicalSearchRequestId = React.useRef(0);
   const activeThreadKey = threadId ?? NEW_THREAD_KEY;
@@ -631,9 +651,10 @@ export function QaOpsView(props: QaOpsController) {
   React.useEffect(() => {
     const pending = pendingMessageFocusRef.current;
     if (!pending || threadId !== pending.threadId) return;
-    if (messages.some((message) => message.id === pending.messageId)) {
+    const focusId = resolveMessageFocusId(messages, pending);
+    if (focusId) {
       pendingMessageFocusRef.current = undefined;
-      scrollToMessage(pending.messageId);
+      scrollToMessage(focusId);
       return;
     }
     if (!loading) {
@@ -646,13 +667,21 @@ export function QaOpsView(props: QaOpsController) {
     targetThreadId: string | undefined,
     messageId: string,
     targetTitle?: string,
+    focus?: Omit<HistoricalMessageFocusRequest, 'threadId'>,
   ) => {
     if (targetThreadId && targetThreadId !== threadIdRef.current) {
       if (attachmentUploading) {
         antdMessage.error('附件仍在解析，请完成或移除附件后再切换会话');
         return;
       }
-      pendingMessageFocusRef.current = { threadId: targetThreadId, messageId };
+      if (messageId || focus?.messageIndex !== undefined) {
+        pendingMessageFocusRef.current = {
+          threadId: targetThreadId,
+          messageId: messageId || focus?.messageId,
+          messageIndex: focus?.messageIndex,
+          role: focus?.role,
+        };
+      }
       const conversation = conversations.find(
         (item) => item.threadId === targetThreadId,
       );
@@ -662,10 +691,83 @@ export function QaOpsView(props: QaOpsController) {
           title: targetTitle ?? targetThreadId,
         },
       );
-    } else {
-      scrollToMessage(messageId);
+    } else if (messageId) {
+      const focusId =
+        resolveMessageFocusId(messages, {
+          messageId,
+          messageIndex: focus?.messageIndex,
+          role: focus?.role,
+        }) ?? messageId;
+      scrollToMessage(focusId);
     }
     setSearchOpen(false);
+  };
+
+  const deepLinkAppliedRef = React.useRef(false);
+  const [projectScopeNotice, setProjectScopeNotice] = React.useState<string>();
+  React.useEffect(() => {
+    if (deepLinkAppliedRef.current || sidebarLoading) return;
+    const params = new URLSearchParams(window.location.search);
+    const deepThread = params.get('threadId')?.trim();
+    const deepMessage = params.get('messageId')?.trim();
+    const projectScope = params.get('projectScope')?.trim();
+    const projectId = params.get('projectId')?.trim();
+    if (!deepThread && !projectScope) return;
+    deepLinkAppliedRef.current = true;
+    if (projectScope) {
+      setProjectScopeNotice(
+        `当前对话入口已限定项目 scope：${projectScope}${
+          projectId && projectId !== projectScope ? `（产研 projectId=${projectId}）` : ''
+        }`,
+      );
+    }
+    if (deepThread) selectSearchMessage(deepThread, deepMessage ?? '');
+  }, [sidebarLoading, conversations.length]);
+
+  const [convertMessage, setConvertMessage] = React.useState<{
+    id: string;
+    content: string;
+  }>();
+  const [convertSubmitting, setConvertSubmitting] = React.useState(false);
+  const [convertForm] = Form.useForm<{
+    projectId: string;
+    collaborationProjectId?: string;
+  }>();
+
+  const handleConfirmConvertToWorkflow = async () => {
+    if (!convertMessage || !threadId) return;
+    const values = await convertForm.validateFields();
+    const request = buildQaConvertRequest({
+      threadId,
+      messageId: convertMessage.id,
+      brief: convertMessage.content,
+      projectId: values.projectId,
+      collaborationProjectId: values.collaborationProjectId,
+    });
+    setConvertSubmitting(true);
+    try {
+      const result = await startProductionWorkflow({
+        requestId: request.requestId,
+        projectId: request.projectId,
+        brief: request.brief,
+        collaborationProjectId: request.collaborationProjectId,
+        sourceConversationThreadId: request.threadId,
+        sourceMessageId: request.messageId,
+      });
+      const workflow = unwrapData<ProductionWorkflow>(result);
+      clearQaConvertPending();
+      setConvertMessage(undefined);
+      convertForm.resetFields();
+      antdMessage.success('已从消息发起产研工作流');
+      history.push(workflowDetailPath(workflow.threadId));
+    } catch {
+      antdMessage.warning(
+        '启动结果尚未确认；可再次提交，系统会沿用同一请求 ID',
+      );
+      throw new Error('convert-pending');
+    } finally {
+      setConvertSubmitting(false);
+    }
   };
 
   const remoteMessageResults = historicalMessageResults.filter(
@@ -695,8 +797,12 @@ export function QaOpsView(props: QaOpsController) {
       onSelect: () =>
         selectSearchMessage(
           result.threadId,
-          `${result.role}-${result.messageIndex}`,
+          '',
           result.title,
+          {
+            messageIndex: result.messageIndex,
+            role: result.role === 'human' ? 'human' : 'ai',
+          },
         ),
     })),
     ...fileResults.slice(0, 8).map((file) => ({
@@ -764,12 +870,28 @@ export function QaOpsView(props: QaOpsController) {
     void handleAttachmentFiles(files);
   };
 
+  const handleModuleNav = (key: string) => {
+    setModuleNavKey(key);
+    if (key === 'new') {
+      handleOpenNewConversation();
+      return;
+    }
+    if (key === 'history') {
+      conversationPanelRef.current?.scrollIntoView({ block: 'nearest' });
+      conversationSearchRef.current?.focus();
+      return;
+    }
+    if (key === 'records') {
+      openSearch('all');
+    }
+  };
+
   const confirmDeleteConversation = (targetThreadId: string) => {
     Modal.confirm({
       title: '删除会话',
       content: (
         <div>
-          <p>删除后聊天记录和会话附件将无法从此工作台访问。</p>
+          <p>将删除整个会话，不是清空消息。删除后聊天记录和会话附件将无法从此工作台访问。</p>
           <p>
             删除前会读取该会话的 Agent、Workflow 和 Coding Task。仍在排队、执行或等待处理的任务会阻止删除。
           </p>
@@ -848,17 +970,27 @@ export function QaOpsView(props: QaOpsController) {
   };
 
   return (
-    <ModulePage activeKey="new" navItems={qaNav} title="AI问答">
+    <ModulePage
+      activeKey={moduleNavKey}
+      navItems={qaNav}
+      onNavChange={handleModuleNav}
+      title="AI问答"
+    >
       <WorkbenchLayout
         revealWorkspaceRequestId={scopedSearchSelection?.requestId}
         header={
           <div className="chat-head">
             <h2>{activeTitle || 'AI 智能问答'}</h2>
             <Space>
-              <Button onClick={() => openSearch()} type="text">
+              <Button
+                aria-label="搜索工作台"
+                onClick={() => openSearch()}
+                type="text"
+              >
                 搜索工作台（Ctrl/⌘ + K）
               </Button>
               <Button
+                aria-label="删除会话"
                 icon={<DeleteOutlined />}
                 disabled={!threadId}
                 onClick={() => threadId && confirmDeleteConversation(threadId)}
@@ -866,10 +998,23 @@ export function QaOpsView(props: QaOpsController) {
                 删除会话
               </Button>
             </Space>
+            {projectScopeNotice ? (
+              <p aria-live="polite" className="qa-project-scope-notice" role="status">
+                {projectScopeNotice}
+                <Button
+                  aria-label="清除项目 scope 提示"
+                  onClick={() => setProjectScopeNotice(undefined)}
+                  size="small"
+                  type="link"
+                >
+                  知道了
+                </Button>
+              </p>
+            ) : null}
           </div>
         }
         navigation={
-          <aside className="rag-panel qa-list">
+          <aside className="rag-panel qa-list" ref={conversationPanelRef}>
           <div className="panel-head">
             <h3>会话列表</h3>
             <Dropdown
@@ -903,6 +1048,7 @@ export function QaOpsView(props: QaOpsController) {
             aria-label="搜索会话列表"
             onChange={(event) => setConversationQuery(event.target.value)}
             placeholder="搜索会话"
+            ref={conversationSearchRef}
             value={conversationQuery}
           />
           <Button
@@ -1009,6 +1155,22 @@ export function QaOpsView(props: QaOpsController) {
                   <div>
                     <p>{message.content}</p>
                     <span>{message.createdAt}</span>
+                    {threadId && message.content.trim().length >= 10 && (
+                      <Button
+                        aria-label={`从消息发起产研工作流：${message.id}`}
+                        onClick={() => {
+                          convertForm.setFieldsValue({ projectId: '' });
+                          setConvertMessage({
+                            id: message.id,
+                            content: message.content.trim(),
+                          });
+                        }}
+                        size="small"
+                        type="link"
+                      >
+                        发起产研
+                      </Button>
+                    )}
                   </div>
                   <Avatar style={{ background: '#f0f2f5', color: '#8c8c8c' }}>
                     <svg
@@ -1050,8 +1212,9 @@ export function QaOpsView(props: QaOpsController) {
                         disabled={loading || attachmentUploading}
                         onClick={() => handleRetryMessage(messageIndex)}
                         size="small"
+                        title={RETRY_AS_NEW_TURN_LABEL}
                       >
-                        重试上一个问题
+                        {RETRY_AS_NEW_TURN_LABEL}
                       </Button>
                     )}
                     {message.status === 'done' && message.content && (
@@ -1341,6 +1504,11 @@ export function QaOpsView(props: QaOpsController) {
                                     ? `当前会话附件 · ${item.citationLabel ?? `片段 ${item.chunkIndex}`}`
                                     : `${isExternalReference(item) ? '外部网页' : '本地知识库'} · chunk #${item.chunkIndex} · score ${(item.totalScore ?? 0).toFixed(2)}`}
                                 </span>
+                                {referenceExcerpt(item) ? (
+                                  <p className="reference-excerpt">
+                                    {referenceExcerpt(item)}
+                                  </p>
+                                ) : null}
                               </div>
                             </article>
                           ))}
@@ -1464,8 +1632,45 @@ export function QaOpsView(props: QaOpsController) {
             )}
             <div>
               <span className="qa-model-summary">
+                岗位 · {activeRolePreset?.shortName ?? activeRolePreset?.name ?? '默认'}
+                {' · '}
                 模型 · {modelOptions.find((item) => item.key === model)?.label ?? model}
+                {' · '}
+                路由 · 自动
               </span>
+              <label className="qa-role-preset-control">
+                岗位
+                <select
+                  aria-label="岗位预设"
+                  disabled={!(roleCatalog?.roles.length)}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (!next || next === rolePresetId) return;
+                    if (!messages.length) {
+                      setRolePresetId(next);
+                      return;
+                    }
+                    Modal.confirm({
+                      title: '切换岗位预设',
+                      content:
+                        '切换后仅影响后续提问的角色上下文，不会改写已有消息。确认切换？',
+                      okText: '切换',
+                      cancelText: '取消',
+                      onOk: () => setRolePresetId(next),
+                    });
+                  }}
+                  value={activeRolePreset?.id ?? rolePresetId}
+                >
+                  {(roleCatalog?.roles.length
+                    ? roleCatalog.roles
+                    : [{ id: rolePresetId, name: '默认岗位' }]
+                  ).map((role) => (
+                    <option key={role.id} value={role.id}>
+                      {role.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <details className="qa-advanced-settings">
                 <summary>模型与工具设置</summary>
                 <div>
@@ -1473,7 +1678,22 @@ export function QaOpsView(props: QaOpsController) {
                     模型
                     <select
                       aria-label="模型"
-                      onChange={(event) => setModel(event.target.value as ChatModel)}
+                      onChange={(event) => {
+                        const next = event.target.value as ChatModel;
+                        if (next === model) return;
+                        if (!messages.length) {
+                          setModel(next);
+                          return;
+                        }
+                        Modal.confirm({
+                          title: '切换模型',
+                          content:
+                            '切换后仅影响后续提问；当前会话历史不会重跑。确认切换？',
+                          okText: '切换',
+                          cancelText: '取消',
+                          onOk: () => setModel(next),
+                        });
+                      }}
                       value={model}
                     >
                       {modelOptions.map((item) => (
@@ -1507,6 +1727,9 @@ export function QaOpsView(props: QaOpsController) {
                       onChange={(values) => setPluginKeys(values)}
                     />
                   </label>
+                  <p className="qa-config-effective-hint">
+                    显式岗位与模型会随请求下发；模式固定为 auto，实际路径见回答路由标签。
+                  </p>
                 </div>
               </details>
               <span>{input.length} / 2000</span>
@@ -1652,16 +1875,16 @@ export function QaOpsView(props: QaOpsController) {
         >
           {!normalizedSearchQuery ? (
             <p>
-              输入关键词搜索已加载的会话、消息、当前会话文件和任务。使用 ↑ ↓ 选择，Enter 打开，Esc 关闭。
+              范围：已加载会话列表、当前会话消息、当前会话文件/任务；跨会话消息需 ≥2 字走授权检索。文件与任务暂无跨会话索引。↑ ↓ 选择，Enter 打开，Esc 关闭。
             </p>
           ) : searchResults.length === 0 && messageSearchLoading ? (
             <p aria-live="polite">正在搜索已授权会话的历史消息…</p>
           ) : searchResults.length === 0 && messageSearchError ? (
             <p role="alert">历史消息搜索失败：{messageSearchError}</p>
           ) : searchResults.length === 0 && normalizedSearchQuery.length < 2 ? (
-            <p>历史消息搜索至少需要 2 个字符；会话、文件和任务仍可按当前关键词筛选。</p>
+            <p>历史消息搜索至少需要 2 个字符；会话、当前会话文件和任务仍可按当前关键词筛选。</p>
           ) : searchResults.length === 0 ? (
-            <p>没有找到匹配项。</p>
+            <p>没有找到匹配项。文件/任务仅覆盖当前会话；跨会话请用消息检索。</p>
           ) : (
             <Space
               orientation="vertical"
@@ -1707,7 +1930,12 @@ export function QaOpsView(props: QaOpsController) {
           const values = await badCaseForm.validateFields();
           setBadCaseSubmitting(true);
           try {
-            await submitConversationBadCase(threadId, values);
+            await submitConversationBadCase(threadId, {
+              ...values,
+              messageId: badCaseMessage.id,
+              runId: badCaseMessage.runId,
+              queryLogId: badCaseMessage.queryLogId,
+            });
             antdMessage.success('Bad Case 已提交，等待审核');
             setBadCaseMessage(null);
           } catch (error) {
@@ -1754,6 +1982,51 @@ export function QaOpsView(props: QaOpsController) {
             valuePropName="checked"
           >
             <Switch checkedChildren="是" unCheckedChildren="否" />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal
+        cancelText="取消"
+        confirmLoading={convertSubmitting}
+        okText="确认发起"
+        onCancel={() => {
+          setConvertMessage(undefined);
+          convertForm.resetFields();
+        }}
+        onOk={async () => {
+          try {
+            await handleConfirmConvertToWorkflow();
+          } catch (error) {
+            if (error instanceof Error && error.message === 'convert-pending') {
+              return;
+            }
+            throw error;
+          }
+        }}
+        open={Boolean(convertMessage)}
+        title="从消息发起产研工作流"
+      >
+        <p>
+          将使用该用户消息作为 brief，并记录来源 messageId；确认后创建真实产研
+          run 并跳转到详情页。
+        </p>
+        <Form form={convertForm} layout="vertical">
+          <Form.Item
+            label="产研 projectId"
+            name="projectId"
+            rules={[{ required: true, whitespace: true, message: '请填写 projectId' }]}
+          >
+            <Input placeholder="与产研工作台启动表单一致的 projectId" />
+          </Form.Item>
+          <Form.Item label="协作项目 ID（可选）" name="collaborationProjectId">
+            <Input placeholder="collaborationProjectId" />
+          </Form.Item>
+          <Form.Item label="brief 预览">
+            <Input.TextArea
+              readOnly
+              rows={6}
+              value={convertMessage?.content ?? ''}
+            />
           </Form.Item>
         </Form>
       </Modal>

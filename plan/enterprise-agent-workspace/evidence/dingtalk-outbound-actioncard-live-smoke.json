@@ -1,0 +1,9 @@
+{
+  "id": "dingtalk_outbound_actioncard_live_smoke",
+  "startedAt": "2026-11-30T12:38:19.732Z",
+  "httpStatus": 200,
+  "errcode": 0,
+  "errmsg": "ok",
+  "status": "passed",
+  "webhookHost": "oapi.dingtalk.com"
+}

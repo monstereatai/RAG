@@ -35,6 +35,9 @@ export interface ChatMessage {
   artifacts?: GeneratedArtifact[];
   events?: EventTraceItem[];
   runState?: RunStateView;
+  /** Linked diagnostics for Bad Case / regenerate (B14). */
+  runId?: string;
+  queryLogId?: string;
   animate?: boolean;
   /** 流式草稿只在内存累积，不在最终答案确认前展示。 */
   streamingDraft?: string;

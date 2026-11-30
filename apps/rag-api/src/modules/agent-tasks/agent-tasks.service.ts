@@ -10,6 +10,10 @@ import { AgentTaskEntity } from '../../providers/db/entities/agent-task.entity';
 import { type ProductionRole } from '../workflow/production-workflow.state';
 import { dependenciesForProductionRole } from '../workflow/production-workflow.plan';
 import { AgentRuntimeEventsService } from '../agent-runtime-events/agent-runtime-events.service';
+import {
+  encodeDelegationMetadata,
+  narrowDelegationScope,
+} from './delegation-scope';
 
 @Injectable()
 export class AgentTasksService {
@@ -350,18 +354,34 @@ export class AgentTasksService {
     description: string;
     processType?: string;
     dependsOnTaskIds?: string[];
+    /** Real user / manager who initiated the delegation (O03.02). */
+    originalActor: string;
+    tenantId?: string;
+    actorAllowedTools?: string[];
+    delegatedAllowedTools?: string[];
   }) {
+    const scope = narrowDelegationScope({
+      originalActor: input.originalActor,
+      actorAllowedTools: input.actorAllowedTools,
+      delegatedAllowedTools: input.delegatedAllowedTools,
+    });
     const task = await this.tasks.save(
       this.tasks.create({
         id: randomUUID(),
+        tenantId: input.tenantId?.trim() || null,
         threadId: input.threadId,
         runId: input.runId ?? null,
         parentTaskId: input.parentTaskId ?? null,
         role: input.role,
         title: input.title,
-        description: input.description,
+        description: encodeDelegationMetadata({
+          originalActor: scope.originalActor,
+          allowedTools: scope.allowedTools,
+          description: input.description,
+        }),
         processType: input.processType ?? 'hierarchical',
         status: 'pending',
+        ownerUserId: scope.originalActor,
         dependsOnTaskIds: JSON.stringify(input.dependsOnTaskIds ?? []),
         inputArtifactIds: '[]',
         approvalRequired: false,
@@ -372,9 +392,15 @@ export class AgentTasksService {
       threadId: input.threadId,
       taskId: task.id,
       eventType: 'task.delegated',
-      actor: 'manager',
+      actor: scope.originalActor,
       target: input.role,
-      payload: { parentTaskId: input.parentTaskId, title: input.title },
+      payload: {
+        parentTaskId: input.parentTaskId,
+        title: input.title,
+        originalActor: scope.originalActor,
+        allowedTools: scope.allowedTools,
+        narrowed: scope.narrowed,
+      },
     });
     return task;
   }

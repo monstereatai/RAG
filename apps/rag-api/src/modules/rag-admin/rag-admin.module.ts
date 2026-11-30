@@ -7,6 +7,7 @@ import { DocumentModule } from '../document/document.module';
 import { DocumentPermissionModule } from '../document/document-permission.module';
 import { GraphModule } from '../graph/graph.module';
 import { ChatModule } from '../chat/chat.module';
+import { AgentRunsModule } from '../agent-runs/agent-runs.module';
 import { RagModule } from '../../rag/rag.module';
 import { VectorStoreModule } from '../../providers/vector-store/vector-store.module';
 import { ImageIndexModule } from '../image-index/image-index.module';
@@ -43,6 +44,7 @@ import { LlmModule } from '../../providers/llm/llm.module';
     DocumentRetrievalDescriptionModule,
     GraphModule,
     ChatModule,
+    AgentRunsModule,
     RagModule,
     VectorStoreModule,
     ImageIndexModule,

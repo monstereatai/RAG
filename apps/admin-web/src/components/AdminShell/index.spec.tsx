@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { history } from '@umijs/max';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AdminShell, ModulePage } from './index';
+import { AdminShell, ModulePage, qaNav, searchNav, agentOpsNav } from './index';
 
 vi.mock('@umijs/max', () => ({
   history: {
@@ -81,6 +81,21 @@ describe('ModulePage navigation', () => {
     ).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('link', { name: '模型配置' })).toBeInTheDocument();
   });
+
+  it('keeps QA nav items actionable and search/agent nav free of dead entries', () => {
+    expect(qaNav.map((item) => item.key)).toEqual([
+      'new',
+      'history',
+      'records',
+      'model',
+    ]);
+    expect(qaNav.every((item) => Boolean(item.path) || ['history', 'records'].includes(item.key))).toBe(
+      true,
+    );
+    expect(agentOpsNav.every((item) => Boolean(item.path))).toBe(true);
+    // search-ops provides onNavChange for pathless hot/filter views.
+    expect(searchNav.some((item) => item.key === 'hot' && !item.path)).toBe(true);
+  });
 });
 
 describe('AdminShell workbench navigation', () => {
@@ -110,5 +125,33 @@ describe('AdminShell workbench navigation', () => {
     expect(production).toHaveClass('ant-dropdown-menu-item-selected');
     fireEvent.click(production);
     expect(history.push).toHaveBeenCalledWith('/agent-ops');
+  });
+
+  it('selects AI 对话 from the workbench menu and restores selection after a pathname change', async () => {
+    history.location.pathname = '/agent-ops';
+    const { rerender } = render(<AdminShell>production</AdminShell>);
+    const workbench = screen.getByRole('button', { name: 'AI 工作台' });
+    expect(workbench).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(workbench);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'AI 对话' }));
+    expect(history.push).toHaveBeenCalledWith('/qa-ops');
+
+    history.location.pathname = '/qa-ops';
+    rerender(<AdminShell>qa</AdminShell>);
+    expect(screen.getByRole('button', { name: 'AI 工作台' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'AI 工作台' }));
+    expect(await screen.findByRole('menuitem', { name: 'AI 对话' })).toHaveClass(
+      'ant-dropdown-menu-item-selected',
+    );
+  });
+
+  it('keeps unauthorized workbench access gated by API permissions rather than shell hide', () => {
+    // Shell shows AI 工作台 to authenticated admins; RequirePermission on
+    // /api/admin/qa-ops and /api/admin/agent-ops rejects missing scopes.
+    render(<AdminShell>content</AdminShell>);
+    expect(screen.getByRole('button', { name: 'AI 工作台' })).toBeInTheDocument();
   });
 });

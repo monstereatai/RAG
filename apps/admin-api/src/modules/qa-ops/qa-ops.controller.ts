@@ -302,6 +302,21 @@ export class QaOpsController {
     return { success: true };
   }
 
+  @Post("conversations/:threadId/cancel")
+  @ApiOperation({ summary: "取消会话当前运行" })
+  @RequirePermission("admin:qa-ops:write")
+  async cancelConversationRun(
+    @Param("threadId") threadId: string,
+    @Req() req: Request,
+  ) {
+    const result = await this.ragClient.cancelConversationRun(
+      threadId,
+      this.getUserId(req),
+    );
+    this.requireAvailable(result);
+    return { data: this.unwrapObject(result.data) };
+  }
+
   @Get("overview")
   @ApiOperation({ summary: "AI 问答运营概览" })
   @RequirePermission("admin:qa-ops:read")

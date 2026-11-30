@@ -287,6 +287,7 @@ export class EcommerceAgentService {
     const message = await this.groups.sendMessage(actor, groupId, {
       projectId,
       mentions: [],
+        attachmentRefs: [],
       content: `销售记录已写入 · ${action.draft.sale.id}\n${link}`,
       idempotencyKey: `ecommerce-sale-receipt:${id}`,
     });
@@ -580,6 +581,7 @@ export class EcommerceAgentService {
     const message = await this.groups.sendMessage(actor, groupId, {
       projectId,
       mentions: [],
+        attachmentRefs: [],
       content,
       idempotencyKey: `ecommerce-metrics:${hash(`${metrics.metricVersion}:${queryString}`)}`,
     });

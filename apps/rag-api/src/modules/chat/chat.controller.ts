@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Delete,
+  Patch,
   Body,
   Sse,
   Query,
@@ -12,8 +13,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
+import { z } from 'zod';
 import { ChatService } from './chat.service';
 import { ConversationService } from './conversation.service';
+import { ConversationPrefsService } from './conversation-prefs.service';
 import { ChatDto } from './chat.dto';
 import type { ChatResponse, ChatMode } from './chat.dto';
 import type { SseEvent } from '../../rag/agentic/sse-event';
@@ -28,6 +31,16 @@ import { AgentRunsService } from '../agent-runs/agent-runs.service';
 import { TenantQuotaGuard } from '../../common/guards/tenant-quota.guard';
 import { ApiScopes } from '../../common/decorators/api-scopes.decorator';
 
+const conversationPrefsPatch = z
+  .object({
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict()
+  .refine((value) => value.pinned !== undefined || value.archived !== undefined, {
+    message: 'pinned or archived required',
+  });
+
 @Controller('chat')
 @UseGuards(JwtAuthGuard, TenantQuotaGuard)
 @ApiScopes('rag:chat')
@@ -35,6 +48,7 @@ export class ChatController {
   constructor(
     private readonly chatService: ChatService,
     private readonly conversationService: ConversationService,
+    private readonly conversationPrefs: ConversationPrefsService,
     private readonly ragFeedbackService: RagFeedbackService,
     @Optional() private readonly agentRuns?: AgentRunsService,
   ) {}
@@ -179,9 +193,33 @@ export class ChatController {
    */
   @Get('conversations')
   async listConversations(@CurrentUser() user: JwtPayload) {
-    return await this.conversationService.listConversations(
+    const items = await this.conversationService.listConversations(
       user.userId,
       user.tenantId,
+    );
+    return this.conversationPrefs.mergeIntoList(
+      items,
+      user.userId,
+      user.tenantId,
+    );
+  }
+
+  /** B15.03 — cross-device pin/archive prefs (Redis, no schema migration). */
+  @Patch('conversations/:threadId/prefs')
+  async patchConversationPrefs(
+    @Param('threadId') threadId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() body: unknown,
+  ) {
+    const parsed = conversationPrefsPatch.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.message);
+    }
+    return this.conversationPrefs.patch(
+      threadId,
+      user.userId,
+      user.tenantId,
+      parsed.data,
     );
   }
 

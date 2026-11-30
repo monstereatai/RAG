@@ -741,6 +741,7 @@ export class OperationsIncidentsService implements OnModuleInit {
       await this.groups.sendMessage(actor, receiver.groupId, {
         projectId: receiver.projectId,
         mentions: [],
+        attachmentRefs: [],
         idempotencyKey: 'operations-incident:' + runId,
         content: `告警调查已记录 · ${receiver.service} · ${receiver.environment}\n请在项目运维面板查看告警状态并按需接管。\n/?collaborationProject=${encodeURIComponent(receiver.projectId)}&operationsIncident=${intent.incidentId}`,
       });

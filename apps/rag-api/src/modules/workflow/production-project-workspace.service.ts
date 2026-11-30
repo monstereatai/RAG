@@ -52,6 +52,14 @@ import {
   WorkspaceProxyResponse,
   WorkspaceStatus,
 } from './production-project-workspace.dto';
+import {
+  COMMAND_LOG_TTL_SECONDS,
+  appendCommandLogEntry,
+  assertSoftDiskUsage,
+  commandLogKey,
+  parseDiskLimitToBytes,
+  type WorkspaceCommandLogEntry,
+} from './workspace-command-log';
 
 @Injectable()
 export class ProductionProjectWorkspaceService extends ProductionProjectWorkspaceSupport {
@@ -1422,7 +1430,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     const outputTruncated =
       streamedOutputTruncated ||
       (execution ? this.commandOutputWasTruncated(execution) : false);
-    return {
+    const result: WorkspaceCommandResult = {
       command: normalizedCommand,
       output: this.truncateOutput(output || streamedOutput),
       outputTruncated,
@@ -1430,6 +1438,17 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       durationMs: Date.now() - startedAt,
       timedOut,
     };
+    await this.recordCommandLog(threadId, userId, tenantId, result);
+    return result;
+  }
+
+  async listCommandLogs(
+    threadId: string,
+    userId: string,
+    tenantId?: string,
+  ): Promise<WorkspaceCommandLogEntry[]> {
+    this.assertIdentity(threadId, userId);
+    return this.readCommandLogs(threadId, userId, tenantId);
   }
 
   async startDevServer(
@@ -1789,6 +1808,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       tenantId,
     );
     try {
+      await this.assertSoftDiskBudget(sandbox);
       const sourceArtifact = await this.artifacts.getStudioVersion(
         record.artifactId,
         userId,
@@ -1915,6 +1935,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     } catch (error) {
       if (error instanceof SandboxApiException && error.statusCode === 404) {
         await this.redis.delRequired(key);
+        await this.clearCommandLogs(threadId, userId, tenantId);
         return { destroyed: true };
       }
       throw error;
@@ -1922,6 +1943,7 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     try {
       await sandbox.kill();
       await this.redis.delRequired(key);
+      await this.clearCommandLogs(threadId, userId, tenantId);
       return { destroyed: true };
     } catch {
       throw new BadGatewayException(
@@ -2096,6 +2118,86 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       JSON.stringify(record),
       Math.max(1, Math.ceil((record.expiresAt - Date.now()) / 1000)),
     );
+  }
+
+  private async recordCommandLog(
+    threadId: string,
+    userId: string,
+    tenantId: string | undefined,
+    result: WorkspaceCommandResult,
+  ): Promise<void> {
+    const key = commandLogKey(threadId, userId, tenantId);
+    const existing = await this.readCommandLogs(threadId, userId, tenantId);
+    const next = appendCommandLogEntry(existing, {
+      at: new Date().toISOString(),
+      command: result.command,
+      output: result.output,
+      exitCode: result.exitCode,
+      timedOut: result.timedOut,
+      outputTruncated: result.outputTruncated,
+      durationMs: result.durationMs,
+    });
+    this.assertRedis();
+    await this.redis.setRequiredOrThrow(
+      key,
+      JSON.stringify(next),
+      COMMAND_LOG_TTL_SECONDS,
+    );
+  }
+
+  private async readCommandLogs(
+    threadId: string,
+    userId: string,
+    tenantId?: string,
+  ): Promise<WorkspaceCommandLogEntry[]> {
+    const raw = await this.readRequired(
+      commandLogKey(threadId, userId, tenantId),
+    );
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as WorkspaceCommandLogEntry[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async clearCommandLogs(
+    threadId: string,
+    userId: string,
+    tenantId?: string,
+  ): Promise<void> {
+    this.assertRedis();
+    await this.redis.delRequired(commandLogKey(threadId, userId, tenantId));
+  }
+
+  /**
+   * Soft application-layer disk budget using `du`. Does NOT prove Docker overlay2 hard quota.
+   */
+  private async assertSoftDiskBudget(sandbox: Sandbox): Promise<void> {
+    const limitLabel =
+      this.config.get<string>('opensandbox.diskLimit') ?? '8Gi';
+    if (parseDiskLimitToBytes(limitLabel) === undefined) return;
+    try {
+      const execution = await sandbox.commands.run(
+        `du -sb ${WORKSPACE_ROOT} | awk '{print $1}'`,
+        { workingDirectory: WORKSPACE_ROOT, timeoutSeconds: 30 },
+      );
+      const text = this.commandOutput(execution).trim();
+      const usedBytes = Number(text.split(/\s+/)[0] ?? '');
+      if (!Number.isFinite(usedBytes)) return;
+      assertSoftDiskUsage({ usedBytes, limitLabel });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.startsWith('soft_disk_exceeded:')
+      ) {
+        throw new ConflictException(
+          `工作区已超过软磁盘限额（${limitLabel}）；请清理后导出。`,
+        );
+      }
+      // Soft check best-effort; hard quota remains unverified on overlay2.
+    }
   }
 
   private async readWorkspace(

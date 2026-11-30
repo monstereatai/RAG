@@ -374,6 +374,7 @@ export class AnalyticsSubscriptionsService {
             {
               projectId,
               mentions: [],
+        attachmentRefs: [],
               idempotencyKey: `analytics-alert:${digest([job.id, config.metricId, evaluated.sourceAsOf ?? slot.toISOString()])}`,
               content: `定时分析 · ${config.name}\n指标值 ${evaluated.observedValue} · 数据时间 ${evaluated.sourceAsOf}`,
             },

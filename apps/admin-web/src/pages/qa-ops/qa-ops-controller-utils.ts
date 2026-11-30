@@ -17,6 +17,35 @@ export const isNearScrollBottom = (
 ) =>
   element.scrollHeight - element.clientHeight - element.scrollTop <= threshold;
 
+/** Keep the first visible message stable after older history is prepended. */
+export const restorePrependScrollOffset = (input: {
+  previousScrollTop: number;
+  previousScrollHeight: number;
+  nextScrollHeight: number;
+}) =>
+  Math.max(
+    0,
+    input.previousScrollTop + input.nextScrollHeight - input.previousScrollHeight,
+  );
+
+export function buildAguiEventDedupeKey(event: {
+  type: string;
+  runId?: string;
+  timestamp?: string | number;
+  data?: Record<string, unknown>;
+}): string | null {
+  // Terminal events are accepted once per run; content frames stay unique via delta.
+  if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
+    return `${event.runId ?? ''}:${event.type}`;
+  }
+  if (event.type === 'TEXT_MESSAGE_START') {
+    const messageId =
+      typeof event.data?.messageId === 'string' ? event.data.messageId : '';
+    return `${event.runId ?? ''}:${event.type}:${messageId}`;
+  }
+  return null;
+}
+
 export const toAnswerMedia = (value: unknown): AnswerMedia[] => {
   const items = Array.isArray(value) ? value : value ? [value] : [];
   return items

@@ -14,6 +14,8 @@ export interface CollaborationResource {
 export interface CollaborationGroup extends CollaborationResource {
   enterpriseKey: string | null;
   lastMessageSequence: string;
+  /** JSON text: orgLabel, allowAgentInvite, etc. */
+  settings: string | null;
 }
 
 export interface BusinessProject extends CollaborationResource {
@@ -51,6 +53,8 @@ export interface CollaborationGroupMessage {
   content: string;
   mentions: string | null;
   replyToMessageId: string | null;
+  /** JSON text array of attachment / artifact ids. */
+  attachmentRefs: string | null;
   createdAt: Date;
 }
 
@@ -100,6 +104,7 @@ export const CollaborationGroups = new EntitySchema<CollaborationGroup>({
     ...resource,
     enterpriseKey: { ...label, nullable: true },
     lastMessageSequence: sequence,
+    settings: { type: 'text', nullable: true },
   },
 });
 
@@ -140,6 +145,7 @@ export const CollaborationGroupMessages =
       content: { type: 'text' },
       mentions: { type: 'text', nullable: true },
       replyToMessageId: { ...id, nullable: true },
+      attachmentRefs: { type: 'text', nullable: true },
     },
   });
 

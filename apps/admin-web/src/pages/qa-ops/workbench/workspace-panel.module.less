@@ -216,6 +216,38 @@
   overflow-wrap: anywhere;
 }
 
+.sectionMarkers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sectionMarkers li {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #d0d5dd;
+  background: #f8fafc;
+  color: #344054;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.sectionMarkers li[data-section-kind='page'] {
+  border-color: #b2ddff;
+  background: #eff8ff;
+  color: #175cd3;
+}
+
+.sectionMarkers li[data-section-kind='ocr'],
+.sectionMarkers li[data-section-kind='image-description'] {
+  border-color: #f9dbaf;
+  background: #fffaeb;
+  color: #b54708;
+}
+
 .previewHeader button,
 .codeToolbar button,
 .changeSummary button {

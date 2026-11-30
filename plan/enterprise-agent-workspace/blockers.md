@@ -1,8 +1,20 @@
 # 阻塞与解除条件
 
-| 范围 | 条件 | 可独立推进 |
+更新于 2026-11-30。已验收 **1003 / 1015**；剩余 **11** 项 blocked（blocked≠通过）。
+
+| ID | 解锁条件 | 可独立推进 |
 | --- | --- | --- |
-| Web 登录态验收 | 本机 8000 当前没有 Web 服务监听；用户态菜单与真实产物链路需使用本地运行环境验收 | 组件交互、路由构建、静态检查与定向回归 |
-| 数字员工定义、版本及私聊绑定 | [三张新增表](decisions.md#batch-2-数字员工存储方案)待单独授权，仅计划在隔离库验证 | 复用现有模型的工作，以及契约、权限、UI、测试 |
-| J17 钉钉与企业微信真实端到端验收 | 用户后补 Key；还需真实测试群、应用权限与回调环境 | 适配器、协议 fixture、本地签名/去重/绑定/重试/审批回归 |
-| 真实业务连接器、桌面签名与生产发布 | 对应测试账户、数据权限、签名或发布授权待确认 | 使用本地和开发环境验证可独立执行的链路 |
+| H11.01 | 店铺/竞品测试凭证 | [h11-shop-auth-scopes.md](h11-shop-auth-scopes.md) |
+| J05.05 / J06.05 | 钉钉入站 ClientId/Secret + 测试群 @ | 出站 live 已通；fixture 已验 |
+| J08.05 / J09.05 | 企微入站凭证 + 测试群 | fixture 已验 |
+| J17.01–03 / J17.05 | 双平台入站 live + 测试企业 | [授权测试数据包](j17-auth-test-data.md) + mock 闭环 + J17.04 已验；live 仍缺 |
+| O15.03 | 真实测试企业用例 | adapter + mock 闭环已齐 |
+| N09.05 | 桌面签名证书 + 真机安装 | N09.02 契约已验 |
+
+已解除：O10.04（`quality-gate.yml` 已有的 `enterprise:readiness` 现链式执行 O10 安全回归并落报告）。
+
+残余限制：overlay2 硬磁盘 NOT_VERIFIED。未经主人同意不新启 Docker。
+
+Nest 入站/店铺胶水已挂：`ImInboundController`（`/channels/...` fail-closed）+ `ShopSyncController`；缺凭证仍 503/空同步，不以 mock 冒充 live。
+
+统一接入单：[credential-intake.md](credential-intake.md)。

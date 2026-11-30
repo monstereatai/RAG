@@ -5,6 +5,7 @@ import { tap } from 'rxjs/operators';
 import { AUDIT_LOG_KEY, AuditLogMetadata } from '../decorators/audit-log.decorator';
 import { AuditService } from '../../modules/security/audit.service';
 import { trace } from '@opentelemetry/api';
+import { redactAuditJson, redactAuditText } from '../security/audit-redaction';
 
 @Injectable()
 export class AuditLogInterceptor implements NestInterceptor {
@@ -34,8 +35,8 @@ export class AuditLogInterceptor implements NestInterceptor {
             action: auditMeta.action,
             userId: user?.userId ? String(user.userId) : undefined,
             username: user?.username,
-            requestData: JSON.stringify(body || {}),
-            responseData: JSON.stringify(responseData || {}),
+            requestData: redactAuditJson(body || {}),
+            responseData: redactAuditJson(responseData || {}),
             ip: ip,
             traceId: traceId,
           });
@@ -46,8 +47,12 @@ export class AuditLogInterceptor implements NestInterceptor {
             action: auditMeta.action + '_FAILED',
             userId: user?.userId ? String(user.userId) : undefined,
             username: user?.username,
-            requestData: JSON.stringify(body || {}),
-            responseData: JSON.stringify({ error: error.message }),
+            requestData: redactAuditJson(body || {}),
+            responseData: redactAuditJson({
+              error: redactAuditText(
+                error instanceof Error ? error.message : String(error),
+              ),
+            }),
             ip: ip,
             traceId: traceId,
           });

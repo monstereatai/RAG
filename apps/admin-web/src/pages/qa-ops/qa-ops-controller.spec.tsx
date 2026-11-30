@@ -1,16 +1,22 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isNearScrollBottom } from './qa-ops-controller-utils';
+import {
+  buildAguiEventDedupeKey,
+  isNearScrollBottom,
+  restorePrependScrollOffset,
+} from './qa-ops-controller-utils';
 import { useQaOpsController } from './qa-ops-controller';
 
 const mocks = vi.hoisted(() => ({
   getConversation: vi.fn(),
   getConversationAttachments: vi.fn(),
   getConversations: vi.fn(),
+  cancelConversationRun: vi.fn(),
   deleteConversation: vi.fn(),
   deleteConversationAttachment: vi.fn(),
   getArtifacts: vi.fn(),
   getQaPlugins: vi.fn(),
+  getQaRolePresets: vi.fn(),
   streamAguiAnswer: vi.fn(),
   uploadConversationAttachment: vi.fn(),
 }));
@@ -23,11 +29,13 @@ vi.mock('./service', () => ({
   getConversationAttachments: mocks.getConversationAttachments,
   getConversations: mocks.getConversations,
   getQaPlugins: mocks.getQaPlugins,
+  getQaRolePresets: mocks.getQaRolePresets,
   streamAguiAnswer: mocks.streamAguiAnswer,
   uploadConversationAttachment: mocks.uploadConversationAttachment,
   createArtifact: vi.fn(),
   createArtifactShare: vi.fn(),
   createTtsWebSocket: vi.fn(),
+  cancelConversationRun: mocks.cancelConversationRun,
   deleteConversation: mocks.deleteConversation,
   deleteConversationAttachment: mocks.deleteConversationAttachment,
   deleteConversationAttachments: vi.fn(),
@@ -40,6 +48,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   mocks.getConversations.mockResolvedValue({ data: [] });
+  mocks.getQaRolePresets.mockResolvedValue({
+    data: {
+      defaultRolePresetId: 'business-owner',
+      roles: [
+        { id: 'business-owner', name: '业务负责人', shortName: '负责人' },
+        { id: 'product-manager', name: '产品经理', shortName: '产品' },
+      ],
+    },
+  });
+  mocks.getQaPlugins.mockResolvedValue({ data: [] });
   mocks.deleteConversation.mockResolvedValue({ success: true });
   mocks.deleteConversationAttachment.mockResolvedValue({
     data: { deleted: true },
@@ -47,6 +65,7 @@ beforeEach(() => {
   mocks.getArtifacts.mockResolvedValue({ data: [] });
   mocks.getQaPlugins.mockResolvedValue({ data: [] });
   mocks.getConversationAttachments.mockResolvedValue({ data: [] });
+  mocks.cancelConversationRun.mockResolvedValue({ data: { status: 'cancelled', runId: 'run-1' } });
 });
 
 describe('QA chat scroll behavior', () => {
@@ -57,6 +76,16 @@ describe('QA chat scroll behavior', () => {
     expect(
       isNearScrollBottom({ scrollTop: 600, scrollHeight: 1000, clientHeight: 200 }),
     ).toBe(false);
+  });
+
+  it('restores the visible anchor after older messages are prepended', () => {
+    expect(
+      restorePrependScrollOffset({
+        previousScrollTop: 120,
+        previousScrollHeight: 800,
+        nextScrollHeight: 1_200,
+      }),
+    ).toBe(520);
   });
 
   it('signals new output when reading history and follows again after jumping', async () => {
@@ -82,6 +111,31 @@ describe('QA chat scroll behavior', () => {
     act(() => result.current.scrollChatToLatest());
     expect(viewport.scrollTop).toBe(1_000);
     expect(result.current.hasUnreadChat).toBe(false);
+  });
+
+  it('keeps scroll position when older history is prepended into the viewport', async () => {
+    const { result } = renderHook(() => useQaOpsController());
+    await waitFor(() => expect(mocks.getConversations).toHaveBeenCalled());
+    const viewport = document.createElement('div');
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 800, writable: true },
+    });
+    result.current.chatBodyRef.current = viewport;
+    const mid = { id: 'message-2', role: 'user' as const, content: 'mid', createdAt: '' };
+    const latest = { id: 'message-3', role: 'assistant' as const, content: 'latest', createdAt: '' };
+    act(() => result.current.setMessages([mid, latest]));
+    viewport.scrollTop = 120;
+    act(() => result.current.handleChatScroll());
+    Object.defineProperty(viewport, 'scrollHeight', { value: 1_200, writable: true });
+    act(() =>
+      result.current.setMessages([
+        { id: 'message-1', role: 'user', content: 'older', createdAt: '' },
+        mid,
+        latest,
+      ]),
+    );
+    expect(viewport.scrollTop).toBe(520);
   });
 });
 
@@ -163,15 +217,192 @@ describe('QA conversation lifecycle', () => {
     await waitFor(() => expect(mocks.streamAguiAnswer).toHaveBeenCalledOnce());
 
     act(() => emit({ type: 'TEXT_MESSAGE_CONTENT', data: { delta: 'unverified' } }));
+    act(() => emit({ type: 'RUN_STARTED', data: { threadId: 'thread-stop' } }));
     act(() => result.current.handleStopGeneration());
     act(() => emit({ type: 'RUN_FINISHED', data: { output: { answer: 'late' } } }));
 
     expect(abortController.signal.aborted).toBe(true);
+    expect(mocks.cancelConversationRun).toHaveBeenCalledWith('thread-stop');
     expect(result.current.loading).toBe(false);
     expect(result.current.messages.at(-1)?.status).toBe('cancelled');
-    expect(result.current.messages.at(-1)?.content).toBe('');
+    expect(result.current.messages.at(-1)?.content).toContain('已停止接收');
     expect(result.current.messages.at(-1)?.streamingDraft).toBeUndefined();
     expect(result.current.input).toBe('hello');
+  });
+
+  it('keeps draft tokens out of final content until RUN_FINISHED', async () => {
+    let emit!: (event: {
+      type: string;
+      runId?: string;
+      timestamp?: string;
+      data: Record<string, unknown>;
+    }) => void;
+    mocks.streamAguiAnswer.mockImplementation(async (_query, _mode, _model, onEvent) => {
+      emit = onEvent;
+      return new AbortController();
+    });
+    const { result } = renderHook(() => useQaOpsController());
+    act(() => result.current.setInput('draft check'));
+    await act(async () => result.current.handleSend());
+    await waitFor(() => expect(mocks.streamAguiAnswer).toHaveBeenCalledOnce());
+
+    act(() => emit({ type: 'TEXT_MESSAGE_CONTENT', runId: 'run-1', data: { delta: 'partial' } }));
+    expect(result.current.messages.at(-1)?.streamingDraft).toContain('partial');
+    expect(result.current.messages.at(-1)?.content).toBe('');
+    expect(result.current.messages.at(-1)?.status).toBe('streaming');
+
+    act(() =>
+      emit({
+        type: 'RUN_FINISHED',
+        runId: 'run-1',
+        data: { output: { answer: 'final answer' } },
+      }),
+    );
+    await waitFor(() => expect(result.current.messages.at(-1)?.status).toBe('done'));
+    expect(result.current.messages.at(-1)?.content).toBe('final answer');
+    expect(result.current.messages.at(-1)?.streamingDraft).toBeUndefined();
+  });
+
+  it('remaps the local assistant id to the AG-UI message id and ignores duplicate finals', async () => {
+    let emit!: (event: {
+      type: string;
+      runId?: string;
+      timestamp?: string;
+      data: Record<string, unknown>;
+    }) => void;
+    mocks.streamAguiAnswer.mockImplementation(async (_query, _mode, _model, onEvent) => {
+      emit = onEvent;
+      return new AbortController();
+    });
+    const { result } = renderHook(() => useQaOpsController());
+    act(() => result.current.setInput('remap check'));
+    await act(async () => result.current.handleSend());
+    await waitFor(() => expect(mocks.streamAguiAnswer).toHaveBeenCalledOnce());
+
+    act(() =>
+      emit({
+        type: 'TEXT_MESSAGE_START',
+        runId: 'run-remap',
+        data: { messageId: 'server-assistant-1' },
+      }),
+    );
+    act(() =>
+      emit({
+        type: 'TEXT_MESSAGE_CONTENT',
+        runId: 'run-remap',
+        data: { messageId: 'server-assistant-1', delta: 'hello' },
+      }),
+    );
+    expect(result.current.messages.at(-1)?.id).toBe('server-assistant-1');
+    expect(result.current.messages.some((item) => item.id.startsWith('assistant-local-'))).toBe(
+      false,
+    );
+
+    act(() =>
+      emit({
+        type: 'RUN_FINISHED',
+        runId: 'run-remap',
+        data: { output: { answer: 'hello world' } },
+      }),
+    );
+    act(() =>
+      emit({
+        type: 'RUN_FINISHED',
+        runId: 'run-remap',
+        data: { output: { answer: 'duplicate final' } },
+      }),
+    );
+    await waitFor(() => expect(result.current.messages.at(-1)?.status).toBe('done'));
+    expect(result.current.messages.at(-1)?.content).toBe('hello world');
+    expect(buildAguiEventDedupeKey({ type: 'RUN_FINISHED', runId: 'run-remap' })).toBe(
+      'run-remap:RUN_FINISHED',
+    );
+  });
+
+  it('uses server message ids from conversation history when present', async () => {
+    mocks.getConversation.mockResolvedValue({
+      data: {
+        threadId: 'history-thread',
+        title: 'History',
+        messages: [
+          {
+            id: 'msg-user-1',
+            role: 'human',
+            content: 'history question',
+            createdAt: '2026-11-24T00:00:00.000Z',
+          },
+          {
+            id: 'msg-ai-1',
+            role: 'ai',
+            content: 'history answer',
+            createdAt: '2026-11-24T00:00:01.000Z',
+          },
+        ],
+      },
+    });
+    const { result } = renderHook(() => useQaOpsController());
+    await act(async () =>
+      result.current.handleSelectConversation({
+        threadId: 'history-thread',
+        title: 'History',
+      }),
+    );
+    expect(result.current.messages.map((item) => item.id)).toEqual([
+      'msg-user-1',
+      'msg-ai-1',
+    ]);
+  });
+
+  it('blocks conversation switches while an attachment upload is in progress', async () => {
+    mocks.uploadConversationAttachment.mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    const { result } = renderHook(() => useQaOpsController());
+    await act(async () => {
+      void result.current.handleAttachmentFiles([
+        new File(['content'], 'notes.md', { type: 'text/markdown' }),
+      ]);
+    });
+    await waitFor(() => expect(result.current.attachmentUploading).toBe(true));
+    await act(async () => {
+      await result.current.handleSelectConversation({
+        threadId: 'other-thread',
+        title: 'Other',
+      });
+    });
+    expect(mocks.getConversation).not.toHaveBeenCalled();
+    expect(result.current.threadId).not.toBe('other-thread');
+  });
+
+  it('rejects a sixth attachment when the thread already has five files', async () => {
+    const antd = await import('antd');
+    const messageError = vi.spyOn(antd.message, 'error');
+    const { result } = renderHook(() => useQaOpsController());
+    act(() => {
+      result.current.setAttachments(
+        Array.from({ length: 5 }, (_, index) => ({
+          id: `att-${index}`,
+          filename: `file-${index}.md`,
+          mimeType: 'text/markdown',
+          size: 4,
+          content: 'ok',
+          contentSource: 'parsed-content' as const,
+          truncated: false,
+          createdAt: '2026-11-24T00:00:00.000Z',
+          status: 'ready' as const,
+        })),
+      );
+    });
+    expect(result.current.attachments).toHaveLength(5);
+    await act(async () => {
+      await result.current.handleAttachmentFiles([
+        new File(['sixth'], 'file-5.md', { type: 'text/markdown' }),
+      ]);
+    });
+    expect(result.current.attachments).toHaveLength(5);
+    expect(mocks.uploadConversationAttachment).not.toHaveBeenCalled();
+    expect(messageError).toHaveBeenCalledWith('一个会话最多上传 5 个附件');
+    messageError.mockRestore();
   });
 
   it('ignores a conversation response that arrives after switching to a new chat', async () => {

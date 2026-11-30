@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   detectDangerousQuery,
   detectPromptInjection,
   sanitizeUntrustedContext,
 } from '../../rag/prompts/prompt-injection.guard';
+import { SecurityAuditService } from '../metrics/security-audit.service';
 import type { RuntimeExecutorId } from '../runtime-adapters/runtime-adapter.contract';
 
 export interface InputAttachmentMeta {
@@ -107,6 +108,10 @@ const ALLOWED_EXTENSIONS = new Set([
 
 @Injectable()
 export class InputGovernanceRouterService {
+  constructor(
+    @Optional() private readonly securityAudit?: SecurityAuditService,
+  ) {}
+
   governInput(request: InputGovernanceRequest): GovernedInput {
     const userId = request.userId?.trim() ?? '';
     const tenantId = request.tenantId?.trim() || 'legacy';
@@ -251,6 +256,12 @@ export class InputGovernanceRouterService {
     const decidedAt = new Date().toISOString();
 
     if (governed.blocked) {
+      this.securityAudit?.record({
+        pattern: governed.blockCode ?? 'INPUT_BLOCKED',
+        route: `input-governance:${governed.channel}`,
+        userId: governed.userId || undefined,
+        query: governed.normalizedText || governed.rawText,
+      });
       return {
         traceId,
         decision: 'reject',

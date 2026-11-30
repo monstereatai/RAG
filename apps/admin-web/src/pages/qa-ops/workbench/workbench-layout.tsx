@@ -19,6 +19,16 @@ export interface WorkbenchLayoutProps {
   revealWorkspaceRequestId?: number;
 }
 
+/** Estimate QA workbench container width from a browser viewport. */
+export function estimateWorkbenchAvailableWidth(
+  viewportWidth: number,
+  shellSidebarWidth = 220,
+  chromePadding = 20,
+) {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return 0;
+  return Math.max(0, Math.round(viewportWidth - shellSidebarWidth - chromePadding));
+}
+
 export function getWorkbenchLayoutMode(width: number): LayoutMode {
   if (width <= WORKBENCH_LAYOUT_BREAKPOINTS.narrowMax) return 'narrow';
   if (width < WORKBENCH_LAYOUT_BREAKPOINTS.desktopMin) return 'compact';
@@ -320,6 +330,7 @@ export function WorkbenchLayout({
             </>
           ) : null}
           <button
+            aria-label={focusMode ? '退出专注模式' : '进入专注模式'}
             aria-pressed={focusMode}
             className={styles.headerButton}
             onClick={() => setFocusMode((current) => !current)}
@@ -328,6 +339,7 @@ export function WorkbenchLayout({
             {focusMode ? '退出专注' : '专注模式'}
           </button>
           <button
+            aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
             aria-pressed={isFullscreen}
             className={styles.headerButton}
             onClick={() => void toggleFullscreen()}
@@ -336,6 +348,7 @@ export function WorkbenchLayout({
             {isFullscreen ? '退出全屏' : '全屏'}
           </button>
           <button
+            aria-label="恢复默认布局"
             className={styles.headerButton}
             onClick={() => {
               resetPreferences();

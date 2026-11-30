@@ -1,0 +1,54 @@
+@import './workbench-tokens.less';
+
+.state {
+  display: grid;
+  gap: var(--wb-space-2);
+  padding: var(--wb-space-4);
+  border-radius: var(--wb-radius);
+  color: var(--wb-color-text);
+  background: var(--wb-color-surface);
+}
+
+.state strong {
+  font-size: var(--wb-font-lg);
+  overflow-wrap: anywhere;
+}
+
+.state p {
+  margin: 0;
+  color: var(--wb-color-muted);
+  font-size: var(--wb-font-md);
+  overflow-wrap: anywhere;
+  max-height: 12em;
+  overflow: auto;
+}
+
+.state button {
+  justify-self: start;
+  min-height: var(--wb-control-height);
+  padding: 0 var(--wb-space-3);
+  border: 1px solid var(--wb-color-border);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.loading,
+.stale {
+  border: 1px dashed var(--wb-color-border);
+}
+
+.empty {
+  border: 1px solid transparent;
+}
+
+.error,
+.forbidden {
+  border: 1px solid var(--wb-color-danger);
+  background: color-mix(in srgb, var(--wb-color-danger) 8%, #fff);
+}
+
+.offline {
+  border: 1px solid var(--wb-color-warning);
+  background: color-mix(in srgb, var(--wb-color-warning) 10%, #fff);
+}

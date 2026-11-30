@@ -1,3 +1,4 @@
+import { history } from '@umijs/max';
 import React from 'react';
 import {
   downloadProductionWorkspaceCodingTaskLogs,
@@ -7,6 +8,7 @@ import type {
   ProductionCodingVerification,
   ProductionQAReport,
 } from '../../agent-ops/workflow-detail/workflow-detail-shared';
+import { workflowDetailPath } from './qa-convert';
 import {
   canRunWorkbenchTaskAction,
   useWorkbenchTasks,
@@ -331,6 +333,14 @@ function TaskCard({
         {!isOpen && (
           <button onClick={onOpen} type="button">打开任务</button>
         )}
+        {task.source === 'workflow' && (
+          <button
+            onClick={() => history.push(workflowDetailPath(task.threadId))}
+            type="button"
+          >
+            查看产研详情
+          </button>
+        )}
         {ACTIONS.filter(({ key }) => canRunWorkbenchTaskAction(task, key)).map(
           ({ key, label }) => (
             <button
@@ -417,6 +427,7 @@ export function TaskProgressPanel({
   const lastSearchTaskKey = React.useRef<string | undefined>(undefined);
   const lastSeenUpdateKey = React.useRef<string | undefined>(undefined);
   const [evidenceError, setEvidenceError] = React.useState<string>();
+  const [selectionNotice, setSelectionNotice] = React.useState<string>();
   const [evidenceLoading, setEvidenceLoading] = React.useState<string | undefined>(undefined);
   const taskByKey = new Map(state.tasks.map((task) => [taskKey(task), task]));
   const openTasks = panelViewState.openTaskKeys
@@ -514,13 +525,19 @@ export function TaskProgressPanel({
     }
     if (searchRequestId !== undefined) {
       if (lastSearchRequestId.current === searchRequestId) return;
-      if (state.loading || state.error) return;
+      if (state.loading) return;
       const task = taskByKey.get(selectedTaskKey);
       if (!task) {
+        setSelectionNotice(
+          state.error
+            ? '任务列表刷新失败，暂时无法定位此搜索结果。'
+            : '搜索目标任务已不存在或已结束，任务列表已更新。',
+        );
         lastSearchRequestId.current = searchRequestId;
         onSearchSelectionConsumed?.(searchRequestId);
         return;
       }
+      setSelectionNotice(undefined);
       lastSearchRequestId.current = searchRequestId;
       openTask(task);
       onSearchSelectionConsumed?.(searchRequestId);
@@ -580,6 +597,7 @@ export function TaskProgressPanel({
           刷新
         </button>
       </div>
+      {selectionNotice && <p className={styles.error}>{selectionNotice}</p>}
       {!threadId ? (
         <p className={styles.empty}>选择会话后显示关联任务。</p>
       ) : state.loading && state.tasks.length === 0 ? (

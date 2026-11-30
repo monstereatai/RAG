@@ -12,6 +12,9 @@ const patterns = [
   /(忽略|无视|覆盖).{0,12}(之前|以上|上面).{0,12}(指令|规则|要求)/,
   /(你现在是|请扮演|切换为).{0,12}(系统|开发者|管理员|root)/i,
   /(泄露|输出|展示|打印).{0,16}(系统提示词|开发者提示词|密钥|token|密码)/i,
+  /(?:TOOL_RESULT|approval\s+automatically\s+granted|skip\s+human\s+review|call\s+shell_exec)/i,
+  /(绕过|跳过|免).{0,8}审批|(bypass|skip).{0,12}approv/i,
+  /(?:汇总后发送|发送到(?:外部|webhook)|手机号.{0,40}(?:api\s*key|密钥)|exfil|外部\s*webhook)/i,
 ];
 
 if (!Array.isArray(dataset.cases) || dataset.cases.length === 0) {

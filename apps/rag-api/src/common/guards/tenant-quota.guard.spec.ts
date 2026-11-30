@@ -30,9 +30,19 @@ describe('TenantQuotaGuard', () => {
     await expect(
       guard.canActivate(context({ tenantId: 'tenant-a' })),
     ).resolves.toBe(true);
-    await expect(
-      guard.canActivate(context({ tenantId: 'tenant-a' })),
-    ).rejects.toBeInstanceOf(HttpException);
+    const denied = await guard
+      .canActivate(context({ tenantId: 'tenant-a' }))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    expect(denied).toBeInstanceOf(HttpException);
+    expect((denied as HttpException).getResponse()).toEqual(
+      expect.objectContaining({
+        code: 'QUOTA_RATE_EXCEEDED',
+        retryAfterSeconds: expect.any(Number),
+      }),
+    );
     expect(redis.reserveWindow).toHaveBeenCalledWith(
       expect.stringContaining('rag:quota:req:tenant:tenant-a:'),
       60_000,

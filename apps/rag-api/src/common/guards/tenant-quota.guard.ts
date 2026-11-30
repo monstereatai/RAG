@@ -53,9 +53,10 @@ export class TenantQuotaGuard implements CanActivate {
       requestLimit,
     );
     if (!requestCount.allowed) {
-      throw new HttpException(
+      throw this.quotaExceeded(
         'tenant request quota exceeded',
-        HttpStatus.TOO_MANY_REQUESTS,
+        requestCount.ttlMs,
+        'request',
       );
     }
 
@@ -82,13 +83,33 @@ export class TenantQuotaGuard implements CanActivate {
         dailyBudgetCents,
       );
       if (!cost.allowed) {
-        throw new HttpException(
+        throw this.quotaExceeded(
           'tenant daily AI budget exceeded',
-          HttpStatus.TOO_MANY_REQUESTS,
+          cost.ttlMs,
+          'budget',
         );
       }
     }
     return true;
+  }
+
+  /** O09.04 — structured 429 so UI can show retry-after. */
+  private quotaExceeded(
+    message: string,
+    ttlMs: number,
+    kind: 'request' | 'budget',
+  ): HttpException {
+    const retryAfterSeconds = Math.max(1, Math.ceil(ttlMs / 1000));
+    return new HttpException(
+      {
+        statusCode: HttpStatus.TOO_MANY_REQUESTS,
+        message,
+        error: 'Too Many Requests',
+        code: kind === 'budget' ? 'QUOTA_BUDGET_EXCEEDED' : 'QUOTA_RATE_EXCEEDED',
+        retryAfterSeconds,
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   private async reserve(

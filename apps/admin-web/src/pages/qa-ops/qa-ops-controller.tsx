@@ -2,9 +2,11 @@ import { message as antdMessage, Form } from 'antd';
 import React from 'react';
 import {
   appendEventTrace,
+  buildAguiEventDedupeKey,
   isNearScrollBottom,
   mergeArtifacts,
   mergeMedia,
+  restorePrependScrollOffset,
   toAnswerArtifacts,
   toAnswerMedia,
 } from './qa-ops-controller-utils';
@@ -23,6 +25,7 @@ import {
   type ChatModel,
   type ConversationAttachment,
   type ConversationSummary,
+  cancelConversationRun,
   createArtifact,
   createArtifactShare,
   createTtsWebSocket,
@@ -35,6 +38,7 @@ import {
   getEnabledQaModelOptions,
   getQaModelConfig,
   getQaPlugins,
+  getQaRolePresets,
   QA_ATTACHMENT_ACCEPT,
   QA_ATTACHMENT_MAX_BYTES,
   QA_ATTACHMENT_MAX_PER_THREAD,
@@ -42,6 +46,13 @@ import {
   streamAguiAnswer,
   uploadConversationAttachment,
 } from './service';
+import {
+  normalizeRolePresetCatalog,
+  readStoredRolePresetId,
+  resolveActiveRolePreset,
+  writeStoredRolePresetId,
+  type QaRolePresetCatalog,
+} from './qa-ops-role-presets';
 import {
   type ConversationDraftScope,
   useConversationDraft,
@@ -75,6 +86,21 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
     [modelConfig],
   );
   const [model, setModel] = React.useState<ChatModel>(modelConfig.defaultModel);
+  const [roleCatalog, setRoleCatalog] =
+    React.useState<QaRolePresetCatalog | null>(null);
+  const [rolePresetId, setRolePresetIdState] = React.useState(
+    readStoredRolePresetId,
+  );
+  const activeRolePreset = React.useMemo(
+    () => resolveActiveRolePreset(roleCatalog, rolePresetId),
+    [roleCatalog, rolePresetId],
+  );
+  const setRolePresetId = React.useCallback((nextId: string) => {
+    const trimmed = nextId.trim();
+    if (!trimmed) return;
+    setRolePresetIdState(trimmed);
+    writeStoredRolePresetId(trimmed);
+  }, []);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [activeTitle, setActiveTitle] = React.useState('');
   const [loading, setLoading] = React.useState(false);
@@ -253,10 +279,11 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
       messages.some((item) => item.id === previous.firstMessageId);
 
     if (prependedHistory) {
-      element.scrollTop = Math.max(
-        0,
-        previous.scrollTop + element.scrollHeight - previous.scrollHeight,
-      );
+      element.scrollTop = restorePrependScrollOffset({
+        previousScrollTop: previous.scrollTop,
+        previousScrollHeight: previous.scrollHeight,
+        nextScrollHeight: element.scrollHeight,
+      });
     } else if (shouldFollowChatRef.current) {
       element.scrollTop = element.scrollHeight;
     } else if (
@@ -353,6 +380,28 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
         setQaPlugins(plugins);
       })
       .catch(() => setQaPlugins([]));
+  }, []);
+
+  React.useEffect(() => {
+    void getQaRolePresets()
+      .then((result) => {
+        const catalog = normalizeRolePresetCatalog(result?.data);
+        setRoleCatalog(catalog);
+        setRolePresetIdState((current) => {
+          const active = resolveActiveRolePreset(catalog, current);
+          if (active && active.id !== current) {
+            writeStoredRolePresetId(active.id);
+            return active.id;
+          }
+          return current;
+        });
+      })
+      .catch(() =>
+        setRoleCatalog({
+          defaultRolePresetId: 'business-owner',
+          roles: [],
+        }),
+      );
   }, []);
 
   React.useEffect(() => {
@@ -523,7 +572,7 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
           [],
         );
         return {
-          id: `${m.role}-${i}`,
+          id: typeof m.id === 'string' && m.id.trim() ? m.id : `${m.role}-${i}`,
           role: m.role === 'human' ? 'user' : 'assistant',
           content: m.content,
           createdAt: m.createdAt
@@ -701,7 +750,8 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
       hour: '2-digit',
       minute: '2-digit',
     });
-    const assistantId = `assistant-local-${requestId}`;
+    let assistantId = `assistant-local-${requestId}`;
+    const seenStreamEvents = new Set<string>();
     setMessages((prev) => [
       ...prev,
       {
@@ -720,6 +770,17 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
         animate: true,
       },
     ]);
+
+    const remapAssistantMessageId = (nextId: string) => {
+      if (!nextId || nextId === assistantId) return;
+      const previousId = assistantId;
+      assistantId = nextId;
+      setMessages((prev) =>
+        prev.map((message) =>
+          message.id === previousId ? { ...message, id: nextId } : message,
+        ),
+      );
+    };
 
     const onStreamError = (error: Error) => {
       if (
@@ -777,6 +838,23 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
         ) {
           return;
         }
+        const dedupeKey = buildAguiEventDedupeKey(event);
+        if (dedupeKey) {
+          if (seenStreamEvents.has(dedupeKey)) return;
+          seenStreamEvents.add(dedupeKey);
+        }
+        const serverMessageId =
+          typeof event.data?.messageId === 'string'
+            ? event.data.messageId.trim()
+            : '';
+        if (
+          serverMessageId &&
+          (event.type === 'TEXT_MESSAGE_START' ||
+            event.type === 'TEXT_MESSAGE_CONTENT' ||
+            event.type === 'TEXT_MESSAGE_END')
+        ) {
+          remapAssistantMessageId(serverMessageId);
+        }
         applyAguiEvent(event, assistantId);
         if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR') {
           terminalEvent = true;
@@ -788,7 +866,7 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
       onStreamError,
       onStreamClose,
       threadId,
-      undefined,
+      activeRolePreset?.id ?? rolePresetId,
       pluginKeys,
       attachments
         .filter((item) => item.status === 'ready')
@@ -819,13 +897,20 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
     if (!assistantMessage) return;
     cancelRequestedRef.current = chatRequestIdRef.current;
     activeSendRef.current = null;
+    // Stop client transport first; AG-UI unsubscribe also cancels the active run.
     abortRef.current?.abort();
     abortRef.current = null;
+    const activeThreadId = threadIdRef.current;
+    // Explicit backend cancel covers late/reconnect cases after the stream is gone.
+    if (activeThreadId) {
+      void cancelConversationRun(activeThreadId).catch(() => undefined);
+    }
     setMessages((current) =>
       current.map((item) =>
         item.id === assistantMessage.id
           ? {
               ...item,
+              content: item.content || '已停止接收，并已请求取消服务端运行。',
               streamingDraft: undefined,
               status: 'cancelled',
             }
@@ -1103,6 +1188,14 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
           runState: isRecord(output.runState)
             ? (output.runState as RunStateView)
             : message.runState,
+          runId:
+            typeof event.runId === 'string' && event.runId.trim()
+              ? event.runId.trim()
+              : message.runId,
+          queryLogId:
+            typeof output.queryLogId === 'string' && output.queryLogId.trim()
+              ? output.queryLogId.trim()
+              : message.queryLogId,
           status: 'done',
         }));
       } else {
@@ -1110,6 +1203,10 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
           ...message,
           content: message.streamingDraft ?? message.content,
           streamingDraft: undefined,
+          runId:
+            typeof event.runId === 'string' && event.runId.trim()
+              ? event.runId.trim()
+              : message.runId,
           status: 'done',
         }));
       }
@@ -1225,6 +1322,7 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
     attachmentInputRef,
     attachmentUploading,
     attachments,
+    activeRolePreset,
     availableQaPlugins,
     badCaseForm,
     badCaseMessage,
@@ -1259,6 +1357,8 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
     modelOptions,
     openArtifactModal,
     pluginKeys,
+    roleCatalog,
+    rolePresetId,
     selectedArtifact,
     setActiveTitle,
     setArtifactModalOpen,
@@ -1271,6 +1371,7 @@ export function useQaOpsController(draftScope?: ConversationDraftScope) {
     setMessages,
     setModel,
     setPluginKeys,
+    setRolePresetId,
     setSelectedArtifact,
     setShareModalOpen,
     setThreadId,

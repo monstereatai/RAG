@@ -162,6 +162,15 @@ export abstract class RagClientDocumentsBase extends RagClientArtifactsBase {
     );
   }
 
+  cancelConversationRun(threadId: string, userId: string) {
+    const mappedUserId = this.mapAdminUserId(userId);
+    const params = mappedUserId ? `?userId=${encodeURIComponent(mappedUserId)}` : "";
+    return this.postJson<Record<string, unknown>>(
+      `/rag/admin/conversations/${encodeURIComponent(threadId)}/cancel${params}`,
+      {},
+    );
+  }
+
   renameConversation(threadId: string, userId: string, title: string) {
     const mappedUserId = this.mapAdminUserId(userId);
     const params = mappedUserId ? `?userId=${encodeURIComponent(mappedUserId)}` : "";

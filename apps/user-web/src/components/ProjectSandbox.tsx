@@ -15,12 +15,23 @@ type Status = {
   expired?: boolean;
   artifactId?: string;
   repository?: { fullName: string; branch: string };
+  devServer?: { port: number; startedAt: string } | null;
 };
 
 const roles: Record<Role, string> = { frontend: '前端', backend: '后端', qa: '测试' };
 type Command = 'lint' | 'test' | 'build';
-type CommandResult = { command: string; output: string; exitCode: number | null; timedOut: boolean; outputTruncated: boolean };
+type CommandResult = {
+  command: string;
+  output: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  outputTruncated: boolean;
+  at?: string;
+};
 type Export = { id: string; filename: string };
+type PreviewTicket = { ticket: string; expiresAt?: number; port?: number };
+
+const PREVIEW_PORTS = [5173, 4173, 3000, 8080] as const;
 
 export function ProjectSandbox({ endpoint, editable }: { endpoint: string; editable: boolean }) {
   const [status, setStatus] = useState<Status>();
@@ -30,9 +41,12 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
   const [origin, setOrigin] = useState<'zip' | 'git'>('zip');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [log, setLog] = useState<CommandResult>();
+  const [logs, setLogs] = useState<CommandResult[]>([]);
   const [archive, setArchive] = useState<Export>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [previewPort, setPreviewPort] = useState<(typeof PREVIEW_PORTS)[number]>(5173);
+  const [previewScript, setPreviewScript] = useState<'dev' | 'preview'>('dev');
+  const [previewUrl, setPreviewUrl] = useState('');
   const pending = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => () => pending.current?.abort(), []);
@@ -53,10 +67,22 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
     }
   }
 
+  async function refreshHistory(signal: AbortSignal) {
+    const history = await requestCollaboration<{ items: CommandResult[] }>(
+      `${endpoint}/commands/history`,
+      { signal },
+    );
+    if (!signal.aborted) setLogs(history.items);
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     void requestCollaboration<Status>(endpoint, { signal: controller.signal })
-      .then((value) => { if (!controller.signal.aborted) setStatus(value); })
+      .then(async (value) => {
+        if (controller.signal.aborted) return;
+        setStatus(value);
+        if (value.active) await refreshHistory(controller.signal);
+      })
       .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
   }, [endpoint]);
@@ -88,11 +114,10 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
 
   function runCommand(task: Command) {
     void work(async (signal) => {
-      setLog(undefined);
-      const result = await requestCollaboration<CommandResult>(`${endpoint}/commands`, {
+      await requestCollaboration<CommandResult>(`${endpoint}/commands`, {
         method: 'POST', data: { task }, signal,
       });
-      if (!signal.aborted) setLog(result);
+      if (!signal.aborted) await refreshHistory(signal);
     });
   }
 
@@ -109,7 +134,43 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
       if (!signal.aborted) {
         setStatus({ active: false, ready: false });
         setConfirmDiscard(false);
-        setLog(undefined);
+        setLogs([]);
+        setPreviewUrl('');
+      }
+    });
+  }
+
+  function startPreview() {
+    void work(async (signal) => {
+      const next = await requestCollaboration<Status>(`${endpoint}/dev-server/start`, {
+        method: 'POST',
+        data: { port: previewPort, script: previewScript },
+        signal,
+      });
+      if (!signal.aborted) setStatus(next);
+    });
+  }
+
+  function stopPreview() {
+    void work(async (signal) => {
+      await requestCollaboration(`${endpoint}/dev-server/stop`, { method: 'POST', signal });
+      const next = await requestCollaboration<Status>(endpoint, { signal });
+      if (!signal.aborted) {
+        setStatus(next);
+        setPreviewUrl('');
+      }
+    });
+  }
+
+  function openPreview() {
+    void work(async (signal) => {
+      const ticket = await requestCollaboration<PreviewTicket>(`${endpoint}/preview-ticket`, {
+        method: 'POST',
+        data: { port: previewPort },
+        signal,
+      });
+      if (!signal.aborted) {
+        setPreviewUrl(`${endpoint}/preview/${encodeURIComponent(ticket.ticket)}/`);
       }
     });
   }
@@ -119,10 +180,14 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
       status.active ? '工作区暂不可用' : '尚未启动工作区' : '正在读取工作区状态…'}</p>
     {status?.artifactId && <p>基础产物 <code>{status.artifactId}</code></p>}
     {status?.repository && <p>{status.repository.fullName} · <code>{status.repository.branch}</code></p>}
+    {status?.devServer && <p role="status">开发预览运行中 · 端口 {status.devServer.port}</p>}
     {error && <p role="alert">{error}</p>}
     <button type="button" disabled={busy} onClick={() => void work(async (signal) => {
       const value = await requestCollaboration<Status>(endpoint, { signal });
-      if (!signal.aborted) setStatus(value);
+      if (!signal.aborted) {
+        setStatus(value);
+        if (value.active) await refreshHistory(signal);
+      }
     })}>刷新工作区</button>
     {editable && status?.active && !status.expired && <button type="button" disabled={busy} onClick={() =>
       void work(async (signal) => {
@@ -133,14 +198,29 @@ export function ProjectSandbox({ endpoint, editable }: { endpoint: string; edita
       {(['lint', 'test', 'build'] as const).map((task) => <button key={task} type="button" disabled={busy}
         onClick={() => runCommand(task)}>{`npm run ${task}`}</button>)}
       <button type="button" disabled={busy} onClick={exportWorkspace}>导出工作区快照</button>
+      <label>预览脚本 <select value={previewScript} disabled={busy}
+        onChange={(event) => setPreviewScript(event.target.value === 'preview' ? 'preview' : 'dev')}>
+        <option value="dev">npm run dev</option>
+        <option value="preview">npm run preview</option>
+      </select></label>
+      <label>预览端口 <select value={previewPort} disabled={busy}
+        onChange={(event) => setPreviewPort(Number(event.target.value) as (typeof PREVIEW_PORTS)[number])}>
+        {PREVIEW_PORTS.map((port) => <option key={port} value={port}>{port}</option>)}
+      </select></label>
+      <button type="button" disabled={busy} onClick={startPreview}>启动开发预览</button>
+      <button type="button" disabled={busy || !status.devServer} onClick={stopPreview}>停止开发预览</button>
+      <button type="button" disabled={busy || !status.devServer} onClick={openPreview}>打开预览</button>
     </>}
+    {previewUrl && <iframe title="Sandbox 开发预览" src={previewUrl} className="collaboration-preview-frame" />}
     {archive && <button type="button" disabled={busy} onClick={() => void work((signal) =>
       downloadCollaborationFile(`${endpoint.slice(0, -'/sandbox'.length)}/outputs/artifact/${encodeURIComponent(archive.id)}`, signal)
     )}>下载 {archive.filename}</button>}
-    {log && <section aria-label="Sandbox 命令输出">
-      <p>{log.command} · {log.timedOut ? '超时' : log.exitCode === null ? '没有退出码' : `退出码 ${log.exitCode}`}</p>
-      <pre className="collaboration-output-preview">{log.output}</pre>
-      {log.outputTruncated && <p>输出已截断</p>}
+    {logs.length > 0 && <section aria-label="Sandbox 命令日志">
+      {logs.map((log, index) => <article key={`${log.command}-${log.at ?? index}`}>
+        <p>{log.command} · {log.timedOut ? '超时' : log.exitCode === null ? '没有退出码' : `退出码 ${log.exitCode}`}</p>
+        <pre className="collaboration-output-preview">{log.output}</pre>
+        {log.outputTruncated && <p>输出已截断</p>}
+      </article>)}
     </section>}
     {editable && status?.active && (confirmDiscard ? <div>
       <p>销毁会丢弃沙箱中的未导出更改。</p>

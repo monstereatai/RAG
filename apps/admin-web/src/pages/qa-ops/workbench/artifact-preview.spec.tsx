@@ -77,6 +77,35 @@ describe('ArtifactPreview', () => {
     expect(mocks.loadWorkspacePreviewBlob).not.toHaveBeenCalled();
   });
 
+  it('surfaces page and OCR markers for parsed attachments', async () => {
+    const content = '## 第 1 页\n正文\n## OCR 文字\n识别结果';
+    mocks.loadWorkspacePreviewContent.mockResolvedValue(content);
+    mocks.canDownloadWorkspaceFile.mockReturnValue(false);
+    render(
+      <ArtifactPreview
+        file={makeFile({
+          key: 'attachment:scan.pdf',
+          id: 'scan.pdf',
+          source: 'attachment',
+          title: 'scan.pdf',
+          filename: 'scan.pdf',
+          mimeType: 'application/pdf',
+          contentSource: 'parsed-content',
+          content,
+          truncated: true,
+        })}
+      />,
+    );
+
+    expect(await screen.findByLabelText('解析章节标记')).toBeInTheDocument();
+    expect(screen.getByText('第1页')).toBeInTheDocument();
+    expect(screen.getByText('OCR')).toBeInTheDocument();
+    expect(screen.getByText(/识别结果/)).toBeInTheDocument();
+    expect(screen.getByText('附件内容已截断，仅展示已解析部分。')).toBeInTheDocument();
+    expect(mocks.loadWorkspacePreviewBlob).not.toHaveBeenCalled();
+  });
+
+
   it('does not attempt to render unknown binary formats and offers download', () => {
     const onDownload = vi.fn();
     render(

@@ -15,6 +15,7 @@ import {
 } from './workspace-data';
 import type { WorkbenchTask } from './workbench-tasks';
 import { ArtifactPreview } from './artifact-preview';
+import { WorkbenchState } from './workbench-state';
 import styles from './workspace-panel.module.less';
 
 export type WorkspaceTab = 'files' | 'preview' | 'changes' | 'execution';
@@ -507,19 +508,28 @@ export function WorkspacePanel({
             </section>
           )}
           {data.loading && scopedFiles.length === 0 ? (
-            <div className={styles.empty}>正在加载当前会话文件…</div>
+            <WorkbenchState kind="loading" title="正在加载当前会话文件…" />
           ) : taskDataPending ? (
-            <div className={styles.empty}>
-              正在加载所选任务数据，暂不展示会话级文件；任务返回后只显示可确认归属的关联文件。
-            </div>
+            <WorkbenchState
+              detail="任务返回后只显示可确认归属的关联文件。"
+              kind="loading"
+              title="正在加载所选任务数据，暂不展示会话级文件"
+            />
           ) : activeTask && scopedFiles.length === 0 ? (
-            <div className={styles.empty}>
-              该任务没有可确认归属的文件；当前任务与工作区文件缺少可匹配的关联 ID。
-            </div>
+            <WorkbenchState
+              detail="当前任务与工作区文件缺少可匹配的关联 ID。"
+              kind="empty"
+              title="该任务没有可确认归属的文件"
+            />
           ) : data.files.length === 0 ? (
-            <div className={styles.empty}>
-              {threadId ? '当前会话暂无附件或产物' : '选择或创建会话后，这里会显示关联文件'}
-            </div>
+            <WorkbenchState
+              kind="empty"
+              title={
+                threadId
+                  ? '当前会话暂无附件或产物'
+                  : '选择或创建会话后，这里会显示关联文件'
+              }
+            />
           ) : (
             <>
               <div className={styles.fileControls}>

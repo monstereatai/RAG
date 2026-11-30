@@ -19,6 +19,7 @@ import { DomainEventOutboxEntity } from '../../providers/db/entities/domain-even
 import { ConversationAttachmentService } from '../agui/conversation-attachment.service';
 
 export interface ConversationMessage {
+  id: string;
   role: 'human' | 'ai';
   content: string;
   createdAt: string;
@@ -33,6 +34,7 @@ function decodeMessage(raw: MessageEntity): ConversationMessage {
   const markerStart = raw.content.lastIndexOf(MESSAGE_META_PREFIX);
   if (markerStart < 0 || !raw.content.endsWith(MESSAGE_META_SUFFIX)) {
     return {
+      id: raw.id,
       role: raw.role as 'human' | 'ai',
       content: raw.content,
       createdAt: raw.createdAt.toISOString(),
@@ -47,6 +49,7 @@ function decodeMessage(raw: MessageEntity): ConversationMessage {
       Buffer.from(encoded, 'base64').toString('utf8'),
     ) as Record<string, unknown>;
     return {
+      id: raw.id,
       role: raw.role as 'human' | 'ai',
       content: raw.content.slice(0, markerStart).trimEnd(),
       createdAt: raw.createdAt.toISOString(),
@@ -54,6 +57,7 @@ function decodeMessage(raw: MessageEntity): ConversationMessage {
     };
   } catch {
     return {
+      id: raw.id,
       role: raw.role as 'human' | 'ai',
       content: raw.content,
       createdAt: raw.createdAt.toISOString(),

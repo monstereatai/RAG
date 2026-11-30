@@ -238,6 +238,69 @@ describe('workspace file data', () => {
     );
   });
 
+  it('notifies when a search file target is missing and keeps the current tab', async () => {
+    mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
+    const onSearchSelectionConsumed = vi.fn();
+    render(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        searchSelection: {
+          requestId: 77,
+          threadId: 'thread-a',
+          tab: 'preview' as const,
+          fileKey: 'qa-artifact:missing',
+        },
+        onSearchSelectionConsumed,
+        viewState: { activeTab: 'files' },
+      }),
+    );
+    expect(await screen.findByText('搜索结果已不在当前工作区，文件列表已更新。')).toBeInTheDocument();
+    expect(onSearchSelectionConsumed).toHaveBeenCalledWith(77);
+    expect(screen.getByRole('tab', { name: '文件' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('lists production workflow artifacts on the files tab without mounting execution', async () => {
+    mocks.getProductionWorkflowArtifacts.mockResolvedValue({
+      data: [{
+        id: 'prod-1',
+        title: 'Build Log',
+        filename: 'Build Log.txt',
+        size: 32,
+        status: 'ready',
+        createdAt: '2026-11-24T00:00:00.000Z',
+        metadata: { version: 'v1' },
+      }],
+    });
+    const { rerender } = render(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        isWorkflow: true,
+        mountExecutionPanel: false,
+        viewState: { activeTab: 'files' },
+        executionPanel: React.createElement('div', null, 'execution panel'),
+      }),
+    );
+    expect(await screen.findByText(/Build Log\.txt/)).toBeInTheDocument();
+    expect(screen.queryByText('execution panel')).not.toBeInTheDocument();
+    expect(mocks.getProductionWorkflowArtifacts).toHaveBeenCalled();
+
+    rerender(
+      React.createElement(WorkspacePanel, {
+        attachments: [],
+        threadId: 'thread-a',
+        isWorkflow: true,
+        mountExecutionPanel: false,
+        refreshKey: 2,
+        viewState: { activeTab: 'files' },
+        executionPanel: React.createElement('div', null, 'execution panel'),
+      }),
+    );
+    expect(await screen.findByText(/Build Log\.txt/)).toBeInTheDocument();
+    expect(screen.queryByText('execution panel')).not.toBeInTheDocument();
+  });
+
   it('restores controlled file selection and reports view changes to the owner', async () => {
     mocks.getArtifacts.mockResolvedValue({ data: [qaArtifact('report', 'thread-a')] });
     const onViewStateChange = vi.fn();

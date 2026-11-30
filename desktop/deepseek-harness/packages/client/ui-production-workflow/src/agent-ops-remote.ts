@@ -283,7 +283,10 @@ export class AgentOpsRemoteService extends TypertRemoteService {
 
   @Remote('collaborationSandbox')
   collaborationSandbox(
-    projectId: string, threadId: string, operation: 'status' | 'sources' | 'start' | 'resume' | 'commands' | 'export' | 'destroy' | 'download',
+    projectId: string, threadId: string, operation:
+      | 'status' | 'sources' | 'start' | 'resume' | 'commands' | 'commandHistory'
+      | 'export' | 'destroy' | 'download'
+      | 'devServerStart' | 'devServerStop' | 'previewTicket',
     input: JsonValue, signal: AbortSignal,
   ): Promise<JsonValue> {
     const workflow = `collaboration/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(threadId)}`
@@ -293,9 +296,13 @@ export class AgentOpsRemoteService extends TypertRemoteService {
       case 'sources': return this.collaborationClient.get<JsonValue>(
         typeof input === 'string' ? `${path}/sources?${new URLSearchParams({ cursor: input })}` : `${path}/sources`, signal,
       )
+      case 'commandHistory': return this.collaborationClient.get<JsonValue>(`${path}/commands/history`, signal)
       case 'start': return this.collaborationClient.post<JsonValue>(path, input, signal)
       case 'resume': return this.collaborationClient.post<JsonValue>(`${path}/resume`, undefined, signal)
       case 'export': return this.collaborationClient.post<JsonValue>(`${path}/export`, undefined, signal)
+      case 'devServerStart': return this.collaborationClient.post<JsonValue>(`${path}/dev-server/start`, input, signal)
+      case 'devServerStop': return this.collaborationClient.post<JsonValue>(`${path}/dev-server/stop`, undefined, signal)
+      case 'previewTicket': return this.collaborationClient.post<JsonValue>(`${path}/preview-ticket`, input, signal)
       case 'commands':
       case 'destroy':
         return this.collaborationClient.post<JsonValue>(`${path}/${operation}`, input, signal)

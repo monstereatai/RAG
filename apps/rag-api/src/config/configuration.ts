@@ -443,6 +443,26 @@ export const configuration = () => ({
     secret: process.env.DINGTALK_SECRET ?? '',
     alertCooldownMs: Number(process.env.DINGTALK_ALERT_COOLDOWN_MS ?? 300_000),
     forwardThreadIds: process.env.DINGTALK_FORWARD_THREAD_IDS ?? '',
+    // 入站 Stream 机器人（J05/J17）；缺省 fail-closed
+    clientId: process.env.DINGTALK_CLIENT_ID ?? '',
+    clientSecret: process.env.DINGTALK_CLIENT_SECRET ?? '',
+    testConversationId: process.env.DINGTALK_TEST_CONVERSATION_ID ?? '',
+  },
+
+  // 企业微信入站（J08/J17）；缺省 fail-closed
+  wecom: {
+    corpId: process.env.WECOM_CORP_ID ?? '',
+    agentId: process.env.WECOM_AGENT_ID ?? '',
+    secret: process.env.WECOM_SECRET ?? '',
+    token: process.env.WECOM_TOKEN ?? '',
+    aesKey: process.env.WECOM_AES_KEY ?? '',
+    testChatId: process.env.WECOM_TEST_CHAT_ID ?? '',
+  },
+
+  // 店铺/竞品同步（H11）；仅接受 secret:// 引用
+  shopSync: {
+    connectorId: process.env.SHOP_CONNECTOR_ID ?? '',
+    secretRef: process.env.SHOP_SECRET_REF ?? '',
   },
 
   // 知识图谱（Neo4j，可选）

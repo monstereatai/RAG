@@ -24,12 +24,15 @@ import {
 } from './collaboration-access.service';
 import type {
   CreateGroup,
+  GroupMessageEnvelope,
   ManagedMemberRole,
   MessagePage,
   ResourcePage,
   ResourceUpdate,
   SendGroupMessage,
 } from './collaboration.dto';
+import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
+import { attachDeliveryToEnvelope } from './message-delivery';
 
 @Injectable()
 export class CollaborationGroupsService {
@@ -37,6 +40,7 @@ export class CollaborationGroupsService {
     @InjectDataSource() private readonly db: DataSource,
     private readonly domainEvents: DomainEventsService,
     private readonly access: CollaborationAccessService,
+    private readonly agents: EnterpriseAgentRegistry,
   ) {}
 
   async create(actor: CollaborationActor, input: CreateGroup) {
@@ -52,6 +56,7 @@ export class CollaborationGroupsService {
           enterpriseKey: input.type === 'enterprise' ? 'enterprise' : null,
           status: 'active',
           lastMessageSequence: '0',
+          settings: null,
         });
         await manager.insert(CollaborationGroupMembers, {
           id: randomUUID(),
@@ -138,7 +143,14 @@ export class CollaborationGroupsService {
       ) {
         throw new ForbiddenException('群角色无权修改此设置');
       }
-      return manager.save(CollaborationGroups, { ...group, ...input });
+      const { settings, ...rest } = input;
+      return manager.save(CollaborationGroups, {
+        ...group,
+        ...rest,
+        ...(settings !== undefined
+          ? { settings: JSON.stringify(settings) }
+          : {}),
+      });
     });
   }
 
@@ -157,6 +169,16 @@ export class CollaborationGroupsService {
     userId: string,
     role: ManagedMemberRole | null,
   ) {
+    return this.setGroupMember(actor, groupId, 'human', userId, role);
+  }
+
+  async setGroupMember(
+    actor: CollaborationActor,
+    groupId: string,
+    memberType: 'human' | 'agent',
+    memberId: string,
+    role: ManagedMemberRole | null,
+  ) {
     return this.db.transaction(async (manager) => {
       const { group, member } = await this.authorize(
         manager,
@@ -165,16 +187,17 @@ export class CollaborationGroupsService {
         true,
       );
       this.requireActive(group);
-      const selfExit = role === null && actor.userId === userId;
+      const selfExit =
+        role === null && memberType === 'human' && actor.userId === memberId;
       if (member.role !== 'owner' && !selfExit)
         throw new ForbiddenException('仅群主可管理成员');
-      if (group.ownerUserId === userId)
+      if (memberType === 'human' && group.ownerUserId === memberId)
         throw new ConflictException('群主必须先移交所有权');
       const fields = {
         tenantId: actor.tenantId,
         groupId,
-        memberType: 'human' as const,
-        memberId: userId,
+        memberType,
+        memberId,
       };
       const existing = await manager.findOneBy(
         CollaborationGroupMembers,
@@ -187,7 +210,15 @@ export class CollaborationGroupsService {
           });
         return { removed: true };
       }
-      await this.access.requireTenantMember(actor.tenantId, userId);
+      if (memberType === 'human') {
+        await this.access.requireTenantMember(actor.tenantId, memberId);
+      } else {
+        this.agents.assertAgentCallable({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          agentId: memberId,
+        });
+      }
       return manager.save(CollaborationGroupMembers, {
         ...existing,
         ...fields,
@@ -196,6 +227,27 @@ export class CollaborationGroupsService {
         status: 'active',
       });
     });
+  }
+
+  /** E02.04 — block new work when group archived or actor not an active member. */
+  async assertCallableMember(
+    actor: CollaborationActor,
+    groupId: string,
+    memberType: 'human' | 'agent' = 'human',
+    memberId = actor.userId,
+  ): Promise<void> {
+    const { group } = await this.authorize(this.db.manager, actor, groupId);
+    this.requireActive(group);
+    const active = await this.db.manager.existsBy(CollaborationGroupMembers, {
+      tenantId: actor.tenantId,
+      groupId,
+      memberType,
+      memberId,
+      status: 'active',
+    });
+    if (!active) {
+      throw new ForbiddenException('成员已不在群内，无法发起新任务');
+    }
   }
 
   async listMessages(
@@ -282,6 +334,7 @@ export class CollaborationGroupsService {
         idempotencyKey: input.idempotencyKey,
       };
       const mentions = JSON.stringify(input.mentions);
+      const attachmentRefs = JSON.stringify(input.attachmentRefs ?? []);
       const replyToMessageId = input.replyToMessageId ?? null;
       const saved = await manager.findOneBy(CollaborationGroupMessages, {
         ...scope,
@@ -296,6 +349,7 @@ export class CollaborationGroupsService {
         if (
           saved.content !== input.content ||
           saved.mentions !== mentions ||
+          saved.attachmentRefs !== attachmentRefs ||
           saved.replyToMessageId !== replyToMessageId ||
           savedScope?.projectId !== input.projectId
         ) {
@@ -353,6 +407,7 @@ export class CollaborationGroupsService {
         sequence,
         content: input.content,
         mentions,
+        attachmentRefs,
         replyToMessageId,
       });
       if (project)
@@ -434,12 +489,13 @@ export class CollaborationGroupsService {
   private messageView(
     row: CollaborationGroupMessage,
     projectId?: string | null,
-  ) {
-    const { mentions, ...message } = row;
-    return {
+  ): GroupMessageEnvelope {
+    const { mentions, attachmentRefs, ...message } = row;
+    return attachDeliveryToEnvelope({
       ...message,
       projectId: projectId ?? null,
       mentions: JSON.parse(mentions ?? '[]') as SendGroupMessage['mentions'],
-    };
+      attachmentRefs: JSON.parse(attachmentRefs ?? '[]') as string[],
+    });
   }
 }

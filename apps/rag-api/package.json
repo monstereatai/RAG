@@ -62,7 +62,7 @@
     "evidence:operations": "node scripts/collect-operational-evidence.mjs",
     "evidence:readiness": "node scripts/build-senior-agent-evidence.mjs",
     "evidence:test": "node --test scripts/lib/evidence-utils.test.mjs",
-    "enterprise:readiness": "node scripts/check-enterprise-readiness.mjs",
+    "enterprise:readiness": "node scripts/check-enterprise-readiness.mjs && node scripts/o10-security-regression-report.mjs",
     "contract:openapi": "node scripts/check-openapi-contract.mjs",
     "fixtures:private:prepare": "node scripts/prepare-private-fixtures.mjs",
     "fixtures:private:check": "node scripts/prepare-private-fixtures.mjs --check",
@@ -94,6 +94,7 @@
     "smoke:langfuse": "node scripts/smoke-langfuse.mjs",
     "smoke:bullmq-index-repair": "pnpm run build && node scripts/smoke-bullmq-index-repair.mjs",
     "smoke:dingtalk": "node scripts/smoke-dingtalk.mjs",
+    "smoke:dingtalk:outbound": "node scripts/smoke-dingtalk-outbound-direct.mjs",
     "smoke:adoption": "node scripts/smoke-adoption-summary.mjs",
     "smoke:auth:refresh": "node scripts/smoke-auth-refresh.mjs",
     "smoke:mail:auth": "node scripts/smoke-mail-auth.mjs",
@@ -109,6 +110,8 @@
     "smoke:checkpoint:atomic": "node scripts/smoke-redis-atomic-checkpoint.mjs",
     "smoke:checkpoint:atomic-guard": "node scripts/smoke-redis-atomic-guard.mjs",
     "test:hardening": "node --test scripts/lib/agent-rag-hardening.test.mjs",
+    "test:o10-security": "node scripts/o10-security-regression-report.mjs",
+    "test:chapter6-release": "node scripts/chapter6-release-acceptance.mjs",
     "eval:golden:reviewed": "node scripts/eval-reviewed-golden.mjs",
     "eval:golden:release": "node scripts/eval-reviewed-golden.mjs --release",
     "verify:redis:recovery": "node scripts/verify-real-redis-recovery.mjs",
@@ -122,7 +125,8 @@
     "verify:golden:prepare-review": "node scripts/prepare-human-golden-review.mjs",
     "verify:golden:finalize-review": "node scripts/finalize-human-golden-review.mjs",
     "verify:human-review:test": "node --test scripts/lib/golden-human-review.test.mjs",
-    "verify:platform:all-evidence": "node scripts/verify-platform-9-evidence.mjs"
+    "verify:platform:all-evidence": "node scripts/verify-platform-9-evidence.mjs",
+    "check:blocker-readiness": "node scripts/check-enterprise-blocker-readiness.mjs"
   },
   "dependencies": {
     "@alibaba-group/opensandbox": "1.1.1",

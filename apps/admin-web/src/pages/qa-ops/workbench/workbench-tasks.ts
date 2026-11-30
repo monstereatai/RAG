@@ -390,8 +390,18 @@ export function useWorkbenchTasks(threadId?: string) {
           ? asAgentTasks(agentResult.value).filter((task) => task.threadId === threadId)
           : [];
       const codingRecords = agentTasks.filter((task) => task.taskType === 'coding_task');
+      const previousCodingById = new Map(
+        previous
+          .filter((task) => task.source === 'coding-task')
+          .map((task) => [task.id, task]),
+      );
+      // Skip detail fetches for coding tasks that already reached a terminal status.
+      const codingRecordsToFetch = codingRecords.filter((task) => {
+        if (!isTerminalTaskStatus(task.status)) return true;
+        return !previousCodingById.has(task.id);
+      });
       const codingResults = await mapSettledWithConcurrency(
-        codingRecords,
+        codingRecordsToFetch,
         CODING_TASK_CONCURRENCY,
         (task) => {
           signal.throwIfAborted();
@@ -400,10 +410,15 @@ export function useWorkbenchTasks(threadId?: string) {
         },
       );
       if (signal.aborted) return;
-      const codingTasks = codingResults.flatMap((result) => {
+      const fetchedCodingTasks = codingResults.flatMap((result) => {
         if (result.status !== 'fulfilled') return [];
         const value = unwrapData<ProductionCodingTask | null>(result.value);
         return value?.taskId && value.threadId === threadId ? [value] : [];
+      });
+      const reusedTerminalCoding = codingRecords.flatMap((task) => {
+        if (codingRecordsToFetch.some((item) => item.id === task.id)) return [];
+        const previousTask = previousCodingById.get(task.id);
+        return previousTask ? [previousTask] : [];
       });
       const workflow =
         workflowResult.status === 'fulfilled'
@@ -416,18 +431,27 @@ export function useWorkbenchTasks(threadId?: string) {
           result.status === 'rejected' ? [result.reason] : [],
         ),
       ];
-      const failedCodingIds = new Set(codingRecords.flatMap((task, index) =>
+      const failedCodingIds = new Set(codingRecordsToFetch.flatMap((task, index) =>
         codingResults[index]?.status === 'rejected' ? [task.id] : [],
       ));
       const stale = previous.filter((task) => {
         if (task.source === 'workflow') return workflowResult.status === 'rejected';
+        if (task.source === 'coding-task' && reusedTerminalCoding.some((item) => item.id === task.id)) {
+          return false;
+        }
         return agentResult.status === 'rejected' ||
           (task.source === 'coding-task' && failedCodingIds.has(task.id));
       });
       publish({
         threadId,
         tasks: [
-          ...buildWorkbenchTasks({ threadId, agentTasks, codingTasks, workflow }),
+          ...buildWorkbenchTasks({
+            threadId,
+            agentTasks,
+            codingTasks: fetchedCodingTasks,
+            workflow,
+          }),
+          ...reusedTerminalCoding,
           ...stale,
         ],
         loading: false,

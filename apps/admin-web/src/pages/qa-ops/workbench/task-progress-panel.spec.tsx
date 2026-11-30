@@ -286,4 +286,18 @@ describe('TaskProgressPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '待审批 (2)' }));
     expect(screen.queryByText('失败的 Agent 子任务')).not.toBeInTheDocument();
   });
+
+  it('notifies when a search task target is missing and consumes the request', async () => {
+    const onSearchSelectionConsumed = vi.fn();
+    render(
+      <TaskProgressPanel
+        threadId="thread-a"
+        selectedTaskKey="missing-task"
+        searchRequestId={88}
+        onSearchSelectionConsumed={onSearchSelectionConsumed}
+      />,
+    );
+    expect(await screen.findByText('搜索目标任务已不存在或已结束，任务列表已更新。')).toBeInTheDocument();
+    expect(onSearchSelectionConsumed).toHaveBeenCalledWith(88);
+  });
 });

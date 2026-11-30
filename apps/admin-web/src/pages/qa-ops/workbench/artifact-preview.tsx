@@ -11,6 +11,7 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 import { AssistantMarkdown } from '@/components/AssistantMarkdown';
+import { listParsedAttachmentSections } from './parsed-attachment-sections';
 import {
   canDownloadWorkspaceFile,
   invalidateWorkspacePreviewCache,
@@ -19,6 +20,7 @@ import {
   workspacePreviewKey,
   type WorkspaceFile,
 } from './workspace-data';
+import { WorkbenchState } from './workbench-state';
 import styles from './workspace-panel.module.less';
 
 hljs.registerLanguage('css', css);
@@ -262,22 +264,32 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
     line?.scrollIntoView?.({ block: 'nearest' });
   }, [activeSearchLine]);
 
+  const parsedSections =
+    file?.source === 'attachment' && file.contentSource === 'parsed-content'
+      ? listParsedAttachmentSections(visibleContent || file.content || '')
+      : [];
+
   if (!file) {
-    return <div className={styles.empty}>先从文件列表选择一个文件</div>;
+    return <WorkbenchState kind="empty" title="先从文件列表选择一个文件" />;
   }
 
   if (isPreparing) {
-    return <div className={styles.empty}>文件正在准备，完成后可预览。</div>;
+    return (
+      <WorkbenchState kind="loading" title="文件正在准备，完成后可预览。" />
+    );
   }
 
   if (hasFailed) {
     return (
-      <div className={styles.empty}>
-        <div>
-          <strong>{file.errorMessage || '该文件未能生成或上传'}</strong>
-          {onDownload && <button onClick={onDownload} type="button">下载文件</button>}
-        </div>
-      </div>
+      <WorkbenchState
+        detail={
+          canDownloadWorkspaceFile(file)
+            ? undefined
+            : '当前仅保留解析结果，无原始文件可下载'
+        }
+        kind="error"
+        title={file.errorMessage || '该文件未能生成或上传'}
+      />
     );
   }
 
@@ -293,17 +305,22 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
     );
   }
 
-  if (loading) return <div className={styles.empty}>正在加载预览…</div>;
+  if (loading) {
+    return <WorkbenchState kind="loading" title="正在加载预览…" />;
+  }
 
   if (error) {
     return (
-      <div className={styles.empty}>
-        <div>
-          <strong>{error}</strong>
-          <button onClick={refreshPreview} type="button">重试</button>
-          {onDownload && <button onClick={onDownload} type="button">下载文件</button>}
-        </div>
-      </div>
+      <WorkbenchState
+        detail={
+          canDownloadWorkspaceFile(file)
+            ? '可重试预览，或下载原文件查看'
+            : '附件仅提供解析文本；请确认解析结果未过期后重试'
+        }
+        kind="error"
+        onRetry={refreshPreview}
+        title={error}
+      />
     );
   }
 
@@ -352,7 +369,7 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
   if (previewKind === 'markdown') {
     return (
       <div className={styles.previewContent}>
-        <PreviewHeader file={file} onRefresh={refreshPreview} />
+        <PreviewHeader file={file} onRefresh={refreshPreview} sections={parsedSections} />
         {file.truncated && <p className={styles.truncated}>附件内容已截断，仅展示已解析部分。</p>}
         {isTruncated && <p className={styles.truncated}>预览仅显示前 {MAX_PREVIEW_LENGTH} 个字符，完整文件可下载。</p>}
         <AssistantMarkdown content={visibleContent} status="done" />
@@ -366,7 +383,7 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
     };
     return (
       <div className={styles.codePreview}>
-        <PreviewHeader file={file} onRefresh={refreshPreview} />
+        <PreviewHeader file={file} onRefresh={refreshPreview} sections={parsedSections} />
         {file.truncated && <p className={styles.truncated}>附件内容已截断，仅展示已解析部分。</p>}
         <div className={styles.codeToolbar}>
           <label>
@@ -418,7 +435,7 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
 
   return (
     <div className={styles.previewContent}>
-      <PreviewHeader file={file} onRefresh={refreshPreview} />
+      <PreviewHeader file={file} onRefresh={refreshPreview} sections={parsedSections} />
       {file.truncated && <p className={styles.truncated}>附件内容已截断，仅展示已解析部分。</p>}
       {isTruncated && <p className={styles.truncated}>预览仅显示前 {MAX_PREVIEW_LENGTH} 个字符，完整文件可下载。</p>}
       <pre className={styles.textPreview}>{visibleContent || '文件内容为空。'}</pre>
@@ -429,9 +446,11 @@ export function ArtifactPreview({ file, onDownload }: ArtifactPreviewProps) {
 function PreviewHeader({
   file,
   onRefresh,
+  sections = [],
 }: {
   file: WorkspaceFile;
   onRefresh?: () => void;
+  sections?: ReturnType<typeof listParsedAttachmentSections>;
 }) {
   return (
     <div className={styles.previewHeader}>
@@ -439,6 +458,15 @@ function PreviewHeader({
         <strong>{file.sourcePath ?? file.filename}</strong>
         {file.revision && <span>版本 {file.revision}</span>}
         {file.contentSource === 'parsed-content' && <span>仅提供解析结果，无原始文件</span>}
+        {sections.length > 0 && (
+          <ul aria-label="解析章节标记" className={styles.sectionMarkers}>
+            {sections.map((section) => (
+              <li data-section-kind={section.kind} key={`${section.kind}-${section.label}`}>
+                {section.label}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       {onRefresh && <button onClick={onRefresh} type="button">刷新预览</button>}
     </div>

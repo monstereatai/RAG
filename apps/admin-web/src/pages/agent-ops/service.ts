@@ -128,6 +128,7 @@ export interface ProductionStageResult {
 export interface ProductionWorkflow {
   threadId: string;
   projectId: string;
+  collaborationProjectId?: string;
   brief?: string;
   pluginKeys?: string[];
   pluginTools?: string[];
@@ -330,6 +331,10 @@ export const startProductionWorkflow = (body: {
   requestId: string;
   projectId: string;
   brief: string;
+  collaborationProjectId?: string;
+  /** QA 来源会话，供审计/回溯；后端当前可忽略未知字段 */
+  sourceConversationThreadId?: string;
+  sourceMessageId?: string;
   maxSteps?: number;
   approvalMode?: 'auto' | 'required' | 'risk_based';
   roles?: ProductionRole[];
@@ -342,6 +347,7 @@ export const startProductionWorkflow = (body: {
     method: 'POST',
     data: body,
   });
+
 
 export const resumeProductionWorkflow = (
   threadId: string,
@@ -703,6 +709,8 @@ export interface AgentRunAction {
 export interface AgentRunDetail {
   id: string;
   threadId: string;
+  /** Optional QA source message when run was converted from a conversation message. */
+  sourceMessageId?: string | null;
   status: 'running' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled';
   mode: string;
   route?: string | null;

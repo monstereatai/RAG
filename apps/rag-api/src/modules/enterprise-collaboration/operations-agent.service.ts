@@ -335,6 +335,7 @@ export class OperationsAgentService {
       {
         projectId,
         mentions: [],
+        attachmentRefs: [],
         idempotencyKey: 'operations-alert:' + shareId,
         content: `运维告警 · ${evidence.alertName}\n${evidence.service} · ${evidence.environment} · ${evidence.timestamp}\n${link}`,
       },

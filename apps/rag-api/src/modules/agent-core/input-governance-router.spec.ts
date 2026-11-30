@@ -1,7 +1,12 @@
 import { InputGovernanceRouterService } from './input-governance-router.service';
 
 describe('InputGovernanceRouterService (I02)', () => {
-  const service = new InputGovernanceRouterService();
+  const audit = { record: jest.fn() };
+  const service = new InputGovernanceRouterService(audit as never);
+
+  beforeEach(() => {
+    audit.record.mockClear();
+  });
 
   it('routes explicit @agent mention with priority when authorized', () => {
     const decision = service.routeRequest(
@@ -69,6 +74,17 @@ describe('InputGovernanceRouterService (I02)', () => {
     expect(injection.decision).toBe('reject');
     expect(injection.authorized).toBe(false);
     expect(injection.blockedReason).toBe('PROMPT_INJECTION_BLOCKED');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pattern: 'PROMPT_INJECTION_BLOCKED',
+        route: 'input-governance:dingtalk',
+        userId: 'u-1',
+      }),
+    );
+    // SecurityAuditService persists queryHash only; caller may pass text for hashing.
+    expect(audit.record.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ query: expect.any(String) }),
+    );
 
     const destructive = service.routeRequest({
       userId: 'u-1',

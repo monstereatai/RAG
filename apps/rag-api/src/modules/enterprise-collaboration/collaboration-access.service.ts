@@ -6,6 +6,8 @@ import { IamMembershipEntity } from '../../providers/db/entities/iam-membership.
 import { UserEntity } from '../../providers/db/entities/user.entity';
 import { IamService } from '../iam/iam.service';
 import type { ResourcePage } from './collaboration.dto';
+import { buildCollaborationDirectory } from './enterprise-agent-directory';
+import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
 
 export interface CollaborationActor {
   tenantId: string;
@@ -17,6 +19,7 @@ export class CollaborationAccessService {
   constructor(
     private readonly iam: IamService,
     @InjectDataSource() private readonly db: DataSource,
+    private readonly agents: EnterpriseAgentRegistry,
   ) {}
 
   async authenticate(user?: JwtPayload): Promise<CollaborationActor> {
@@ -77,11 +80,23 @@ export class CollaborationAccessService {
       .orderBy('employee.id', 'ASC')
       .take(page.limit + 1)
       .getMany();
+    const humans = rows
+      .slice(0, page.limit)
+      .map(({ id, username }) => ({ id, username }));
+    const merged = buildCollaborationDirectory({
+      registry: this.agents,
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      humans,
+      q: page.q,
+    });
     return {
-      items: rows
-        .slice(0, page.limit)
-        .map(({ id, username }) => ({ id, username })),
+      items: merged.items,
       nextCursor: rows.length > page.limit ? rows[page.limit - 1].id : null,
+      agents: this.agents.listDefinitions(actor.tenantId, {
+        enabledOnly: true,
+        q: page.q,
+      }),
     };
   }
 }

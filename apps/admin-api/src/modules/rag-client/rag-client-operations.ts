@@ -3,6 +3,44 @@ import { RagClientWorkflowBase } from './rag-client-workflows';
 import { PRODUCTION_WORKFLOW_READ_TIMEOUT_MS } from './rag-client.constants';
 
 export abstract class RagClientOperationsBase extends RagClientWorkflowBase {
+  listEnterpriseAgents(query: {
+    tenantId?: string;
+    q?: string;
+    enabledOnly?: string;
+  } = {}) {
+    return this.getJson<Record<string, unknown>>(
+      `/rag/admin/enterprise-agents${this.toQueryString(query)}`,
+    );
+  }
+
+  getEnterpriseAgent(agentId: string, tenantId?: string) {
+    return this.getJson<Record<string, unknown>>(
+      `/rag/admin/enterprise-agents/${encodeURIComponent(agentId)}${this.toQueryString({ tenantId })}`,
+    );
+  }
+
+  setEnterpriseAgentEnabled(
+    agentId: string,
+    body: { enabled: boolean },
+    tenantId?: string,
+  ) {
+    return this.patchJson<Record<string, unknown>>(
+      `/rag/admin/enterprise-agents/${encodeURIComponent(agentId)}/enabled${this.toQueryString({ tenantId })}`,
+      body,
+    );
+  }
+
+  publishEnterpriseAgent(
+    agentId: string,
+    body: unknown,
+    tenantId?: string,
+  ) {
+    return this.postJson<Record<string, unknown>>(
+      `/rag/admin/enterprise-agents/${encodeURIComponent(agentId)}/publish${this.toQueryString({ tenantId })}`,
+      body,
+    );
+  }
+
   evaluateAgent(body: unknown) {
     return this.postJson<Record<string, unknown>>(
       "/rag/admin/agent-ops/evals",

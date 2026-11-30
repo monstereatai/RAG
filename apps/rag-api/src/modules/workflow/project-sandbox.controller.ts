@@ -1,4 +1,6 @@
 import {
+  All,
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -6,8 +8,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { DataSource, MoreThan } from 'typeorm';
 import { z } from 'zod';
 import { ApiScopes } from '../../common/decorators/api-scopes.decorator';
@@ -56,6 +61,29 @@ const commandInput = z
   .object({ task: z.enum(['lint', 'test', 'build']) })
   .strict();
 const discardInput = z.object({ confirmDiscard: z.literal(true) }).strict();
+/** Employee sandbox: fixed ports + allowlisted npm scripts only (no free-form command). */
+const EMPLOYEE_DEV_PORTS = [4173, 5173, 3000, 8080] as const;
+const employeeDevServerInput = z
+  .object({
+    port: z
+      .number()
+      .int()
+      .refine((port) =>
+        (EMPLOYEE_DEV_PORTS as readonly number[]).includes(port),
+      ),
+    script: z.enum(['dev', 'preview']).default('dev'),
+  })
+  .strict();
+const employeePreviewTicketInput = z
+  .object({
+    port: z
+      .number()
+      .int()
+      .refine((port) =>
+        (EMPLOYEE_DEV_PORTS as readonly number[]).includes(port),
+      ),
+  })
+  .strict();
 
 function workspaceSource(
   artifact: Pick<
@@ -269,6 +297,148 @@ export class ProjectSandboxController {
       `npm run ${task}`,
       240,
     );
+  }
+
+  @Get('commands/history')
+  async commandHistory(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('threadId') rawThreadId: string,
+  ) {
+    const { actor, threadId } = await this.scope(user, projectId, rawThreadId);
+    return {
+      items: await this.workspace.listCommandLogs(
+        threadId,
+        actor.userId,
+        actor.tenantId,
+      ),
+    };
+  }
+
+  @Post('dev-server/start')
+  async startDevServer(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('threadId') rawThreadId: string,
+    @Body() rawInput: unknown,
+  ) {
+    const { actor, threadId } = await this.scope(
+      user,
+      projectId,
+      rawThreadId,
+      true,
+    );
+    const input = parseCollaborationInput(employeeDevServerInput, rawInput);
+    return this.workspace.startDevServer(threadId, actor.userId, actor.tenantId, {
+      port: input.port,
+      command: `npm run ${input.script} -- --host 0.0.0.0 --port ${input.port}`,
+    });
+  }
+
+  @Post('dev-server/stop')
+  async stopDevServer(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('threadId') rawThreadId: string,
+  ) {
+    const { actor, threadId } = await this.scope(
+      user,
+      projectId,
+      rawThreadId,
+      true,
+    );
+    return this.workspace.stopDevServer(threadId, actor.userId, actor.tenantId);
+  }
+
+  @Post('preview-ticket')
+  async previewTicket(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('threadId') rawThreadId: string,
+    @Body() rawInput: unknown,
+  ) {
+    const { actor, threadId } = await this.scope(
+      user,
+      projectId,
+      rawThreadId,
+      true,
+    );
+    const { port } = parseCollaborationInput(
+      employeePreviewTicketInput,
+      rawInput,
+    );
+    return this.workspace.issuePreviewTicket(
+      threadId,
+      actor.userId,
+      actor.tenantId,
+      port,
+    );
+  }
+
+  @All('preview/:ticket/{*path}')
+  async proxyPreview(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('threadId') rawThreadId: string,
+    @Param('ticket') ticket: string,
+    @Param('path') path: string[] | string | undefined,
+    @Req() request: Request,
+    @Res() response: Response,
+  ) {
+    const { threadId } = await this.scope(user, projectId, rawThreadId);
+    const normalizedPath = Array.isArray(path) ? path.join('/') : (path ?? '');
+    const segments = normalizedPath.split('/').filter(Boolean);
+    if (
+      segments.some(
+        (segment) =>
+          segment === '.' ||
+          segment === '..' ||
+          segment.length > 255 ||
+          segment.includes('\0'),
+      )
+    ) {
+      throw new BadRequestException('invalid workspace preview path');
+    }
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      throw new BadRequestException('workspace preview supports GET and HEAD');
+    }
+    const query = request.originalUrl.includes('?')
+      ? request.originalUrl.slice(request.originalUrl.indexOf('?') + 1)
+      : '';
+    if (query.length > 8_192) {
+      throw new BadRequestException('workspace preview query is too long');
+    }
+    const abortController = new AbortController();
+    const abortWhenDisconnected = () => {
+      if (!response.writableEnded) abortController.abort();
+    };
+    request.once('aborted', abortWhenDisconnected);
+    response.once('close', abortWhenDisconnected);
+    const headers: Record<string, string> = {};
+    for (const name of [
+      'accept',
+      'if-none-match',
+      'if-modified-since',
+      'range',
+    ]) {
+      const value = request.headers[name];
+      if (typeof value === 'string') headers[name] = value.slice(0, 2_000);
+    }
+    try {
+      const result = await this.workspace.proxyPreview(ticket, threadId, {
+        method: request.method as 'GET' | 'HEAD',
+        headers,
+        query,
+        path: segments.join('/'),
+        signal: abortController.signal,
+      });
+      if (!response.destroyed) {
+        response.status(result.status).set(result.headers).send(result.body);
+      }
+    } finally {
+      request.off('aborted', abortWhenDisconnected);
+      response.off('close', abortWhenDisconnected);
+    }
   }
 
   @Post('export')

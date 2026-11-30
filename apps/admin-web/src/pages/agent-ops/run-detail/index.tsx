@@ -1,8 +1,9 @@
 import { ArrowLeftOutlined, ReloadOutlined } from "@ant-design/icons";
 import { AssistantMarkdown } from "@/components/AssistantMarkdown";
 import { ModulePage, agentOpsNav } from "@/components/AdminShell";
+import { WorkbenchState } from "@/pages/qa-ops/workbench/workbench-state";
 import { history, useParams } from "@umijs/max";
-import { Alert, Button, Card, Collapse, Descriptions, Result, Spin, Table, Tag, message } from "antd";
+import { Alert, Button, Card, Collapse, Descriptions, Table, Tag, message } from "antd";
 import React from "react";
 import {
   getAgentRunDetail,
@@ -162,8 +163,16 @@ export default function AgentRunDetailPage() {
     document.getElementById("run-artifacts")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const content = loading ? <Spin description="正在加载运行详情" /> : !run ? (
-    <Result status="404" title="运行记录不存在" extra={<Button onClick={() => history.push("/agent-ops/run-center")}>返回运行中心</Button>} />
+  const content = loading ? (
+    <WorkbenchState kind="loading" title="正在加载运行详情" />
+  ) : !run ? (
+    <WorkbenchState
+      kind="empty"
+      title="运行记录不存在"
+      detail="可能已删除或无权访问该 Run。"
+      onRetry={() => history.push("/agent-ops/run-center")}
+      retryLabel="返回运行中心"
+    />
   ) : (
     <>
       <Card
@@ -253,7 +262,20 @@ export default function AgentRunDetailPage() {
             { key: "approval", label: "审批请求／决定", children: `${run.metrics?.approvalAsked ?? 0}／${run.metrics?.approvalDecided ?? 0}` },
           ]} />
           <Button type="primary" disabled={artifactCount === 0} style={{ marginTop: 16 }} onClick={scrollToArtifacts}>查看关联 Artifact</Button>
-          <Button style={{ margin: "16px 0 0 8px" }} onClick={() => history.push(`/qa-ops?threadId=${encodeURIComponent(run.threadId)}`)}>查看原始会话</Button>
+          <Button
+            style={{ margin: "16px 0 0 8px" }}
+            onClick={() =>
+              history.push(
+                `/qa-ops?threadId=${encodeURIComponent(run.threadId)}${
+                  run.sourceMessageId
+                    ? `&messageId=${encodeURIComponent(run.sourceMessageId)}`
+                    : ""
+                }`,
+              )
+            }
+          >
+            查看原始会话
+          </Button>
           {artifactCount === 0 ? <div style={{ color: "#8c8c8c", marginTop: 8 }}>本次运行未生成文件或结构化交接物；请执行产研运工作流或 Agentic 产物任务后再查看。</div> : null}
         </Card>
       </div>

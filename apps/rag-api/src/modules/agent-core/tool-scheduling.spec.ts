@@ -162,4 +162,36 @@ describe('ToolSchedulingService (I05)', () => {
     expect(timedOut.receipt.status).toBe('failed');
     expect(timedOut.receipt.error).toContain('超时');
   });
+
+  it('revalidates effective authorization immediately before tool execution', async () => {
+    const policy = new ToolExecutionPolicyService();
+    const effectiveAuthorization = {
+      authorize: jest.fn().mockResolvedValue({
+        allowed: false,
+        reason: '员工缺少权限 platform.write',
+        employeeAllowed: false,
+        agentAllowed: true,
+        projectAllowed: true,
+        groupAllowed: true,
+        effectiveScope: { tenantId: 't-1', userId: 'u-1' },
+      }),
+    };
+    const service = new ToolSchedulingService(
+      policy,
+      effectiveAuthorization as never,
+    );
+    const result = await service.executeScheduledTool({
+      runId: 'run-authz',
+      toolName: 'backend_contract_search',
+      args: { q: 'x' },
+      context: { mode: 'production', role: 'backend', tenantId: 't-1' },
+      userId: 'u-1',
+      requiredPermission: 'platform.write',
+      execute: async () => ({ ok: true }),
+    });
+    expect(result.receipt.status).toBe('blocked');
+    expect(result.receipt.blockedReason).toBe('EFFECTIVE_AUTHZ_DENIED');
+    expect(effectiveAuthorization.authorize).toHaveBeenCalled();
+  });
 });
+

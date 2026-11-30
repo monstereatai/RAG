@@ -35,4 +35,13 @@ export class ChatFeedbackDto {
   @IsOptional()
   @IsBoolean()
   includeInRegression?: boolean;
+
+  /** Optional linkage to the assistant message / run that was flagged (B14.03). */
+  @IsOptional()
+  @IsString()
+  messageId?: string;
+
+  @IsOptional()
+  @IsString()
+  runId?: string;
 }

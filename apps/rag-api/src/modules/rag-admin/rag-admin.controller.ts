@@ -26,6 +26,7 @@ import { ServiceTokenGuard } from '../../common/guards/service-token.guard';
 import { RagFeedbackService } from '../chat/rag-feedback.service';
 import { DomainEventsService } from '../domain-events/domain-events.service';
 import { MemoryService } from '../memory/memory.service';
+import { AgentRunsService } from '../agent-runs/agent-runs.service';
 import { DEFAULT_ROLE_PRESET_ID, listRolePresets } from '../chat/role-presets';
 import { listSafetyPolicies } from '../../rag/prompts/prompt-injection.guard';
 
@@ -80,6 +81,7 @@ export class RagAdminController {
     private readonly domainEvents: DomainEventsService,
     private readonly memoryService: MemoryService,
     private readonly graphAdminService: RagAdminGraphService,
+    @Optional() private readonly agentRuns?: AgentRunsService,
     @Optional() private readonly indexReconciler?: IndexReconcilerService,
   ) {}
 
@@ -823,6 +825,21 @@ export class RagAdminController {
       throw new NotFoundException(`conversation ${threadId} not found`);
     }
     return { success: true };
+  }
+
+  @Post('conversations/:threadId/cancel')
+  async cancelConversationRun(
+    @Param('threadId') threadId: string,
+    @Query('userId') userId?: string,
+  ) {
+    const principal = this.requireAdminPrincipal(userId);
+    const run = await this.agentRuns?.cancelActiveForThread(
+      threadId,
+      principal.userId,
+      '用户取消运行',
+      principal.tenantId,
+    );
+    return { status: run?.status ?? 'idle', runId: run?.id ?? null };
   }
 
   // ─── Search Operations ──────────────────────────────────────

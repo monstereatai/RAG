@@ -201,6 +201,16 @@ function ViewHarness({
     modelOptions: [{ key: 'qwen', label: '通义千问' }],
     openArtifactModal: vi.fn(),
     pluginKeys: [],
+    roleCatalog: {
+      defaultRolePresetId: 'business-owner',
+      roles: [{ id: 'business-owner', name: '业务负责人', shortName: '负责人' }],
+    },
+    rolePresetId: 'business-owner',
+    activeRolePreset: {
+      id: 'business-owner',
+      name: '业务负责人',
+      shortName: '负责人',
+    },
     selectedArtifact: null,
     setActiveTitle: vi.fn(),
     setArtifactModalOpen: vi.fn(),
@@ -213,6 +223,7 @@ function ViewHarness({
     setMessages: vi.fn(),
     setModel: vi.fn(),
     setPluginKeys: vi.fn(),
+    setRolePresetId: vi.fn(),
     setSelectedArtifact: vi.fn(),
     setShareModalOpen: vi.fn(),
     setThreadId: vi.fn(),
@@ -488,7 +499,7 @@ describe('QA workbench view', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '重试上一个问题' }));
+    fireEvent.click(screen.getByRole('button', { name: '重新提问（追加新轮次）' }));
 
     expect(handleSend).toHaveBeenCalledWith('请总结这份报告');
   });
@@ -648,7 +659,10 @@ describe('QA workbench view', () => {
   it('keeps model and plugin settings in a collapsed advanced section', () => {
     render(<ViewHarness />);
 
-    expect(screen.getByText('模型 · 通义千问')).toBeInTheDocument();
+    expect(
+      screen.getByText(/岗位 · 负责人 · 模型 · 通义千问 · 路由 · 自动/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('岗位预设')).toBeInTheDocument();
     const summary = screen.getByText('模型与工具设置');
     const details = summary.closest('details');
     expect(details).not.toHaveAttribute('open');

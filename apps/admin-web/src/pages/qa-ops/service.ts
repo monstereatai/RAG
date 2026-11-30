@@ -1,4 +1,4 @@
-import { authRequest } from '@/services/rag-admin/api';
+import { authFetchBlob, authRequest } from '@/services/rag-admin/api';
 
 export interface QaRecord {
   id: string;
@@ -225,6 +225,7 @@ export interface ConversationMessageSearchResult {
 }
 
 export interface ConversationMessage {
+  id?: string;
   role: 'human' | 'ai';
   content: string;
   createdAt: string;
@@ -271,6 +272,9 @@ export async function submitConversationBadCase(
     comment?: string;
     correctedAnswer: string;
     includeInRegression: boolean;
+    queryLogId?: string;
+    messageId?: string;
+    runId?: string;
   },
 ) {
   return authRequest(`/api/admin/qa-ops/conversations/${threadId}/bad-case`, {
@@ -284,6 +288,14 @@ export async function deleteConversation(threadId: string) {
   return authRequest<{ success: boolean }>(
     `/api/admin/qa-ops/conversations/${threadId}`,
     { method: 'DELETE' },
+  );
+}
+
+/** 取消会话当前运行（与停止客户端传输互补） */
+export async function cancelConversationRun(threadId: string) {
+  return authRequest<{ data: { status?: string; runId?: string | null } }>(
+    `/api/admin/qa-ops/conversations/${encodeURIComponent(threadId)}/cancel`,
+    { method: 'POST' },
   );
 }
 
@@ -323,13 +335,11 @@ export async function getArtifactDownloadBlob(
   id: string,
   signal?: AbortSignal,
 ) {
-  const token = localStorage.getItem('access_token');
-  const response = await fetch(
+  const result = await authFetchBlob(
     `/api/admin/qa-ops/artifacts/${encodeURIComponent(id)}/download`,
-    { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal },
+    { signal, timeoutMs: 60_000 },
   );
-  if (!response.ok) throw new Error(`下载失败（HTTP ${response.status}）`);
-  return response.blob();
+  return result.blob;
 }
 
 export async function downloadArtifact(id: string, filename: string) {
@@ -414,6 +424,10 @@ export async function getQaPlugins() {
   return authRequest<{ data: Array<{ key: string; displayName?: string; status: string; modes?: string[] }> }>(
     '/api/admin/qa-ops/plugins',
   );
+}
+
+export async function getQaRolePresets() {
+  return authRequest<{ data: unknown }>('/api/admin/qa-ops/role-presets');
 }
 
 export async function streamAguiAnswer(

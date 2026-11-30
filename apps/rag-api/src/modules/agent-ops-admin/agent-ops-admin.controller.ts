@@ -80,6 +80,8 @@ type AgentTaskDelegationBody = {
   description?: unknown;
   processType?: unknown;
   dependsOnTaskIds?: unknown;
+  actorAllowedTools?: unknown;
+  delegatedAllowedTools?: unknown;
 };
 
 function readRequiredBodyString(value: unknown, field: string): string {
@@ -1078,6 +1080,16 @@ export class AgentOpsAdminController {
       throw new NotFoundException('Agent task not found.');
     }
     if (runId) await this.runs.reserveDelegation(runId);
+    const actorAllowedTools = Array.isArray(body.actorAllowedTools)
+      ? body.actorAllowedTools.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : undefined;
+    const delegatedAllowedTools = Array.isArray(body.delegatedAllowedTools)
+      ? body.delegatedAllowedTools.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : undefined;
     return this.tasks.delegate({
       threadId,
       runId,
@@ -1089,6 +1101,9 @@ export class AgentOpsAdminController {
       dependsOnTaskIds: Array.isArray(rawDependencies)
         ? rawDependencies.map((item) => (item as string).trim())
         : undefined,
+      originalActor: ownerUserId,
+      actorAllowedTools,
+      delegatedAllowedTools,
     });
   }
 

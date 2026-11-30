@@ -7,6 +7,7 @@ import {
 } from '../../tools/tool-execution-policy.service';
 import { executeWithToolTimeout } from '../../tools/tool-execution.service';
 import { toolRegistry } from '../../tools/tool-registry';
+import { EffectiveAuthorizationService } from './effective-authorization.service';
 
 export interface MinimalCapabilitySetInput {
   mode: ToolExecutionContext['mode'];
@@ -33,6 +34,15 @@ export interface ScheduledToolRequest<TArgs = unknown, TResult = unknown> {
   argSchema?: ZodTypeAny;
   context: ToolExecutionContext;
   userAuthorizedTools?: string[];
+  /** O03.03 — re-check effective authorization immediately before execute. */
+  userId?: string;
+  requiredPermission?: string;
+  agentId?: string;
+  authorizedAgentIds?: string[];
+  projectId?: string;
+  authorizedProjectIds?: string[];
+  groupId?: string;
+  authorizedGroupIds?: string[];
   callCountSoFar?: number;
   maxCallsPerRun?: number;
   timeoutMs?: number;
@@ -71,6 +81,8 @@ export class ToolSchedulingService {
 
   constructor(
     @Optional() private readonly policy?: ToolExecutionPolicyService,
+    @Optional()
+    private readonly effectiveAuthorization?: EffectiveAuthorizationService,
   ) {}
 
   resolveMinimalCapabilitySet(
@@ -194,6 +206,64 @@ export class ToolSchedulingService {
         error: `工具 ${request.toolName} 需要显式审批与审批人标识`,
         blockedReason: 'APPROVAL_REQUIRED',
       });
+    }
+
+    // O03.03 — re-decide policy immediately before side effects / execution.
+    const freshDecision = policy.decide(request.toolName, request.context);
+    if (!freshDecision.allowed) {
+      return this.recordFailure({
+        callId,
+        receiptId,
+        request,
+        startedAt,
+        sideEffect: isSideEffect,
+        status: 'blocked',
+        error: freshDecision.reason,
+        blockedReason: 'POLICY_REVALIDATION_DENIED',
+      });
+    }
+    if (
+      freshDecision.requiresApproval &&
+      (!request.approvalGranted || !request.approvalGrantedBy?.trim())
+    ) {
+      return this.recordFailure({
+        callId,
+        receiptId,
+        request,
+        startedAt,
+        sideEffect: isSideEffect,
+        status: 'blocked',
+        error: `工具 ${request.toolName} 审批状态在执行前复验失败`,
+        blockedReason: 'APPROVAL_REVALIDATION_FAILED',
+      });
+    }
+
+    if (request.userId?.trim() && this.effectiveAuthorization) {
+      const authz = await this.effectiveAuthorization.authorize({
+        userId: request.userId,
+        tenantId: request.context.tenantId ?? 'legacy',
+        requiredPermission: request.requiredPermission,
+        agentId: request.agentId,
+        authorizedAgentIds: request.authorizedAgentIds,
+        projectId: request.projectId,
+        authorizedProjectIds: request.authorizedProjectIds,
+        groupId: request.groupId,
+        authorizedGroupIds: request.authorizedGroupIds,
+        toolName: request.toolName,
+        toolContext: request.context,
+      });
+      if (!authz.allowed) {
+        return this.recordFailure({
+          callId,
+          receiptId,
+          request,
+          startedAt,
+          sideEffect: isSideEffect,
+          status: 'blocked',
+          error: authz.reason,
+          blockedReason: 'EFFECTIVE_AUTHZ_DENIED',
+        });
+      }
     }
 
     let parsedArgs = request.args;

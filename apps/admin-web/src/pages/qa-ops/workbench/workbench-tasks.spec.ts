@@ -371,4 +371,119 @@ describe('workbench task adapter', () => {
     expect(result.current.tasks.some((task) => task.id === 'new-task')).toBe(true);
     expect(result.current.tasks.every((task) => task.threadId === 'thread-new')).toBe(true);
   });
+
+  it('skips detail fetches for terminal coding tasks on later polls', async () => {
+    mocks.getAgentTasks.mockResolvedValue({
+      data: [
+        {
+          id: 'coding-done',
+          threadId: 'thread-a',
+          taskType: 'coding_task',
+          status: 'completed',
+        },
+        {
+          id: 'coding-run',
+          threadId: 'thread-a',
+          taskType: 'coding_task',
+          status: 'running',
+        },
+      ],
+    });
+    mocks.getProductionWorkspaceCodingTask.mockImplementation(
+      async (_threadId: string, taskId: string) => ({
+        data: {
+          taskId,
+          threadId: 'thread-a',
+          status: taskId === 'coding-done' ? 'completed' : 'running',
+          attempt: 1,
+          lastCompletedStep: 1,
+          summary: null,
+          error: null,
+          events: [],
+          updatedAt: '2026-11-24T00:00:00.000Z',
+          runId: null,
+        },
+      }),
+    );
+
+    const { result } = renderHook(() => useWorkbenchTasks('thread-a'));
+    await waitFor(() => expect(result.current.tasks.length).toBeGreaterThanOrEqual(2));
+    expect(mocks.getProductionWorkspaceCodingTask).toHaveBeenCalledTimes(2);
+
+    await act(async () => result.current.refresh());
+    expect(
+      mocks.getProductionWorkspaceCodingTask.mock.calls.filter(
+        ([, taskId]) => taskId === 'coding-done',
+      ),
+    ).toHaveLength(1);
+    expect(
+      mocks.getProductionWorkspaceCodingTask.mock.calls.filter(
+        ([, taskId]) => taskId === 'coding-run',
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('schedules continuous polls while tasks are active and stops when terminal', async () => {
+    vi.useFakeTimers();
+    mocks.getAgentTasks.mockResolvedValue({
+      data: [{
+        id: 'role-task',
+        threadId: 'thread-a',
+        taskType: 'workflow_role',
+        status: 'running',
+      }],
+    });
+    mocks.getProductionWorkflow.mockResolvedValue({
+      data: workflow('thread-a', 'running'),
+    });
+
+    const { result, unmount } = renderHook(() => useWorkbenchTasks('thread-a'));
+    try {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.tasks.length).toBeGreaterThan(0);
+      const afterFirst = mocks.getAgentTasks.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_500);
+      });
+      expect(mocks.getAgentTasks.mock.calls.length).toBeGreaterThan(afterFirst);
+
+      mocks.getAgentTasks.mockResolvedValue({
+        data: [{
+          id: 'role-task',
+          threadId: 'thread-a',
+          taskType: 'workflow_role',
+          status: 'completed',
+        }],
+      });
+      mocks.getProductionWorkflow.mockResolvedValue({
+        data: workflow('thread-a', 'completed'),
+      });
+      await act(async () => {
+        await result.current.refresh();
+      });
+      // A timer scheduled before the terminal refresh may still fire once.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_500);
+      });
+      const afterTerminal = mocks.getAgentTasks.mock.calls.length;
+      expect(getWorkbenchTaskPollDelay(
+        {
+          threadId: 'thread-a',
+          tasks: result.current.tasks,
+          loading: false,
+        },
+        'thread-a',
+        'visible',
+      )).toBeUndefined();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mocks.getAgentTasks.mock.calls.length).toBe(afterTerminal);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
 });

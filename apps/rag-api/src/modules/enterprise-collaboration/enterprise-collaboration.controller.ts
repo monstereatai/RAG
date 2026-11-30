@@ -40,10 +40,21 @@ import {
   resourcePage,
   sendGroupMessage,
   updateGroupDefaultProject,
+  updateGroupMember,
   updateMember,
   updateResource,
 } from './collaboration.dto';
 import { CollaborationGroupsService } from './collaboration-groups.service';
+import { GroupMessagePrefsService } from './group-message-prefs.service';
+
+const groupMessagePrefsPatch = z
+  .object({
+    pinMessageId: resourceId.optional(),
+    unpinMessageId: resourceId.optional(),
+    muted: z.boolean().optional(),
+    unreadCursor: z.union([resourceId, z.null()]).optional(),
+  })
+  .strict();
 
 @Controller('collaboration/directory')
 export class CollaborationDirectoryController {
@@ -64,6 +75,7 @@ export class CollaborationGroupsController {
     private readonly access: CollaborationAccessService,
     private readonly groups: CollaborationGroupsService,
     private readonly projects: BusinessProjectsService,
+    private readonly messagePrefs: GroupMessagePrefsService,
   ) {}
 
   @Get()
@@ -87,6 +99,35 @@ export class CollaborationGroupsController {
     return this.groups.detail(
       await this.access.authenticate(user),
       parse(resourceId, id),
+    );
+  }
+
+  /** E14.01 — pin / mute / unread cursor (Redis, cross-device). */
+  @Get(':id/message-prefs')
+  async getMessagePrefs(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+  ) {
+    const actor = await this.access.authenticate(user);
+    const groupId = parse(resourceId, id);
+    await this.groups.detail(actor, groupId);
+    return this.messagePrefs.get(actor.tenantId, actor.userId, groupId);
+  }
+
+  @Patch(':id/message-prefs')
+  async patchMessagePrefs(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await this.access.authenticate(user);
+    const groupId = parse(resourceId, id);
+    await this.groups.detail(actor, groupId);
+    return this.messagePrefs.patch(
+      actor.tenantId,
+      actor.userId,
+      groupId,
+      parse(groupMessagePrefsPatch, body),
     );
   }
 
@@ -150,6 +191,47 @@ export class CollaborationGroupsController {
         parse(updateGroupDefaultProject, body).projectId,
       ),
     };
+  }
+
+  @Put(':id/members/:memberType(human|agent)/:memberId')
+  async putTypedMember(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('memberType') memberType: string,
+    @Param('memberId') memberId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = parse(updateGroupMember, {
+      ...((body && typeof body === 'object' ? body : {}) as object),
+      memberType,
+    });
+    return this.groups.setGroupMember(
+      await this.access.authenticate(user),
+      parse(resourceId, id),
+      parsed.memberType,
+      parse(resourceId, memberId),
+      parsed.role,
+    );
+  }
+
+  @Delete(':id/members/:memberType(human|agent)/:memberId')
+  async removeTypedMember(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('memberType') memberType: string,
+    @Param('memberId') memberId: string,
+  ) {
+    const typed = parse(updateGroupMember, {
+      memberType,
+      role: 'member',
+    }).memberType;
+    return this.groups.setGroupMember(
+      await this.access.authenticate(user),
+      parse(resourceId, id),
+      typed,
+      parse(resourceId, memberId),
+      null,
+    );
   }
 
   @Put(':id/members/:userId')

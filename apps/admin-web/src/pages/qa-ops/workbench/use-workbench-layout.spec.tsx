@@ -15,7 +15,11 @@ import {
   WORKBENCH_LAYOUT_PREFERENCES_VERSION,
   WORKBENCH_LAYOUT_STORAGE_KEY,
 } from './use-workbench-layout';
-import { getWorkbenchLayoutMode, WorkbenchLayout } from './workbench-layout';
+import {
+  estimateWorkbenchAvailableWidth,
+  getWorkbenchLayoutMode,
+  WorkbenchLayout,
+} from './workbench-layout';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -47,7 +51,7 @@ describe('workbench layout preferences', () => {
       navigationSize: 280,
       workspaceSize: 360,
       navigationCollapsed: false,
-      workspaceCollapsed: false,
+      workspaceCollapsed: true,
     });
     expect(
       normalizeWorkbenchLayoutPreferences({
@@ -115,7 +119,7 @@ describe('workbench layout preferences', () => {
       navigationSize: 280,
       workspaceSize: 360,
       navigationCollapsed: false,
-      workspaceCollapsed: false,
+      workspaceCollapsed: true,
     });
     expect(
       JSON.parse(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY) ?? '{}'),
@@ -126,6 +130,7 @@ describe('workbench layout preferences', () => {
 
   it('restores the final drag size after remount and falls back from invalid JSON', () => {
     const original = renderHook(() => useWorkbenchLayout());
+    act(() => original.result.current.toggleWorkspace());
     act(() => original.result.current.onResizeEnd([330, 525, 410]));
     original.unmount();
 
@@ -171,7 +176,10 @@ describe('WorkbenchLayout', () => {
       workspace: <div>workspace slot</div>,
     };
     const { rerender } = render(<WorkbenchLayout {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: '收起工作区' }));
+    expect(screen.getByRole('button', { name: '展开工作区' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
 
     rerender(<WorkbenchLayout {...props} revealWorkspaceRequestId={1} />);
     expect(screen.getByRole('button', { name: '收起工作区' })).toHaveAttribute(
@@ -209,7 +217,7 @@ describe('WorkbenchLayout', () => {
       'aria-expanded',
       'false',
     );
-    fireEvent.click(screen.getByRole('button', { name: '默认布局' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认布局' }));
     expect(screen.getByRole('button', { name: '收起会话栏' })).toHaveAttribute(
       'aria-expanded',
       'true',
@@ -305,6 +313,7 @@ describe('WorkbenchLayout', () => {
         workspace={<StatefulWorkspace />}
       />,
     );
+    fireEvent.click(screen.getByRole('button', { name: '展开工作区' }));
     fireEvent.click(screen.getByRole('button', { name: 'Workspace state 0' }));
     act(() => emitWidth(900));
     fireEvent.click(screen.getByRole('button', { name: /^工作区$/ }));
@@ -348,6 +357,35 @@ describe('WorkbenchLayout', () => {
     expect(getWorkbenchLayoutMode(600)).toBe('narrow');
   });
 
+  it('maps common viewports and zoom factors to container modes without overflow assumptions', () => {
+    // Available width ≈ CSS viewport - AdminShell sidebar (220) - content padding (20).
+    // Zoom shrinks the CSS viewport (device pixels / zoom).
+    const cases: Array<{
+      viewport: number;
+      zoom: number;
+      mode: ReturnType<typeof getWorkbenchLayoutMode>;
+    }> = [
+      { viewport: 1181, zoom: 1, mode: 'compact' },
+      { viewport: 1181, zoom: 1.25, mode: 'compact' },
+      { viewport: 1280, zoom: 1, mode: 'desktop' },
+      { viewport: 1280, zoom: 1.25, mode: 'compact' },
+      { viewport: 1440, zoom: 1, mode: 'desktop' },
+      { viewport: 1440, zoom: 1.5, mode: 'compact' },
+      { viewport: 1920, zoom: 1, mode: 'desktop' },
+      // 1920@150% → CSS 1280 → available 1040 → desktop (boundary inclusive)
+      { viewport: 1920, zoom: 1.5, mode: 'desktop' },
+    ];
+
+    for (const item of cases) {
+      const cssViewport = item.viewport / item.zoom;
+      const available = estimateWorkbenchAvailableWidth(cssViewport);
+      expect(getWorkbenchLayoutMode(available)).toBe(item.mode);
+    }
+    expect(estimateWorkbenchAvailableWidth(1280)).toBe(1040);
+    expect(estimateWorkbenchAvailableWidth(1181)).toBe(941);
+  });
+
+
   it('exits focus mode with Escape and restores the document scroll position', async () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     Object.defineProperty(window, 'scrollX', { configurable: true, value: 11 });
@@ -365,7 +403,7 @@ describe('WorkbenchLayout', () => {
       { container: shell },
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '专注模式' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入专注模式' }));
     expect(shell).toHaveClass('rag-admin-focused');
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(shell).not.toHaveClass('rag-admin-focused'));
@@ -422,7 +460,7 @@ describe('WorkbenchLayout', () => {
         workspace={<div>workspace slot</div>}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '全屏' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入全屏' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: '退出全屏' })).toHaveAttribute(
         'aria-pressed',
@@ -431,7 +469,7 @@ describe('WorkbenchLayout', () => {
     );
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: '全屏' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: '进入全屏' })).toHaveAttribute(
         'aria-pressed',
         'false',
       ),

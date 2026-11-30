@@ -48,6 +48,11 @@ import {
   markAsRead,
   type Notification,
 } from '@/pages/system/notifications/service';
+import {
+  executionEnvironmentLabel,
+  isNonProductionEnvironment,
+  resolveExecutionEnvironment,
+} from '@/utils/execution-environment';
 import './style.less';
 
 export interface SideNavItem {
@@ -60,6 +65,8 @@ export interface SideNavItem {
 const workbenchNav = [
   { key: '/qa-ops', label: 'AI 对话' },
   { key: '/agent-ops', label: '产研工作台' },
+  { key: '/agent-ops/digital-employees', label: '数字员工' },
+  { key: '/agent-ops/run-center', label: '平台运营' },
 ];
 
 const mainNav = [
@@ -359,6 +366,12 @@ export const agentOpsNav: SideNavItem[] = [
     path: '/agent-ops',
   },
   {
+    key: 'digital-employees',
+    label: '数字员工',
+    icon: <TeamOutlined />,
+    path: '/agent-ops/digital-employees',
+  },
+  {
     key: 'run-center',
     label: '运行中心',
     icon: <HistoryOutlined />,
@@ -371,30 +384,6 @@ export const agentOpsNav: SideNavItem[] = [
     path: '/agent-ops/schedules',
   },
   {
-    key: 'collaboration',
-    label: '协作编排',
-    icon: <ApartmentOutlined />,
-    path: '/agent-ops/collaboration',
-  },
-  {
-    key: 'evals',
-    label: 'Agent Evals',
-    icon: <ExperimentOutlined />,
-    path: '/agent-ops/evals',
-  },
-  {
-    key: 'governance',
-    label: '平台治理',
-    icon: <DatabaseOutlined />,
-    path: '/agent-ops/governance',
-  },
-  {
-    key: 'bad-cases',
-    label: 'Bad Case 审核',
-    icon: <AuditOutlined />,
-    path: '/agent-ops/bad-cases',
-  },
-  {
     key: 'traces',
     label: '调用轨迹',
     icon: <HistoryOutlined />,
@@ -405,6 +394,30 @@ export const agentOpsNav: SideNavItem[] = [
     label: 'Artifact 审计',
     icon: <FileTextOutlined />,
     path: '/agent-ops/artifacts',
+  },
+  {
+    key: 'collaboration',
+    label: '协作编排',
+    icon: <ApartmentOutlined />,
+    path: '/agent-ops/collaboration',
+  },
+  {
+    key: 'evals',
+    label: '知识评测 · Evals',
+    icon: <ExperimentOutlined />,
+    path: '/agent-ops/evals',
+  },
+  {
+    key: 'bad-cases',
+    label: 'Bad Case 审核',
+    icon: <AuditOutlined />,
+    path: '/agent-ops/bad-cases',
+  },
+  {
+    key: 'governance',
+    label: '平台治理',
+    icon: <DatabaseOutlined />,
+    path: '/agent-ops/governance',
   },
 ];
 
@@ -533,6 +546,8 @@ export function AdminShell({
       ),
     )?.path ?? '/dashboard';
   const selectedKeys = [activeWorkbench ?? activePath];
+  const executionEnv = resolveExecutionEnvironment();
+  const showEnvBadge = isNonProductionEnvironment(executionEnv);
 
   return (
     <div className="rag-admin-shell">
@@ -540,6 +555,15 @@ export function AdminShell({
         <Link className="rag-admin-brand" to="/dashboard">
           <span className="rag-admin-logo" />
           <span>企业智能知识库系统</span>
+          {showEnvBadge ? (
+            <Tag
+              className="rag-admin-env-badge"
+              color="orange"
+              data-testid="execution-env-badge"
+            >
+              {executionEnvironmentLabel(executionEnv)}环境
+            </Tag>
+          ) : null}
         </Link>
         <nav aria-label="主导航" className="rag-admin-main-nav">
           {mainNav.map((item) =>

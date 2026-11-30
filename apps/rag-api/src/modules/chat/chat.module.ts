@@ -32,6 +32,7 @@ import { ChatRunObservabilityService } from './chat-run-observability.service';
 import { DomainEventsModule } from '../domain-events/domain-events.module';
 import { ChatQueryLogService } from './chat-query-log.service';
 import { ConversationAttachmentService } from '../agui/conversation-attachment.service';
+import { ConversationPrefsService } from './conversation-prefs.service';
 
 @Module({
   imports: [
@@ -69,12 +70,14 @@ import { ConversationAttachmentService } from '../agui/conversation-attachment.s
     ChatQueryLogService,
     ConversationAttachmentService,
     ConversationService,
+    ConversationPrefsService,
     ConversationEmbeddingService,
     RagFeedbackService,
   ],
   exports: [
     ChatService,
     ConversationService,
+    ConversationPrefsService,
     ConversationEmbeddingService,
     RagFeedbackService,
     ConversationAttachmentService,

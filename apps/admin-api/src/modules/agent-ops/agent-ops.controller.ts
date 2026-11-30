@@ -28,6 +28,50 @@ const WORKSPACE_PREVIEW_ABORT_TIMEOUT_MS = 80_000;
 export class AgentOpsController {
   constructor(private readonly ragClient: RagClientService) {}
 
+  @Get('enterprise-agents')
+  @ApiOperation({ summary: '数字员工列表（进程内注册表）' })
+  @RequirePermission('admin:qa-ops:read')
+  listEnterpriseAgents(
+    @Query('tenantId') tenantId?: string,
+    @Query('q') q?: string,
+    @Query('enabledOnly') enabledOnly?: string,
+  ) {
+    return this.ragClient.listEnterpriseAgents({ tenantId, q, enabledOnly });
+  }
+
+  @Get('enterprise-agents/:agentId')
+  @RequirePermission('admin:qa-ops:read')
+  getEnterpriseAgent(
+    @Param('agentId') agentId: string,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.ragClient.getEnterpriseAgent(agentId, tenantId);
+  }
+
+  @Patch('enterprise-agents/:agentId/enabled')
+  @RequirePermission('admin:qa-ops:write')
+  setEnterpriseAgentEnabled(
+    @Param('agentId') agentId: string,
+    @Body() body: { enabled?: boolean },
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.ragClient.setEnterpriseAgentEnabled(
+      agentId,
+      { enabled: body?.enabled === true },
+      tenantId,
+    );
+  }
+
+  @Post('enterprise-agents/:agentId/publish')
+  @RequirePermission('admin:qa-ops:write')
+  publishEnterpriseAgent(
+    @Param('agentId') agentId: string,
+    @Body() body: unknown,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.ragClient.publishEnterpriseAgent(agentId, body, tenantId);
+  }
+
   @Get('schedules')
   @RequirePermission('admin:qa-ops:read')
   schedules() {

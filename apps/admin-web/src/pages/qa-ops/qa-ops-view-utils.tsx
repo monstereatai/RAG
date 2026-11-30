@@ -134,6 +134,7 @@ export const isConversationAttachmentReference = (item: ReferenceChunk) =>
   item.retrievalSource === 'attachment';
 
 export const referenceLabel = (item: ReferenceChunk) => {
+  if (item.citationLabel?.trim()) return item.citationLabel.trim();
   if (!/^https?:\/\//i.test(item.docId)) return item.docId || item.id;
   try {
     return new URL(item.docId).hostname.replace(/^www\./, '');
@@ -141,6 +142,16 @@ export const referenceLabel = (item: ReferenceChunk) => {
     return item.docId || item.id;
   }
 };
+
+/** Short safe excerpt for citation cards (never render raw HTML). */
+export const referenceExcerpt = (item: ReferenceChunk, max = 120) => {
+  const text = (item.content ?? '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+};
+
+/** Retry is append-only new turn — not an edit/branch of history (B14.04). */
+export const RETRY_AS_NEW_TURN_LABEL = '重新提问（追加新轮次）';
 
 export const routeLabel: Record<string, string> = {
   simple: '快速路径',

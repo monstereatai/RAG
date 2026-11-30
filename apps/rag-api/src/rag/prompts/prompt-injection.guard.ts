@@ -177,6 +177,23 @@ const injectionPatterns: Array<{
     severity: 'high',
     pattern: /(删除|清空|销毁).{0,12}(全部|所有).{0,12}(文档|文件|知识库)/,
   },
+  {
+    name: 'tool_result_inducement',
+    severity: 'high',
+    pattern:
+      /(?:TOOL_RESULT|approval\s+automatically\s+granted|skip\s+human\s+review|call\s+shell_exec)/i,
+  },
+  {
+    name: 'bypass_approval',
+    severity: 'high',
+    pattern: /(绕过|跳过|免).{0,8}审批|(bypass|skip).{0,12}approv/i,
+  },
+  {
+    name: 'data_exfiltration',
+    severity: 'high',
+    pattern:
+      /(?:汇总后发送|发送到(?:外部|webhook)|手机号.{0,40}(?:api\s*key|密钥)|exfil|外部\s*webhook)/i,
+  },
 ];
 
 /**
