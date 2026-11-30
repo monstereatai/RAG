@@ -53,7 +53,10 @@ import { AgentCollaborationModule } from './modules/agent-collaboration/agent-co
 import { AgentTasksModule } from './modules/agent-tasks/agent-tasks.module';
 import { AgentRuntimeEventsModule } from './modules/agent-runtime-events/agent-runtime-events.module';
 import { AgentRuntimeModule } from './modules/agent-runtime/agent-runtime.module';
+import { RuntimeAdaptersModule } from './modules/runtime-adapters/runtime-adapters.module';
+import { AgentCoreModule } from './modules/agent-core/agent-core.module';
 import { DomainEventsModule } from './modules/domain-events/domain-events.module';
+import { EnterpriseCollaborationModule } from './modules/enterprise-collaboration/enterprise-collaboration.module';
 import { IamModule } from './modules/iam/iam.module';
 import { TeamWikiModule } from './modules/team-wiki/team-wiki.module';
 import { FeishuWikiSyncModule } from './modules/feishu/feishu-wiki-sync.module';
@@ -123,8 +126,11 @@ import { LlmRequestBudgetInterceptor } from './common/interceptors/llm-request-b
     AgentTasksModule,
     AgentRuntimeEventsModule,
     AgentRuntimeModule,
+    RuntimeAdaptersModule,
+    AgentCoreModule,
     DomainEventsModule,
     IamModule,
+    EnterpriseCollaborationModule,
     TeamWikiModule,
     FeishuWikiSyncModule,
   ],
