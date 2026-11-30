@@ -58,14 +58,17 @@ for (const row of results.filter((r) => r.ok)) {
   }
 }
 
+const allDnsOk = results.every((r) => r.ok);
 const report = {
   id: 'enterprise_network_diagnostic',
+  status: allDnsOk ? 'passed' : 'failed',
   startedAt,
   finishedAt: new Date().toISOString(),
   results,
-  allDnsOk: results.every((r) => r.ok),
-  next:
-    'If allDnsOk, run: npm run live:enterprise-cases && npm run unlock:im-live -- --apply',
+  allDnsOk,
+  next: allDnsOk
+    ? 'Run live:enterprise-cases, record group-@ receipts, then unlock:im-live -- --apply'
+    : 'Fix DNS/egress on this machine, then re-run diagnose:enterprise-network',
 };
 
 mkdirSync(evidenceDir, { recursive: true });

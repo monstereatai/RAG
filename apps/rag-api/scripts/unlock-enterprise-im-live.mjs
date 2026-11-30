@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
  * Owner-side IM live unlock: run readiness + smokes, then promote JSONL only
- * when live evidence status=passed. Never marks verified on unit tests alone.
+ * when BOTH connectivity smoke AND real group-@ receipt are passed.
  *
- * Usage (from apps/rag-api, network must resolve openws / api.dingtalk.com):
+ * Subscribe/stream-open alone is NOT enough for J05.05/J08.05 (源清单要求真群 @).
+ *
+ * Usage (from apps/rag-api, working DNS required):
+ *   npm run diagnose:enterprise-network
  *   npm run unlock:im-live
+ *   # after real group @:
+ *   npm run record:im-group-at -- --channel=wecom --file=./receipt.json
  *   npm run unlock:im-live -- --apply
- *
- * Without --apply: report only. With --apply: update implementation-subtasks.jsonl
- * for J08.05/J09.05 (wecom) and/or J05.05/J06.05 (dingtalk stream) when smoke passed.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -40,8 +42,6 @@ function runNpm(script) {
     script,
     exitCode: result.status ?? 1,
     ms: Date.now() - started,
-    stdoutTail: (result.stdout ?? '').slice(-800),
-    stderrTail: (result.stderr ?? '').slice(-400),
   };
 }
 
@@ -53,8 +53,9 @@ function readSmoke(fileName) {
     return {
       file: fileName,
       status: body.status ?? 'unknown',
-      errmsg: body.errmsg,
-      blocker: body.blocker,
+      errmsg: body.errmsg ?? body.error ?? body.blocker,
+      respondSent: body.respondSent,
+      allDnsOk: body.allDnsOk,
     };
   } catch (error) {
     return {
@@ -74,43 +75,98 @@ function promote(ids, evidenceNote) {
   const changed = [];
   for (const id of ids) {
     const row = rows.find((r) => r.id === id);
-    if (!row) continue;
-    if (row.status === 'verified') continue;
+    if (!row || row.status === 'verified') continue;
     row.status = 'verified';
     row.updatedAt = now;
     row.evidence = [...new Set([...(row.evidence || []), evidenceNote])];
     changed.push(id);
   }
   if (changed.length) {
-    writeFileSync(jsonlPath, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`);
+    writeFileSync(
+      jsonlPath,
+      `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`,
+    );
   }
   return changed;
 }
 
+const diagnose = runNpm('diagnose:enterprise-network');
 const readiness = runNpm('check:blocker-readiness');
 const wecomSmoke = runNpm('smoke:wecom:aibot');
 const dingtalkSmoke = runNpm('smoke:dingtalk:stream');
 const shopSmoke = runNpm('smoke:shop-sync');
 
-const wecomEvidence = readSmoke('wecom-aibot-subscribe-live-smoke.json');
-const dingtalkEvidence = readSmoke('dingtalk-stream-open-live-smoke.json');
+const network = readSmoke('enterprise-network-diagnostic.json');
+const wecomConnect = readSmoke('wecom-aibot-subscribe-live-smoke.json');
+const wecomGroupAt = readSmoke('wecom-group-at-live.json');
+const dingtalkConnect = readSmoke('dingtalk-stream-open-live-smoke.json');
+const dingtalkGroupAt = readSmoke('dingtalk-group-at-live.json');
+const dingtalkOutboundCard = readSmoke(
+  'dingtalk-outbound-actioncard-live-smoke.json',
+);
 const shopEvidence = readSmoke('shop-sync-live-smoke.json');
 
-const promotions = { wecom: [], dingtalk: [], shop: [] };
+const wecomReady =
+  wecomConnect.status === 'passed' && wecomGroupAt.status === 'passed';
+const dingtalkReady =
+  dingtalkConnect.status === 'passed' && dingtalkGroupAt.status === 'passed';
+const dingtalkReplyReady =
+  dingtalkReady &&
+  (dingtalkGroupAt.respondSent === true ||
+    dingtalkOutboundCard.status === 'passed');
+const wecomReplyReady = wecomReady && wecomGroupAt.respondSent === true;
+
+const promotions = {
+  wecomReceive: [],
+  wecomReply: [],
+  dingtalkReceive: [],
+  dingtalkReply: [],
+  shop: [],
+  skipped: [],
+};
+
 if (apply) {
-  if (wecomEvidence.status === 'passed') {
-    promotions.wecom = promote(
-      ['J08.05', 'J09.05'],
-      `live wecom aibot subscribe smoke passed (${wecomEvidence.file})`,
+  if (wecomReady) {
+    promotions.wecomReceive = promote(
+      ['J08.05'],
+      `wecom subscribe+group-at live passed (${wecomConnect.file}, ${wecomGroupAt.file})`,
+    );
+  } else {
+    promotions.skipped.push({
+      ids: ['J08.05'],
+      reason: `need wecom subscribe=${wecomConnect.status} AND group-at=${wecomGroupAt.status}`,
+    });
+  }
+  if (wecomReplyReady && wecomGroupAt.respondSent === true) {
+    promotions.wecomReply = promote(
+      ['J09.05'],
+      `wecom group-at respondSent=true (${wecomGroupAt.file})`,
+    );
+  } else if (wecomReady) {
+    promotions.skipped.push({
+      ids: ['J09.05'],
+      reason: 'group-at present but respondSent!=true',
+    });
+  }
+
+  if (dingtalkReady) {
+    promotions.dingtalkReceive = promote(
+      ['J05.05'],
+      `dingtalk stream+group-at live passed (${dingtalkConnect.file}, ${dingtalkGroupAt.file})`,
+    );
+  } else {
+    promotions.skipped.push({
+      ids: ['J05.05'],
+      reason: `need stream=${dingtalkConnect.status} AND group-at=${dingtalkGroupAt.status}`,
+    });
+  }
+  if (dingtalkReplyReady) {
+    promotions.dingtalkReply = promote(
+      ['J06.05'],
+      `dingtalk group-at/outbound reply evidence passed`,
     );
   }
-  if (dingtalkEvidence.status === 'passed') {
-    promotions.dingtalk = promote(
-      ['J05.05', 'J06.05'],
-      `live dingtalk stream open smoke passed (${dingtalkEvidence.file})`,
-    );
-  }
-  // Shop: credentials_ready alone is not full H11.01; require explicit passed.
+
   if (shopEvidence.status === 'passed') {
     promotions.shop = promote(
       ['H11.01'],
@@ -123,20 +179,34 @@ const report = {
   id: 'unlock_enterprise_im_live',
   startedAt: new Date().toISOString(),
   apply,
+  diagnoseExitCode: diagnose.exitCode,
   readinessExitCode: readiness.exitCode,
-  smokes: {
-    wecom: { ...wecomSmoke, evidence: wecomEvidence },
-    dingtalk: { ...dingtalkSmoke, evidence: dingtalkEvidence },
-    shop: { ...shopSmoke, evidence: shopEvidence },
+  networkAllDnsOk: network.allDnsOk === true,
+  gates: {
+    wecomConnect: wecomConnect.status,
+    wecomGroupAt: wecomGroupAt.status,
+    wecomRespondSent: wecomGroupAt.respondSent === true,
+    dingtalkConnect: dingtalkConnect.status,
+    dingtalkGroupAt: dingtalkGroupAt.status,
+    dingtalkOutboundCard: dingtalkOutboundCard.status,
+    shop: shopEvidence.status,
   },
+  smokes: { wecomSmoke, dingtalkSmoke, shopSmoke },
   promotions,
   note: apply
-    ? 'JSONL updated only for smokes with status=passed'
-    : 'dry-run; re-run with --apply after live smokes pass',
+    ? 'JSONL updated only when connect smoke AND group-at receipt both passed'
+    : 'dry-run; record group-at receipts then re-run with --apply',
 };
 
-if (apply && (promotions.wecom.length || promotions.dingtalk.length)) {
+if (
+  apply &&
+  (promotions.wecomReceive.length ||
+    promotions.dingtalkReceive.length ||
+    promotions.wecomReply.length ||
+    promotions.dingtalkReply.length)
+) {
   runNpm('test:chapter6-im');
+  runNpm('sync:enterprise-parents');
 }
 
 mkdirSync(evidenceDir, { recursive: true });
@@ -147,9 +217,8 @@ console.log(
     {
       out,
       apply,
-      wecom: wecomEvidence.status,
-      dingtalk: dingtalkEvidence.status,
-      shop: shopEvidence.status,
+      networkAllDnsOk: report.networkAllDnsOk,
+      gates: report.gates,
       promotions,
     },
     null,
@@ -157,11 +226,4 @@ console.log(
   ),
 );
 
-const anyFailedSmoke =
-  (wecomEvidence.status !== 'passed' &&
-    wecomEvidence.status !== 'blocked' &&
-    wecomEvidence.status !== 'missing') ||
-  (dingtalkEvidence.status !== 'passed' &&
-    dingtalkEvidence.status !== 'blocked' &&
-    dingtalkEvidence.status !== 'missing');
-process.exit(anyFailedSmoke && wecomEvidence.status === 'failed' ? 1 : 0);
+process.exit(report.networkAllDnsOk ? 0 : 1);

@@ -103,6 +103,7 @@
     "sync:enterprise-parents": "node scripts/sync-enterprise-parent-status.mjs",
     "live:enterprise-cases": "node scripts/live-enterprise-cases.mjs",
     "diagnose:enterprise-network": "node scripts/diagnose-enterprise-network.mjs",
+    "record:im-group-at": "node scripts/record-im-group-at.mjs",
     "smoke:adoption": "node scripts/smoke-adoption-summary.mjs",
     "smoke:auth:refresh": "node scripts/smoke-auth-refresh.mjs",
     "smoke:mail:auth": "node scripts/smoke-mail-auth.mjs",

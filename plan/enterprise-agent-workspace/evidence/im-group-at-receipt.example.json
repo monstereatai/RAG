@@ -1,0 +1,12 @@
+{
+  "channel": "wecom",
+  "externalMessageId": "MSGID_FROM_CALLBACK",
+  "externalUserId": "userid_or_staffid",
+  "externalGroupId": "optional_chat_or_conversation_id",
+  "text": "desensitized @bot content",
+  "observedAt": "2026-11-30T00:00:00.000Z",
+  "respondSent": true,
+  "taskId": "optional_im-task:...",
+  "runId": "optional_im-run:...",
+  "notes": "optional free-form; keep desensitized"
+}
