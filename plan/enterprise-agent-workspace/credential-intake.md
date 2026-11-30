@@ -48,7 +48,15 @@ N09.05 已按主人「本地调试即可、不要求生产证书」口径关闭�
 
 钉钉：有 `DINGTALK_CLIENT_*` 且 `DINGTALK_STREAM_AUTOSTART≠0` 时 Nest 常驻 Stream（CALLBACK → ingest → sessionWebhook ack）。当前 `.env` 仅有出站 webhook。
 
-Nest 启动时若 `WECOM_BOT_*` 齐全且 `WECOM_AIBOT_AUTOSTART≠0`，会常驻长连接（subscribe + 30s ping + 回调 ingest + `aibot_respond_msg` ack）。Agent 环境若 DNS 不通，live 仍需本机 `npm run smoke:wecom:aibot`。
+Nest 启动时若 `WECOM_BOT_*` 齐全且 `WECOM_AIBOT_AUTOSTART≠0`，会常驻长连接（subscribe + 30s ping + 回调 ingest + `aibot_respond_msg` ack）。Agent 环境若 DNS 不通，live 仍需本机：
+
+```bash
+cd apps/rag-api && npm run unlock:im-live
+# smoke 通过后再落 JSONL：
+cd apps/rag-api && npm run unlock:im-live -- --apply
+```
+
+第6章 IM 场景仅在 live smoke evidence `status=passed` 时记为通过，单测通过不能冒充 live。
 | POST | `/api/v1/channels/approvals/callback` | Public；审批回调 |
 | GET/POST | `/api/v1/channels/shop-sync/status\|sync` | JWT；店铺同步 |
 

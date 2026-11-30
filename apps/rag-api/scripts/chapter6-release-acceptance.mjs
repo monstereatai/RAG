@@ -51,16 +51,35 @@ const hasDingTalkBot =
   envPresent('DINGTALK_CLIENT_ID') &&
   envPresent('DINGTALK_CLIENT_SECRET') &&
   envPresent('DINGTALK_TEST_CONVERSATION_ID');
-const hasWeComBot =
+const hasWeComCallback =
   envPresent('WECOM_CORP_ID') &&
   envPresent('WECOM_SECRET') &&
   envPresent('WECOM_TOKEN') &&
   (envPresent('WECOM_AES_KEY') || envPresent('WECOM_ENCODING_AES_KEY')) &&
   envPresent('WECOM_TEST_CHAT_ID');
+const hasWeComAibot =
+  envPresent('WECOM_BOT_ID') && envPresent('WECOM_BOT_SECRET');
+const hasWeComBot = hasWeComAibot || hasWeComCallback;
 const hasDingTalkOutbound =
   envPresent('DINGTALK_WEBHOOK_URL') && envPresent('DINGTALK_SECRET');
 
-/** @type {Array<{id:string,title:string,kind:'run'|'blocked',blocker?:string,cwd?:string,cmd?:string,args?:string[]}>} */
+function liveSmokePassed(fileName) {
+  const p = join(evidenceDir, fileName);
+  if (!existsSync(p)) return false;
+  try {
+    const body = JSON.parse(readFileSync(p, 'utf8'));
+    return body.status === 'passed';
+  } catch {
+    return false;
+  }
+}
+
+const wecomLiveOk = liveSmokePassed('wecom-aibot-subscribe-live-smoke.json');
+const dingtalkStreamLiveOk = liveSmokePassed(
+  'dingtalk-stream-open-live-smoke.json',
+);
+
+/** @type {Array<{id:string,title:string,kind:'run'|'blocked'|'im_live',blocker?:string,cwd?:string,cmd?:string,args?:string[],liveOk?:boolean}>} */
 const scenarios = [
   {
     id: 'qa_chat',
@@ -190,17 +209,22 @@ const scenarios = [
   {
     id: 'dingtalk',
     title: '钉钉',
-    kind: hasDingTalkBot ? 'run' : 'blocked',
-    blocker: hasDingTalkBot
+    // Never pass on unit tests alone — require Stream live smoke evidence.
+    kind: 'im_live',
+    liveOk: dingtalkStreamLiveOk,
+    blocker: dingtalkStreamLiveOk
       ? undefined
-      : hasDingTalkOutbound
-        ? 'outbound webhook present; inbound ClientId/Secret missing — live @ group blocked'
-        : 'DingTalk bot credentials missing',
+      : hasDingTalkBot
+        ? 'ClientId present; live Stream smoke not passed (npm run smoke:dingtalk:stream)'
+        : hasDingTalkOutbound
+          ? 'outbound webhook present; inbound ClientId/Secret missing — live @ group blocked'
+          : 'DingTalk bot credentials missing',
     cwd: ragApi,
     cmd: 'npx',
     args: [
       'jest',
       'src/modules/enterprise-collaboration/dingtalk-bot-adapter.spec.ts',
+      'src/modules/enterprise-collaboration/dingtalk-stream-session.spec.ts',
       'src/modules/enterprise-collaboration/channel-stream-session.spec.ts',
       'src/providers/notify/dingtalk.provider.spec.ts',
       '--runInBand',
@@ -210,15 +234,22 @@ const scenarios = [
   {
     id: 'wecom',
     title: '企业微信',
-    kind: hasWeComBot ? 'run' : 'blocked',
-    blocker: hasWeComBot
+    // Never pass on unit tests alone — require aibot subscribe live smoke evidence.
+    kind: 'im_live',
+    liveOk: wecomLiveOk,
+    blocker: wecomLiveOk
       ? undefined
-      : 'WeCom Token/AESKey or Corp credentials missing',
+      : hasWeComBot
+        ? hasWeComAibot
+          ? 'WECOM_BOT_* present; live aibot smoke not passed (npm run smoke:wecom:aibot)'
+          : 'callback creds present; live acceptance still needs smoke/group evidence'
+        : 'WeCom BotID/Secret or Token/AES callback credentials missing',
     cwd: ragApi,
     cmd: 'npx',
     args: [
       'jest',
       'src/modules/enterprise-collaboration/wecom-bot-adapter.spec.ts',
+      'src/modules/enterprise-collaboration/wecom-aibot-session.spec.ts',
       '--runInBand',
       '--no-coverage',
     ],
@@ -313,11 +344,23 @@ const startedAt = new Date().toISOString();
 const results = [];
 
 for (const scenario of scenarios) {
-  if (scenario.kind === 'blocked') {
-    // Still run fixture contracts when listed, but overall scenario stays blocked for live.
+  if (scenario.kind === 'blocked' || scenario.kind === 'im_live') {
+    // Always run fixture contracts when listed; IM live only passes with smoke evidence.
     let fixture = null;
     if (scenario.cmd && scenario.cwd) {
       fixture = run(scenario.cwd, scenario.cmd, scenario.args ?? []);
+    }
+    const livePassed = scenario.kind === 'im_live' && scenario.liveOk === true;
+    if (livePassed && fixture && fixture.exitCode === 0) {
+      results.push({
+        id: scenario.id,
+        title: scenario.title,
+        status: 'passed',
+        exitCode: 0,
+        ms: fixture.ms,
+        note: 'live smoke evidence passed + fixture/unit contracts passed',
+      });
+      continue;
     }
     results.push({
       id: scenario.id,
@@ -361,7 +404,11 @@ const report = {
   env: {
     hasDingTalkBot,
     hasWeComBot,
+    hasWeComAibot,
+    hasWeComCallback,
     hasDingTalkOutbound,
+    wecomLiveOk,
+    dingtalkStreamLiveOk,
     ragApiHealth: 'not_probed_in_runner',
   },
   results,

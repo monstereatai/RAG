@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | H11.01 | 店铺/竞品测试凭证 | [h11-shop-auth-scopes.md](h11-shop-auth-scopes.md) |
 | J05.05 / J06.05 | 钉钉 **Stream** `DINGTALK_CLIENT_ID/SECRET` + 测试群（仅有出站 webhook 不够） | Stream 运行时已挂；`smoke:dingtalk:stream` 待凭证 |
-| J08.05 / J09.05 | 凭证已齐（`WECOM_BOT_*`）；待本机 `smoke:wecom:aibot` errcode=0 + 真群 @ | readiness 已 unlockable |
+| J08.05 / J09.05 | 凭证已齐（`WECOM_BOT_*`）；待本机 `npm run unlock:im-live`（DNS + smoke passed） | readiness 已 unlockable；第6章需 live 证据 |
 | J17.01–03 / J17.05 | 钉钉 Stream 仍缺；企微 Bot 已齐待 live 联调 | [授权测试数据包](j17-auth-test-data.md) |
 | O15.03 | 同上双平台 live | adapter + mock 闭环已齐 |
 
