@@ -16,10 +16,15 @@ const evidenceDir = join(
   repoRoot,
   'plan/enterprise-agent-workspace/evidence',
 );
-const reportJson = join(evidenceDir, 'chapter6-release-acceptance.json');
-const reportMd = join(
+const reportJsonFull = join(evidenceDir, 'chapter6-release-acceptance.json');
+const reportMdFull = join(
   repoRoot,
   'plan/enterprise-agent-workspace/chapter6-release-acceptance.md',
+);
+const reportJsonIm = join(evidenceDir, 'chapter6-im-acceptance.json');
+const reportMdIm = join(
+  repoRoot,
+  'plan/enterprise-agent-workspace/chapter6-im-acceptance.md',
 );
 
 function run(cwd, cmd, args, timeoutMs = 120_000) {
@@ -340,10 +345,32 @@ const scenarios = [
   },
 ];
 
+const onlyArg = process.argv.find((a) => a.startsWith('--only='));
+const onlyIds = onlyArg
+  ? onlyArg
+      .slice('--only='.length)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  : null;
+const selected = onlyIds
+  ? scenarios.filter((s) => onlyIds.includes(s.id))
+  : scenarios;
+if (onlyIds && selected.length === 0) {
+  console.error(
+    JSON.stringify({
+      error: 'no_scenarios_matched',
+      only: onlyIds,
+      known: scenarios.map((s) => s.id),
+    }),
+  );
+  process.exit(2);
+}
+
 const startedAt = new Date().toISOString();
 const results = [];
 
-for (const scenario of scenarios) {
+for (const scenario of selected) {
   if (scenario.kind === 'blocked' || scenario.kind === 'im_live') {
     // Always run fixture contracts when listed; IM live only passes with smoke evidence.
     let fixture = null;
@@ -395,9 +422,13 @@ const summary = {
   failed: results.filter((r) => r.status === 'failed').length,
   blocked: results.filter((r) => r.status === 'blocked').length,
 };
+const imOnly = Boolean(onlyIds);
+const reportJson = imOnly ? reportJsonIm : reportJsonFull;
+const reportMd = imOnly ? reportMdIm : reportMdFull;
 const report = {
   chapter: 6,
-  title: '全量发布验收场景',
+  title: imOnly ? 'IM 场景验收（子集）' : '全量发布验收场景',
+  only: onlyIds,
   startedAt,
   finishedAt,
   summary,
@@ -419,7 +450,7 @@ mkdirSync(evidenceDir, { recursive: true });
 writeFileSync(reportJson, `${JSON.stringify(report, null, 2)}\n`);
 
 const md = [
-  '# 第6章全量发布验收',
+  imOnly ? '# 第6章 IM 场景验收（子集）' : '# 第6章全量发布验收',
   '',
   `执行时间：${startedAt} → ${finishedAt}`,
   '',
@@ -432,12 +463,16 @@ const md = [
       r.status === 'blocked'
         ? r.blocker + (r.note ? `；${r.note}` : '')
         : r.status === 'passed'
-          ? `exit 0 (${r.ms}ms)`
+          ? r.note
+            ? r.note
+            : `exit 0 (${r.ms}ms)`
           : `exit ${r.exitCode}`;
     return `| ${r.title} | ${r.status} | ${detail.replace(/\|/g, '/')} |`;
   }),
   '',
-  '机器可读报告：`plan/enterprise-agent-workspace/evidence/chapter6-release-acceptance.json`',
+  imOnly
+    ? '机器可读报告：`plan/enterprise-agent-workspace/evidence/chapter6-im-acceptance.json`'
+    : '机器可读报告：`plan/enterprise-agent-workspace/evidence/chapter6-release-acceptance.json`',
   '',
   '规则：blocked / 未运行不得记为通过。',
   '',
@@ -446,7 +481,12 @@ writeFileSync(reportMd, md.join('\n'));
 
 console.log(
   JSON.stringify(
-    { reportJson, reportMd, summary, failed: results.filter((r) => r.status === 'failed').map((r) => r.id) },
+    {
+      reportJson,
+      reportMd,
+      summary,
+      failed: results.filter((r) => r.status === 'failed').map((r) => r.id),
+    },
     null,
     2,
   ),

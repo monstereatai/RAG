@@ -1,0 +1,9 @@
+{
+  "id": "shop_sync_live_smoke",
+  "startedAt": "2026-11-30T14:20:44.079Z",
+  "connectorIdPresent": false,
+  "secretRefPresent": false,
+  "secretRefIsVault": false,
+  "status": "blocked",
+  "blocker": "SHOP_CONNECTOR_ID and SHOP_SECRET_REF (secret://...) required; plaintext keys rejected"
+}

@@ -1,0 +1,46 @@
+{
+  "chapter": 6,
+  "title": "IM 场景验收（子集）",
+  "only": [
+    "dingtalk",
+    "wecom"
+  ],
+  "startedAt": "2026-11-30T14:21:20.563Z",
+  "finishedAt": "2026-11-30T14:21:25.749Z",
+  "summary": {
+    "passed": 0,
+    "failed": 0,
+    "blocked": 2
+  },
+  "env": {
+    "hasDingTalkBot": false,
+    "hasWeComBot": true,
+    "hasWeComAibot": true,
+    "hasWeComCallback": false,
+    "hasDingTalkOutbound": true,
+    "wecomLiveOk": false,
+    "dingtalkStreamLiveOk": false,
+    "ragApiHealth": "not_probed_in_runner"
+  },
+  "results": [
+    {
+      "id": "dingtalk",
+      "title": "钉钉",
+      "status": "blocked",
+      "blocker": "outbound webhook present; inbound ClientId/Secret missing — live @ group blocked",
+      "fixtureExitCode": 0,
+      "fixtureMs": 3701,
+      "note": "fixture/unit contracts passed; live acceptance blocked"
+    },
+    {
+      "id": "wecom",
+      "title": "企业微信",
+      "status": "blocked",
+      "blocker": "WECOM_BOT_* present; live aibot smoke not passed (npm run smoke:wecom:aibot)",
+      "fixtureExitCode": 0,
+      "fixtureMs": 1483,
+      "note": "fixture/unit contracts passed; live acceptance blocked"
+    }
+  ],
+  "rule": "blocked ≠ passed; unrun ≠ passed"
+}

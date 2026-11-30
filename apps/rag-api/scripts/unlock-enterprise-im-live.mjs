@@ -90,11 +90,13 @@ function promote(ids, evidenceNote) {
 const readiness = runNpm('check:blocker-readiness');
 const wecomSmoke = runNpm('smoke:wecom:aibot');
 const dingtalkSmoke = runNpm('smoke:dingtalk:stream');
+const shopSmoke = runNpm('smoke:shop-sync');
 
 const wecomEvidence = readSmoke('wecom-aibot-subscribe-live-smoke.json');
 const dingtalkEvidence = readSmoke('dingtalk-stream-open-live-smoke.json');
+const shopEvidence = readSmoke('shop-sync-live-smoke.json');
 
-const promotions = { wecom: [], dingtalk: [] };
+const promotions = { wecom: [], dingtalk: [], shop: [] };
 if (apply) {
   if (wecomEvidence.status === 'passed') {
     promotions.wecom = promote(
@@ -108,6 +110,13 @@ if (apply) {
       `live dingtalk stream open smoke passed (${dingtalkEvidence.file})`,
     );
   }
+  // Shop: credentials_ready alone is not full H11.01; require explicit passed.
+  if (shopEvidence.status === 'passed') {
+    promotions.shop = promote(
+      ['H11.01'],
+      `live shop sync smoke passed (${shopEvidence.file})`,
+    );
+  }
 }
 
 const report = {
@@ -118,12 +127,17 @@ const report = {
   smokes: {
     wecom: { ...wecomSmoke, evidence: wecomEvidence },
     dingtalk: { ...dingtalkSmoke, evidence: dingtalkEvidence },
+    shop: { ...shopSmoke, evidence: shopEvidence },
   },
   promotions,
   note: apply
     ? 'JSONL updated only for smokes with status=passed'
     : 'dry-run; re-run with --apply after live smokes pass',
 };
+
+if (apply && (promotions.wecom.length || promotions.dingtalk.length)) {
+  runNpm('test:chapter6-im');
+}
 
 mkdirSync(evidenceDir, { recursive: true });
 const out = join(evidenceDir, 'unlock-enterprise-im-live.json');
@@ -135,6 +149,7 @@ console.log(
       apply,
       wecom: wecomEvidence.status,
       dingtalk: dingtalkEvidence.status,
+      shop: shopEvidence.status,
       promotions,
     },
     null,
