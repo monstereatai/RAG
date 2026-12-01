@@ -5,7 +5,7 @@
 # 停止时不要添加 -v，以保留知识库和 Langfuse 数据。
 # ============================================================
 
-name: docker
+name: rag
 
 services:
   # ---- Generated Vue / React source preview compiler (host API uses localhost:4321) ----
@@ -205,12 +205,19 @@ services:
 
 volumes:
   dev_postgres_data:
+    name: docker_dev_postgres_data
   dev_redis_data:
+    name: docker_dev_redis_data
   dev_etcd_data:
+    name: docker_dev_etcd_data
   dev_minio_data:
+    name: docker_dev_minio_data
   dev_milvus_data:
+    name: docker_dev_milvus_data
   dev_es_data:
+    name: docker_dev_es_data
   dev_neo4j_data:
+    name: docker_dev_neo4j_data
 
 networks:
   preview-net:

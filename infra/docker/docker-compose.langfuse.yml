@@ -3,7 +3,7 @@
 # Langfuse web is exposed on 127.0.0.1:3002 and MinIO on 127.0.0.1:19090 only.
 # All other components are bound to localhost (127.0.0.1) to only accept connections from the local machine.
 # External connections from other machines will not be able to reach these services directly.
-name: docker
+name: rag
 services:
   langfuse-worker:
     image: docker.langfuse.com/langfuse/langfuse-worker:4

@@ -11,11 +11,11 @@
 本地 RAG 与 Langfuse 共用一个 Compose 项目；Langfuse 使用独立网络和持久卷，数据库、Redis、MinIO 与 RAG 的同类服务保持隔离：
 
 ```bash
-docker compose -p docker \
+docker compose -p rag \
   --env-file "$HOME/Library/Application Support/RAG/langfuse.secrets" \
   -f infra/docker/docker-compose.dev.yml \
   -f infra/docker/docker-compose.langfuse.yml up -d
-docker compose -p docker \
+docker compose -p rag \
   --env-file "$HOME/Library/Application Support/RAG/langfuse.secrets" \
   -f infra/docker/docker-compose.dev.yml \
   -f infra/docker/docker-compose.langfuse.yml ps
@@ -54,17 +54,17 @@ pnpm --dir apps/rag-api run enterprise:readiness
 Langfuse 界面地址为 `http://127.0.0.1:3002`。登录与服务密钥保存在仓库外的 owner-only 文件：`$HOME/Library/Application Support/RAG/langfuse.secrets`。
 
 ```bash
-docker compose -p docker \
+docker compose -p rag \
   --env-file "$HOME/Library/Application Support/RAG/langfuse.secrets" \
   -f infra/docker/docker-compose.dev.yml \
   -f infra/docker/docker-compose.langfuse.yml stop
 ```
 
-`stop` 会停止整个本地 Compose 项目并保留数据卷；之后用同一组文件执行 `up -d` 恢复。旧项目首次导入时创建的数据卷保留为离线备份，不再启动。RAG 应用新产生的 trace 仍发往 Langfuse Cloud。
+`stop` 会停止这两份配置中的 RAG/Langfuse 服务并保留数据卷；OpenSandbox 仍由自己的 Compose 文件管理。之后用同一组文件执行 `up -d` 恢复。旧项目首次导入时创建的数据卷保留为离线备份，不再启动。RAG 应用新产生的 trace 仍发往 Langfuse Cloud。
 
 ### OpenSandbox Agent 项目工作区
 
-Agent 项目工作区使用 `infra/docker/docker-compose.opensandbox.yml` 在 Docker 中启动 OpenSandbox Server。服务 API 只绑定 `127.0.0.1:8090`；服务端 API key 保存在仓库外的本机 `~/Library/Application Support/RAG/OpenSandbox/server.env`，不写入项目 `.env`。启动方式：
+Agent 项目工作区使用 `infra/docker/docker-compose.opensandbox.yml` 在 Docker 中启动 OpenSandbox Server。它与本地 RAG/Langfuse 栈使用相同的 `rag` Compose 项目标识，Docker Desktop 中归入同一分组，但仍由该文件独立管理。服务 API 只绑定 `127.0.0.1:8090`；服务端 API key 保存在仓库外的本机 `~/Library/Application Support/RAG/OpenSandbox/server.env`，不写入项目 `.env`。启动方式：
 
 ```bash
 docker pull opensandbox/execd:v1.1.0

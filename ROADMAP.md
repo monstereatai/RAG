@@ -152,6 +152,8 @@
 
 - 企业数字员工清单剩余 10 项 blocked（2026-12-01）：H11.01 店铺凭证；J05.05/J06.05 钉钉 Stream 与真群；J08.05/J09.05 企微真群回执和业务闭环；J17.01/.02/.03/.05 双平台准备、闭环与证据；O15.03 真实企业 E2E。接入单与解锁命令见 `plan/enterprise-agent-workspace/credential-intake.md`；HTTP fixture 不能作为 live receipt。blocked 不计入通过。
 
+- **本地 Docker Compose 项目标识对齐（2026-12-01）**：RAG、Langfuse 与 OpenSandbox 配置统一为 `rag` 项目标识，Docker Desktop 可归入同一分组；显式保留既有 `docker_dev_*` 与 `rag-opensandbox_*` 数据卷名称，配置变更不会改用新卷。Compose 配置校验通过；最近一次只读状态检查中其余服务 healthy，Milvus 为 `Created`。尝试启动 Milvus 时 Docker daemon socket 不可用，运行态复验待 Docker Desktop 恢复。
+
 - 截至 2026-10-30，本地统一 Docker Compose 项目 `docker` 运行 13 个容器，Langfuse 健康接口返回 200；QA Ops 页面 `localhost:8000` 返回 200。RAG PostgreSQL 宿主机映射为 5433、容器内保持 5432；2026-11-01 检查时宿主机 5432 无监听，5433 连接正常。RAG 三模式回放、外部索引故障演练、多索引对账和生产环境验收仍待完成。
 - 数据库 schema/迁移、`.env`/密钥、CI/CD 和生产发布按根目录 `CLAUDE.md` 的审批边界执行。
 - 未完成目标环境验证前，不标记生产就绪。

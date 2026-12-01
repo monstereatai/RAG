@@ -1,4 +1,4 @@
-name: rag-opensandbox
+name: rag
 
 services:
   opensandbox-server:
@@ -37,3 +37,4 @@ networks:
 
 volumes:
   opensandbox_server_data:
+    name: rag-opensandbox_opensandbox_server_data
