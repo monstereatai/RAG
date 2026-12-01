@@ -6,7 +6,7 @@
 | ID | 原文验收要点 | 已有证据 | 缺口 | 状态 |
 | --- | --- | --- | --- | --- |
 | H11.01 | 官方授权范围 + **测试凭证** + live sync | [h11-shop-auth-scopes.md](h11-shop-auth-scopes.md)；ShopSync fail-closed；live 有记录自动写 receipt | `SHOP_CONNECTOR_ID` + `SHOP_SECRET_REF=secret://…` **且** `shop-sync-live-receipt.json status=passed` | blocked |
-| J05.05 | 官方样例契约 + **真实测试群 @ 路由** | adapter/fixture；Stream 运行时；入站成功即写 group-at（不依赖回复） | `DINGTALK_CLIENT_*` + `dingtalk-group-at-live.json` | blocked |
+| J05.05 | 官方样例契约 + **真实测试群 @ 路由** | Stream 运行时；仅来源合格的真群 @ 写 group-at，HTTP fixture 不生成 live 回执 | `DINGTALK_CLIENT_*` + `dingtalk-group-at-live.json` | blocked |
 | J06.05 | 文本/卡片/长任务/超时 + **真群显示** | 出站 actionCard live；sessionWebhook ack | 真群 @ + `respondSent` 或 outbound card | blocked |
 | J08.05 | 官方样例契约 + **真实测试群 @** | aibot subscribe smoke；当前回执 `http-aibot-1` 为 HTTP fixture | WebSocket 来源的真实群 @ receipt | blocked |
 | J09.05 | 查询/补录/确认/写入/分析 + **真群回复** | 本地调度/卡片契约；当前回执 `respondSent=false` | 真实群内完整业务闭环与回复 | blocked |

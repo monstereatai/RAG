@@ -14,7 +14,7 @@
 | `unlockableNow` | `J08.05`、`J09.05`（企微凭证与订阅 smoke 可用，尚缺 WebSocket 真群 @ receipt；不可直接 promote） |
 | DNS（企微/钉钉） | `allDnsOk=true`（沙箱 ENOTFOUND 不再覆盖既有 passed） |
 | Agent 侧可继续实现项 | **无**；企微两项可进入真群验收，其他项仍需凭证或真实业务闭环 |
-| 运行态 | Nest `:3000`（含入站成功即写 group-at）+ admin/user；`rag-dev-*`（含 milvus）已起；`watch:im-creds:loop` 已挂 |
+| 运行态 | Nest `:3000`（仅来源合格的 Stream / WebSocket 真群 @ 生成 group-at）+ admin/user；`rag-dev-*`（含 milvus）已起；`watch:im-creds:loop` 已挂 |
 
 符合源清单停止条件：「剩余任务全部有明确阻塞」。  
 **blocked ≠ 通过**；**不**宣告 Goal 完成。

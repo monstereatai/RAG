@@ -168,7 +168,7 @@
 | --- | --- | --- | --- | --- | --- |
 | C05 | P1 | 工作群与渠道管理 | verified | 5/5 | [群管理复用](c05-group-admin.md) |
 | J04 | P1 | 钉钉接入调研与配置 | verified | 5/5 | [钉钉调研](j04-dingtalk-research.md) · 2026-11-30 |
-| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | Stream+HTTP 入站成功即写 group-at · J05.05 待 ClientId/真群 |
+| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | 仅 Stream 真群 @ 生成来源合格的 group-at；HTTP fixture 不生成 live 回执 · J05.05 待 ClientId/真群 |
 | J06 | P1 | 钉钉回复与任务卡片 | blocked | 4/5 | sessionWebhook ack；respondSent 覆盖 receipt · J06.05 待 ClientId live |
 | J07 | P1 | 企业微信接入调研与配置 | verified | 5/5 | [企微调研](j07-wecom-research.md) · 2026-11-30 |
 | J08 | P1 | 企业微信消息接收 | blocked | 4/5 | 当前 group-at receipt 来自 HTTP fixture；需 WebSocket 真群 @ |
