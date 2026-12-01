@@ -125,6 +125,7 @@
 
 ## 最近验证
 
+- 2026-12-01：修复 QA 会话列表长标题窄列逐字换行；标题单行省略，时间保持单行。Chrome 浏览器确认 `/qa-ops` 显示正常，`git diff --check` 通过。
 - 2026-12-01：修复 QA 工作台首屏 React hook 异常（统一 `react` / `react-dom` 解析路径），并修复输入区操作行选择器、附件说明换行和重复字符计数。浏览器确认 `/qa-ops` 恢复渲染；QA 工作台定向 Vitest 22/22、Biome lint 与 `git diff --check` 通过。
 - 2026-12-01：顶栏“AI 对话”和“产研工作台”恢复独立入口，数字员工与平台运营继续留在产研工作台内部菜单。AdminShell 定向 Vitest 7/7、改动文件 Biome lint 通过；全量 tsc 报 4 个未改动文件类型错误，Ant Design lint 与 production build 被 macOS native binding code-signature 阻断。
 - 2026-11-21：Agent Ops 工作区可选 ZIP 或已配置的 GitHub/Gitee/GitLab 仓库，GitLab 默认关闭；仓库模式检出默认分支并创建或恢复 `codex/<工作流ID>`。用户可在管理端明确确认后提交和推送，Coding/QA 不自动推送。Hook 定向测试 4/4、TypeScript、Ant Design lint、Biome lint、production build 通过；严格 Biome check 仍报告工作流详情文件格式差异。未做登录态浏览器 E2E 或真实平台账号联调。
