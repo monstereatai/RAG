@@ -1,6 +1,7 @@
 import {
   DINGTALK_OFFICIAL_TEXT_FIXTURE,
   buildDingTalkApprovalCard,
+  buildDingTalkSignedWebhookUrl,
   buildDingTalkTextOutbound,
   correlateDingTalkReply,
   handleDingTalkInbound,
@@ -78,6 +79,17 @@ describe('DingTalk bot adapter (J05/J06 fixture contracts)', () => {
     });
     expect(ok.ok).toBe(true);
     if (ok.ok) expect(ok.message.text).toBe('你好');
+  });
+
+  it('signs outbound webhook URL for async_notify fallback', () => {
+    const url = buildDingTalkSignedWebhookUrl({
+      webhookUrl: 'https://oapi.dingtalk.com/robot/send?access_token=tok',
+      secret: 'sec',
+      timestampMs: 1_700_000_000_000,
+    });
+    expect(url).toContain('access_token=tok');
+    expect(url).toContain('timestamp=1700000000000');
+    expect(url).toContain('sign=');
   });
 
   it('correlates task reply and respects sessionWebhook expiry', () => {

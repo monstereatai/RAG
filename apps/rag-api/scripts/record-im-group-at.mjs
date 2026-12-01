@@ -8,7 +8,7 @@
  *   node scripts/record-im-group-at.mjs --channel=dingtalk --file=./receipt.json
  *
  * Required receipt fields:
- *   channel, externalMessageId, externalUserId, text, observedAt
+ *   channel, transport, externalMessageId, externalUserId, text, observedAt
  * Optional: externalGroupId, respondSent, taskId, runId, notes
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -44,18 +44,32 @@ if (!existsSync(file)) {
 }
 
 const raw = JSON.parse(readFileSync(file, 'utf8'));
-const required = ['externalMessageId', 'externalUserId', 'text', 'observedAt'];
+const required = [
+  'externalMessageId',
+  'externalUserId',
+  'externalGroupId',
+  'text',
+  'observedAt',
+  'transport',
+];
 const missing = required.filter((k) => !raw[k]);
 if (missing.length) {
   console.error(JSON.stringify({ error: 'receipt_incomplete', missing }));
   process.exit(2);
 }
+const expectedTransport =
+  channel === 'wecom' ? 'wecom_aibot_ws' : 'dingtalk_stream';
+if (raw.transport !== expectedTransport) {
+  console.error(
+    JSON.stringify({
+      error: 'live_transport_required',
+      expected: expectedTransport,
+    }),
+  );
+  process.exit(2);
+}
 const msgid = String(raw.externalMessageId);
-if (
-  msgid.includes('MSGID_FROM_CALLBACK') ||
-  msgid.includes('example') ||
-  msgid.includes('placeholder')
-) {
+if (/fixture|placeholder|example/i.test(msgid) || msgid.includes('MSGID_FROM_CALLBACK')) {
   console.error(
     JSON.stringify({
       error: 'placeholder_receipt_rejected',
@@ -68,6 +82,7 @@ if (
 const report = {
   id: `${channel}_group_at_live`,
   channel,
+  transport: expectedTransport,
   status: 'passed',
   recordedAt: new Date().toISOString(),
   externalMessageId: String(raw.externalMessageId),

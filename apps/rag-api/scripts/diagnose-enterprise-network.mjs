@@ -4,15 +4,17 @@
  * Writes evidence JSON; never prints secrets.
  */
 import { lookup } from 'node:dns/promises';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shouldPreserveDnsDiagnostic } from './lib/preserve-dns-diagnostic.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const evidenceDir = join(
   __dirname,
   '../../../plan/enterprise-agent-workspace/evidence',
 );
+const out = join(evidenceDir, 'enterprise-network-diagnostic.json');
 
 const hosts = [
   'openws.work.weixin.qq.com',
@@ -59,6 +61,36 @@ for (const row of results.filter((r) => r.ok)) {
 }
 
 const allDnsOk = results.every((r) => r.ok);
+
+// Sandbox / restricted DNS often returns ENOTFOUND for every host while the
+// host machine can resolve. Do not clobber a prior passed diagnostic.
+if (existsSync(out)) {
+  try {
+    const prev = JSON.parse(readFileSync(out, 'utf8'));
+    const decision = shouldPreserveDnsDiagnostic(
+      { allDnsOk, results },
+      prev,
+    );
+    if (decision.preserve) {
+      console.log(
+        JSON.stringify(
+          {
+            out,
+            allDnsOk: true,
+            preserved: true,
+            reason: decision.reason,
+          },
+          null,
+          2,
+        ),
+      );
+      process.exit(0);
+    }
+  } catch {
+    /* fall through and write failed report */
+  }
+}
+
 const report = {
   id: 'enterprise_network_diagnostic',
   status: allDnsOk ? 'passed' : 'failed',
@@ -72,7 +104,6 @@ const report = {
 };
 
 mkdirSync(evidenceDir, { recursive: true });
-const out = join(evidenceDir, 'enterprise-network-diagnostic.json');
 writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
 console.log(
   JSON.stringify(

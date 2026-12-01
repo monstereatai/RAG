@@ -3,9 +3,10 @@
  * Live DingTalk Stream gateway open smoke (ClientId + Secret).
  * Never prints secret values. Writes evidence JSON only.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadRagApiEnv } from './lib/load-rag-api-env.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ragApi = join(__dirname, '..');
@@ -14,18 +15,7 @@ const evidenceDir = join(
   '../../plan/enterprise-agent-workspace/evidence',
 );
 
-function loadEnv() {
-  const p = join(ragApi, '.env');
-  const out = {};
-  if (!existsSync(p)) return out;
-  for (const line of readFileSync(p, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
-  }
-  return out;
-}
-
-const env = loadEnv();
+const env = loadRagApiEnv(ragApi);
 const clientId = env.DINGTALK_CLIENT_ID || '';
 const clientSecret = env.DINGTALK_CLIENT_SECRET || '';
 const report = {
@@ -39,12 +29,32 @@ if (!clientId || !clientSecret) {
   report.status = 'blocked';
   report.blocker =
     'DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)';
+  report.remediation = [
+    '开放平台 → 企业内部应用/机器人 → 事件订阅选 Stream',
+    '复制 AppKey/AppSecret → apps/rag-api/.env 的 DINGTALK_CLIENT_ID/CLIENT_SECRET',
+    '订阅 topic /v1.0/im/bot/messages/get，并填 DINGTALK_TEST_CONVERSATION_ID',
+    '重跑 npm run smoke:dingtalk:stream → 再 npm run start:dev 常驻 Stream',
+  ];
+  report.docs = {
+    receive:
+      'https://open.dingtalk.com/document/dingstart/robot-receive-message',
+  };
   mkdirSync(evidenceDir, { recursive: true });
   writeFileSync(
     join(evidenceDir, 'dingtalk-stream-open-live-smoke.json'),
     `${JSON.stringify(report, null, 2)}\n`,
   );
-  console.log(JSON.stringify({ out: 'blocked', status: report.status }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        out: 'blocked',
+        status: report.status,
+        remediation: report.remediation,
+      },
+      null,
+      2,
+    ),
+  );
   process.exit(2);
 }
 

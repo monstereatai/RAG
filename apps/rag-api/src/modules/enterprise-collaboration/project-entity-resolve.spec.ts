@@ -1,6 +1,7 @@
 import {
   assertDraftTargetUnchanged,
   freezeOperationDraft,
+  parseEntityCandidatesJson,
   resolveProjectEntityCandidates,
 } from './project-entity-resolve';
 
@@ -52,5 +53,32 @@ describe('project-entity-resolve (E06)', () => {
         entityType: 'shop',
       }),
     ).toThrow(/frozen/);
+  });
+
+  it('parses IM_ENTITY_CANDIDATES_JSON and drops invalid rows', () => {
+    expect(parseEntityCandidatesJson('')).toEqual([]);
+    expect(parseEntityCandidatesJson('not-json')).toEqual([]);
+    expect(
+      parseEntityCandidatesJson(
+        JSON.stringify([
+          {
+            projectId: 'p1',
+            projectName: '华东店群',
+            entityType: 'shop',
+            entityId: 's-east',
+            entityName: '旗舰店',
+          },
+          { projectId: 'bad', entityType: 'nope' },
+        ]),
+      ),
+    ).toEqual([
+      {
+        projectId: 'p1',
+        projectName: '华东店群',
+        entityType: 'shop',
+        entityId: 's-east',
+        entityName: '旗舰店',
+      },
+    ]);
   });
 });

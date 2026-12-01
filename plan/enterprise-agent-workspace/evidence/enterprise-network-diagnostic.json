@@ -1,33 +1,42 @@
 {
   "id": "enterprise_network_diagnostic",
-  "startedAt": "2026-11-30T14:28:36.781Z",
-  "finishedAt": "2026-11-30T14:28:36.790Z",
+  "status": "passed",
+  "startedAt": "2026-12-01T01:06:53.113Z",
+  "finishedAt": "2026-12-01T01:06:53.730Z",
   "results": [
     {
       "hostname": "openws.work.weixin.qq.com",
-      "ok": false,
-      "code": "ENOTFOUND",
-      "message": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com"
+      "ok": true,
+      "address": "120.233.240.159",
+      "family": 4,
+      "httpReachable": true,
+      "httpStatus": 404
     },
     {
       "hostname": "oapi.dingtalk.com",
-      "ok": false,
-      "code": "ENOTFOUND",
-      "message": "getaddrinfo ENOTFOUND oapi.dingtalk.com"
+      "ok": true,
+      "address": "106.11.23.24",
+      "family": 4,
+      "httpReachable": true,
+      "httpStatus": 200
     },
     {
       "hostname": "api.dingtalk.com",
-      "ok": false,
-      "code": "ENOTFOUND",
-      "message": "getaddrinfo ENOTFOUND api.dingtalk.com"
+      "ok": true,
+      "address": "106.11.23.24",
+      "family": 4,
+      "httpReachable": true,
+      "httpStatus": 200
     },
     {
       "hostname": "wss-open-connection.dingtalk.com",
-      "ok": false,
-      "code": "ENOTFOUND",
-      "message": "getaddrinfo ENOTFOUND wss-open-connection.dingtalk.com"
+      "ok": true,
+      "address": "47.92.114.225",
+      "family": 4,
+      "httpReachable": true,
+      "httpStatus": 404
     }
   ],
-  "allDnsOk": false,
-  "next": "If allDnsOk, run: npm run live:enterprise-cases && npm run unlock:im-live -- --apply"
+  "allDnsOk": true,
+  "next": "Run live:enterprise-cases, record group-@ receipts, then unlock:im-live -- --apply"
 }

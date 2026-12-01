@@ -1,9 +1,15 @@
 {
   "id": "shop_sync_live_smoke",
-  "startedAt": "2026-11-30T14:26:14.549Z",
+  "startedAt": "2026-12-01T01:07:12.831Z",
   "connectorIdPresent": false,
   "secretRefPresent": false,
   "secretRefIsVault": false,
   "status": "blocked",
-  "blocker": "SHOP_CONNECTOR_ID and SHOP_SECRET_REF (secret://...) required; plaintext keys rejected"
+  "blocker": "SHOP_CONNECTOR_ID and SHOP_SECRET_REF (secret://...) required; plaintext keys rejected",
+  "remediation": [
+    "选定店铺平台与权限包（见 plan/.../h11-shop-auth-scopes.md）",
+    "将测试 session 存金库，.env 填 SHOP_CONNECTOR_ID + SHOP_SECRET_REF=secret://…",
+    "POST /api/v1/channels/shop-sync/sync?mode=live 后把脱敏 receipt 存 evidence/shop-sync-live-receipt.json",
+    "npm run unlock:im-live -- --apply 升 H11.01（需 receipt status=passed）"
+  ]
 }

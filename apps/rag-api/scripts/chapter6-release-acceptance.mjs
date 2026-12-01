@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadRagApiEnv } from './lib/load-rag-api-env.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ragApi = join(__dirname, '..');
@@ -44,18 +45,15 @@ function run(cwd, cmd, args, timeoutMs = 120_000) {
   };
 }
 
+const envMap = loadRagApiEnv(ragApi);
 function envPresent(key) {
-  const envPath = join(ragApi, '.env');
-  if (!existsSync(envPath)) return false;
-  const raw = readFileSync(envPath, 'utf8');
-  const m = raw.match(new RegExp(`^${key}=(.+)$`, 'm'));
-  return Boolean(m && m[1].trim());
+  return Boolean(envMap[key]);
 }
 
+// Stream Client alone is enough to attempt live; TEST_CONVERSATION_ID optional
+// (filled from dingtalk-group-at-live.json after true group @).
 const hasDingTalkBot =
-  envPresent('DINGTALK_CLIENT_ID') &&
-  envPresent('DINGTALK_CLIENT_SECRET') &&
-  envPresent('DINGTALK_TEST_CONVERSATION_ID');
+  envPresent('DINGTALK_CLIENT_ID') && envPresent('DINGTALK_CLIENT_SECRET');
 const hasWeComCallback =
   envPresent('WECOM_CORP_ID') &&
   envPresent('WECOM_SECRET') &&
@@ -79,10 +77,33 @@ function liveSmokePassed(fileName) {
   }
 }
 
-const wecomLiveOk = liveSmokePassed('wecom-aibot-subscribe-live-smoke.json');
+function liveGroupAtPassed(fileName, transport) {
+  const p = join(evidenceDir, fileName);
+  if (!existsSync(p)) return false;
+  try {
+    const body = JSON.parse(readFileSync(p, 'utf8'));
+    return body.status === 'passed' && body.transport === transport;
+  } catch {
+    return false;
+  }
+}
+
+const wecomSubscribeOk = liveSmokePassed(
+  'wecom-aibot-subscribe-live-smoke.json',
+);
+const wecomGroupAtOk = liveGroupAtPassed(
+  'wecom-group-at-live.json',
+  'wecom_aibot_ws',
+);
+const wecomLiveOk = wecomSubscribeOk && wecomGroupAtOk;
 const dingtalkStreamLiveOk = liveSmokePassed(
   'dingtalk-stream-open-live-smoke.json',
 );
+const dingtalkGroupAtOk = liveGroupAtPassed(
+  'dingtalk-group-at-live.json',
+  'dingtalk_stream',
+);
+const dingtalkLiveOk = dingtalkStreamLiveOk && dingtalkGroupAtOk;
 
 /** @type {Array<{id:string,title:string,kind:'run'|'blocked'|'im_live',blocker?:string,cwd?:string,cmd?:string,args?:string[],liveOk?:boolean}>} */
 const scenarios = [
@@ -214,16 +235,18 @@ const scenarios = [
   {
     id: 'dingtalk',
     title: '钉钉',
-    // Never pass on unit tests alone — require Stream live smoke evidence.
+    // Never pass on unit tests alone — require Stream live smoke + group-at.
     kind: 'im_live',
-    liveOk: dingtalkStreamLiveOk,
-    blocker: dingtalkStreamLiveOk
+    liveOk: dingtalkLiveOk,
+    blocker: dingtalkLiveOk
       ? undefined
-      : hasDingTalkBot
-        ? 'ClientId present; live Stream smoke not passed (npm run smoke:dingtalk:stream)'
-        : hasDingTalkOutbound
-          ? 'outbound webhook present; inbound ClientId/Secret missing — live @ group blocked'
-          : 'DingTalk bot credentials missing',
+      : dingtalkStreamLiveOk
+        ? 'stream smoke passed; need dingtalk-group-at-live.json (真群 @)'
+        : hasDingTalkBot
+          ? 'ClientId present; live Stream smoke not passed (npm run smoke:dingtalk:stream)'
+          : hasDingTalkOutbound
+            ? 'outbound webhook present; inbound ClientId/Secret missing — live @ group blocked'
+            : 'DingTalk bot credentials missing',
     cwd: ragApi,
     cmd: 'npx',
     args: [
@@ -239,16 +262,18 @@ const scenarios = [
   {
     id: 'wecom',
     title: '企业微信',
-    // Never pass on unit tests alone — require aibot subscribe live smoke evidence.
+    // Never pass on unit tests alone — require subscribe + group-at live evidence.
     kind: 'im_live',
     liveOk: wecomLiveOk,
     blocker: wecomLiveOk
       ? undefined
-      : hasWeComBot
-        ? hasWeComAibot
-          ? 'WECOM_BOT_* present; live aibot smoke not passed (npm run smoke:wecom:aibot)'
-          : 'callback creds present; live acceptance still needs smoke/group evidence'
-        : 'WeCom BotID/Secret or Token/AES callback credentials missing',
+      : wecomSubscribeOk
+        ? 'subscribe passed; need wecom-group-at-live.json (真群 @ + respondSent)'
+        : hasWeComBot
+          ? hasWeComAibot
+            ? 'WECOM_BOT_* present; live aibot smoke not passed (npm run smoke:wecom:aibot)'
+            : 'callback creds present; live acceptance still needs smoke/group evidence'
+          : 'WeCom BotID/Secret or Token/AES callback credentials missing',
     cwd: ragApi,
     cmd: 'npx',
     args: [
@@ -438,8 +463,12 @@ const report = {
     hasWeComAibot,
     hasWeComCallback,
     hasDingTalkOutbound,
+    wecomSubscribeOk,
+    wecomGroupAtOk,
     wecomLiveOk,
     dingtalkStreamLiveOk,
+    dingtalkGroupAtOk,
+    dingtalkLiveOk,
     ragApiHealth: 'not_probed_in_runner',
   },
   results,

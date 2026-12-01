@@ -4,8 +4,8 @@
   "ciWired": true,
   "ciPath": ".github/workflows/quality-gate.yml → enterprise:readiness → o10-security-regression-report.mjs",
   "note": "No workflow YAML change; O10 pack chained from package script already invoked by CI.",
-  "startedAt": "2026-11-30T13:04:21.465Z",
-  "finishedAt": "2026-11-30T13:04:37.877Z",
+  "startedAt": "2026-12-01T05:44:14.125Z",
+  "finishedAt": "2026-12-01T05:44:21.763Z",
   "exitCode": 0,
   "specs": [
     "src/modules/agent-core/resource-access.spec.ts",
@@ -21,5 +21,5 @@
     "src/modules/enterprise-collaboration/group-audience.spec.ts"
   ],
   "stdoutTail": "",
-  "stderrTail": "PASS src/modules/agent-core/effective-authorization.service.spec.ts\nPASS src/modules/agent-core/input-governance-router.spec.ts\nPASS src/modules/agent-core/side-effect-receipt.spec.ts\nPASS src/common/guards/tenant-quota.guard.spec.ts\nPASS src/modules/agent-core/structured-audit-event.spec.ts\nPASS src/modules/agent-tasks/delegation-scope.spec.ts\nPASS src/modules/agent-core/resource-idor.spec.ts\nPASS src/modules/enterprise-collaboration/group-audience.spec.ts\nPASS src/modules/agent-core/resource-access.spec.ts\nPASS src/modules/agent-core/principal.spec.ts\nPASS src/common/tenant/enqueue-quota.spec.ts\n\nTest Suites: 11 passed, 11 total\nTests:       27 passed, 27 total\nSnapshots:   0 total\nTime:        5.088 s\nRan all test suites matching /src\\/modules\\/agent-core\\/resource-access.spec.ts|src\\/modules\\/agent-core\\/resource-idor.spec.ts|src\\/modules\\/agent-core\\/effective-authorization.service.spec.ts|src\\/modules\\/agent-tasks\\/delegation-scope.spec.ts|src\\/modules\\/agent-core\\/principal.spec.ts|src\\/modules\\/agent-core\\/side-effect-receipt.spec.ts|src\\/modules\\/agent-core\\/structured-audit-event.spec.ts|src\\/modules\\/agent-core\\/input-governance-router.spec.ts|src\\/common\\/guards\\/tenant-quota.guard.spec.ts|src\\/common\\/tenant\\/enqueue-quota.spec.ts|src\\/modules\\/enterprise-collaboration\\/group-audience.spec.ts/i.\n"
+  "stderrTail": "PASS src/modules/agent-core/effective-authorization.service.spec.ts\nPASS src/modules/agent-core/input-governance-router.spec.ts\nPASS src/modules/agent-core/resource-access.spec.ts\nPASS src/modules/enterprise-collaboration/group-audience.spec.ts\nPASS src/common/guards/tenant-quota.guard.spec.ts\nPASS src/modules/agent-core/side-effect-receipt.spec.ts\nPASS src/modules/agent-core/resource-idor.spec.ts\nPASS src/common/tenant/enqueue-quota.spec.ts\nPASS src/modules/agent-core/structured-audit-event.spec.ts\nPASS src/modules/agent-core/principal.spec.ts\nPASS src/modules/agent-tasks/delegation-scope.spec.ts\n\nTest Suites: 11 passed, 11 total\nTests:       27 passed, 27 total\nSnapshots:   0 total\nTime:        5.408 s\nRan all test suites matching /src\\/modules\\/agent-core\\/resource-access.spec.ts|src\\/modules\\/agent-core\\/resource-idor.spec.ts|src\\/modules\\/agent-core\\/effective-authorization.service.spec.ts|src\\/modules\\/agent-tasks\\/delegation-scope.spec.ts|src\\/modules\\/agent-core\\/principal.spec.ts|src\\/modules\\/agent-core\\/side-effect-receipt.spec.ts|src\\/modules\\/agent-core\\/structured-audit-event.spec.ts|src\\/modules\\/agent-core\\/input-governance-router.spec.ts|src\\/common\\/guards\\/tenant-quota.guard.spec.ts|src\\/common\\/tenant\\/enqueue-quota.spec.ts|src\\/modules\\/enterprise-collaboration\\/group-audience.spec.ts/i.\n"
 }

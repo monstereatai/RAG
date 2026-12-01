@@ -3,6 +3,7 @@
  * Live Stream/HTTP webhook wiring remains credential-gated.
  */
 
+import { createHmac } from 'node:crypto';
 import type {
   NormalizedInboundMessage,
   NormalizedOutboundMessage,
@@ -13,7 +14,8 @@ export interface DingTalkInboundTextPayload {
   msgId: string;
   createAt: number | string;
   conversationId: string;
-  conversationType: '1' | '2' | string;
+  /** '1' = single chat, '2' = group chat (kept as string from live payloads). */
+  conversationType: string;
   conversationTitle?: string;
   senderId: string;
   senderNick?: string;
@@ -68,7 +70,11 @@ export function handleDingTalkInbound(input: {
 }): DingTalkInboundHandleResult {
   const { raw, tenantId, boundExternalUserIds } = input;
   if (isDingTalkRobotSelfMessage(raw)) {
-    return { ok: false, code: 'robot_self', reason: 'ignore robot self message' };
+    return {
+      ok: false,
+      code: 'robot_self',
+      reason: 'ignore robot self message',
+    };
   }
   try {
     const message = parseDingTalkInbound(raw, tenantId);
@@ -193,6 +199,27 @@ export function resolveDingTalkReplyPath(input: {
   return { path: 'session_webhook' };
 }
 
+/** Sign group-robot webhook URL (J06.03 async_notify fallback). */
+export function buildDingTalkSignedWebhookUrl(input: {
+  webhookUrl: string;
+  secret: string;
+  timestampMs?: number;
+}): string {
+  const timestamp = input.timestampMs ?? Date.now();
+  const sign = encodeURIComponent(
+    createHmac('sha256', input.secret)
+      .update(`${timestamp}\n${input.secret}`)
+      .digest('base64'),
+  );
+  const base = input.webhookUrl;
+  const sep = base.includes('?') ? '&' : '?';
+  // Official URL already has access_token=…; append timestamp+sign.
+  if (base.includes('timestamp=') || base.includes('sign=')) {
+    return base;
+  }
+  return `${base}${sep}timestamp=${timestamp}&sign=${sign}`;
+}
+
 /** Fixture mirroring official docs (sanitized IDs). */
 export const DINGTALK_OFFICIAL_TEXT_FIXTURE: DingTalkInboundTextPayload = {
   conversationId: 'cid-fixture-group-001',
@@ -209,7 +236,8 @@ export const DINGTALK_OFFICIAL_TEXT_FIXTURE: DingTalkInboundTextPayload = {
   senderId: '$:LWCP_v1:$sender-fixture',
   conversationTitle: '测试群',
   isInAtList: true,
-  sessionWebhook: 'https://oapi.dingtalk.com/robot/sendBySession?session=fixture',
+  sessionWebhook:
+    'https://oapi.dingtalk.com/robot/sendBySession?session=fixture',
   text: { content: '你好' },
   msgtype: 'text',
   robotCode: 'robot-fixture',

@@ -464,8 +464,7 @@ export const configuration = () => ({
     testChatId: process.env.WECOM_TEST_CHAT_ID ?? '',
     botId: process.env.WECOM_BOT_ID ?? '',
     botSecret: process.env.WECOM_BOT_SECRET ?? '',
-    botWsUrl:
-      process.env.WECOM_BOT_WS_URL ?? 'wss://openws.work.weixin.qq.com',
+    botWsUrl: process.env.WECOM_BOT_WS_URL ?? 'wss://openws.work.weixin.qq.com',
     // 长连接常驻：默认在有 Bot 凭证时启用；设 WECOM_AIBOT_AUTOSTART=0 关闭
     aibotAutostart: process.env.WECOM_AIBOT_AUTOSTART !== '0',
     inboundTenantId: process.env.WECOM_INBOUND_TENANT_ID ?? 'default',
@@ -477,6 +476,11 @@ export const configuration = () => ({
   shopSync: {
     connectorId: process.env.SHOP_CONNECTOR_ID ?? '',
     secretRef: process.env.SHOP_SECRET_REF ?? '',
+  },
+
+  // IM 群业务 intake 可选实体候选（JSON 数组；空则 clarify 请补项目/店铺）
+  im: {
+    entityCandidatesJson: process.env.IM_ENTITY_CANDIDATES_JSON ?? '',
   },
 
   // 知识图谱（Neo4j，可选）

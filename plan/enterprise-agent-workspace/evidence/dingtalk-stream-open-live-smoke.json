@@ -1,8 +1,17 @@
 {
   "id": "dingtalk_stream_open_live_smoke",
-  "startedAt": "2026-11-30T14:26:12.952Z",
+  "startedAt": "2026-12-01T01:07:12.313Z",
   "clientIdPresent": false,
   "clientSecretPresent": false,
   "status": "blocked",
-  "blocker": "DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)"
+  "blocker": "DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)",
+  "remediation": [
+    "开放平台 → 企业内部应用/机器人 → 事件订阅选 Stream",
+    "复制 AppKey/AppSecret → apps/rag-api/.env 的 DINGTALK_CLIENT_ID/CLIENT_SECRET",
+    "订阅 topic /v1.0/im/bot/messages/get，并填 DINGTALK_TEST_CONVERSATION_ID",
+    "重跑 npm run smoke:dingtalk:stream → 再 npm run start:dev 常驻 Stream"
+  ],
+  "docs": {
+    "receive": "https://open.dingtalk.com/document/dingstart/robot-receive-message"
+  }
 }

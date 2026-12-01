@@ -1,0 +1,16 @@
+{
+  "id": "wecom_group_at_live",
+  "channel": "wecom",
+  "status": "blocked",
+  "transport": "http_fixture",
+  "recordedAt": "2026-12-01T05:38:59.440Z",
+  "externalMessageId": "http-aibot-1",
+  "externalUserId": "u1",
+  "externalGroupId": "g1",
+  "textPresent": true,
+  "observedAt": "2026-12-01T05:38:59.440Z",
+  "respondSent": false,
+  "taskId": "im-task:wecom:http-aibot-1",
+  "runId": "im-run:http-aibot-1",
+  "notes": "HTTP fixture ingest is not live WebSocket evidence; respondSent=false"
+}

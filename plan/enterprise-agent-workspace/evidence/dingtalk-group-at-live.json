@@ -1,0 +1,16 @@
+{
+  "id": "dingtalk_group_at_live",
+  "channel": "dingtalk",
+  "status": "blocked",
+  "transport": "http_fixture",
+  "recordedAt": "2026-12-01T05:38:59.321Z",
+  "externalMessageId": "msg-fixture-001",
+  "externalUserId": "staff-001",
+  "externalGroupId": "cid-fixture-group-001",
+  "textPresent": true,
+  "observedAt": "2026-12-01T05:38:59.321Z",
+  "respondSent": false,
+  "taskId": "im-task:dingtalk:msg-fixture-001",
+  "runId": "im-run:msg-fixture-001",
+  "notes": "HTTP fixture ingest is not live Stream evidence; respondSent=false"
+}

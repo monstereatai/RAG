@@ -24,7 +24,18 @@ describe('IM inbound readiness (fail-closed)', () => {
       testConversationId: 'cid-test',
     });
     expect(result.ready).toBe(true);
+    expect(result.missing).toEqual([]);
     expect(result.session?.connected).toBe(true);
+  });
+
+  it('runtime-ready without testConversationId but keeps acceptance gap', () => {
+    const result = assessDingTalkInbound({
+      clientId: 'app',
+      clientSecret: 'sec',
+    });
+    expect(result.ready).toBe(true);
+    expect(result.mode).toBe('stream');
+    expect(result.missing).toEqual(['DINGTALK_TEST_CONVERSATION_ID']);
   });
 
   it('accepts WeCom intelligent-bot BotID+Secret', () => {

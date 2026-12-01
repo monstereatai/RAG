@@ -1,8 +1,11 @@
 {
   "id": "dingtalk_outbound_live_smoke",
-  "startedAt": "2026-11-30T14:27:34.084Z",
+  "startedAt": "2026-11-30T14:39:56.808Z",
   "inboundBotCredsPresent": false,
-  "finishedAt": "2026-11-30T14:27:34.117Z",
-  "status": "failed",
-  "error": "fetch failed"
+  "finishedAt": "2026-11-30T14:39:57.085Z",
+  "httpStatus": 200,
+  "errcode": 0,
+  "errmsg": "ok",
+  "status": "passed",
+  "webhookHost": "oapi.dingtalk.com"
 }

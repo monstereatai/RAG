@@ -55,6 +55,8 @@ function secretRefOrPlain(
 export function assessDingTalkInbound(
   config: DingTalkInboundConfig,
 ): ImInboundReadiness['dingtalk'] {
+  // Runtime Stream needs ClientId/Secret only; TEST_CONVERSATION_ID is
+  // acceptance/unlock evidence (see check-enterprise-blocker-readiness).
   const missing: string[] = [];
   if (!config.clientId) missing.push('DINGTALK_CLIENT_ID');
   const secretRef = secretRefOrPlain(
@@ -62,11 +64,12 @@ export function assessDingTalkInbound(
     config.clientSecretRef,
   );
   if (!secretRef) missing.push('DINGTALK_CLIENT_SECRET');
-  if (!config.testConversationId) missing.push('DINGTALK_TEST_CONVERSATION_ID');
   if (missing.length) {
     return {
       ready: false,
-      missing,
+      missing: config.testConversationId
+        ? missing
+        : [...missing, 'DINGTALK_TEST_CONVERSATION_ID'],
       mode: config.webhookUrl ? 'outbound_webhook_only' : undefined,
     };
   }
@@ -75,9 +78,14 @@ export function assessDingTalkInbound(
     clientSecretRef: secretRef,
   });
   const snap = session.connect();
+  const acceptanceGap = config.testConversationId
+    ? []
+    : ['DINGTALK_TEST_CONVERSATION_ID'];
   return {
     ready: snap.connected,
-    missing: snap.connected ? [] : ['dingtalk_connect_failed'],
+    missing: snap.connected
+      ? acceptanceGap
+      : ['dingtalk_connect_failed', ...acceptanceGap],
     mode: 'stream',
     session: snap,
   };

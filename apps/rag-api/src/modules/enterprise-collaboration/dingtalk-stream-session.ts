@@ -3,8 +3,15 @@
  * Topic: /v1.0/im/bot/messages/get. No third-party SDK; uses fetch + ws.
  */
 
-import WebSocket from 'ws';
+import WebSocket, { type RawData } from 'ws';
 import type { DingTalkInboundTextPayload } from './dingtalk-bot-adapter';
+
+/** ws delivers Buffer | ArrayBuffer | Buffer[]; frames are UTF-8 JSON strings. */
+function rawDataToText(data: RawData): string {
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
+  if (Buffer.isBuffer(data)) return data.toString('utf8');
+  return Buffer.from(data).toString('utf8');
+}
 
 export const DINGTALK_STREAM_GATEWAY =
   'https://api.dingtalk.com/v1.0/gateway/connections/open';
@@ -99,9 +106,7 @@ export async function openDingTalkStreamConnection(
       clientId: creds.clientId,
       clientSecret: creds.clientSecret,
       ua: options.ua ?? DINGTALK_STREAM_UA,
-      subscriptions: [
-        { type: 'CALLBACK', topic: DINGTALK_BOT_CALLBACK_TOPIC },
-      ],
+      subscriptions: [{ type: 'CALLBACK', topic: DINGTALK_BOT_CALLBACK_TOPIC }],
     }),
   });
   if (!res.ok) {
@@ -127,6 +132,8 @@ function wsUrlFromOpen(open: DingTalkStreamOpenResult): string {
 }
 
 const MAX_BACKOFF_MS = 60_000;
+/** After server disconnect topic, wait before reclaiming (smoke/Nest reload). */
+export const DINGTALK_STREAM_KICK_COOLDOWN_MS = 10_000;
 
 /**
  * Long-lived DingTalk Stream: open gateway → WS → CALLBACK ingest + ACK.
@@ -136,6 +143,7 @@ export class DingTalkStreamLiveSession {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  private kickCooldownMs = 0;
   private state: DingTalkStreamLiveState = {
     connected: false,
     attempts: 0,
@@ -147,6 +155,7 @@ export class DingTalkStreamLiveSession {
     private readonly options: {
       fetchImpl?: typeof fetch;
       maxBackoffMs?: number;
+      kickCooldownMs?: number;
     } = {},
   ) {}
 
@@ -191,7 +200,7 @@ export class DingTalkStreamLiveSession {
       });
 
       ws.on('message', (data) => {
-        void this.onFrame(String(data));
+        void this.onFrame(rawDataToText(data));
       });
 
       ws.on('error', (err) => {
@@ -210,7 +219,9 @@ export class DingTalkStreamLiveSession {
       });
     } catch (error) {
       const msg =
-        error instanceof Error ? error.message : 'dingtalk_stream_connect_failed';
+        error instanceof Error
+          ? error.message
+          : 'dingtalk_stream_connect_failed';
       this.state.lastError = msg;
       this.handlers.onError?.(msg);
       if (!this.stopped) this.scheduleReconnect();
@@ -232,7 +243,8 @@ export class DingTalkStreamLiveSession {
     if (frame.type === 'SYSTEM' && topic === 'ping') {
       let opaque: unknown = undefined;
       try {
-        opaque = JSON.parse(frame.data || '{}').opaque;
+        const parsed: unknown = JSON.parse(frame.data || '{}');
+        opaque = (parsed as { opaque?: unknown }).opaque;
       } catch {
         opaque = undefined;
       }
@@ -247,6 +259,8 @@ export class DingTalkStreamLiveSession {
 
     if (frame.type === 'SYSTEM' && topic === 'disconnect') {
       this.state.lastError = 'server_disconnect';
+      this.kickCooldownMs =
+        this.options.kickCooldownMs ?? DINGTALK_STREAM_KICK_COOLDOWN_MS;
       try {
         this.ws?.close();
       } catch {
@@ -294,10 +308,13 @@ export class DingTalkStreamLiveSession {
   private scheduleReconnect(): void {
     if (this.stopped || this.reconnectTimer) return;
     const max = this.options.maxBackoffMs ?? MAX_BACKOFF_MS;
-    const backoff = Math.min(
+    const exponential = Math.min(
       max,
       500 * 2 ** Math.min(Math.max(this.state.attempts - 1, 0), 6),
     );
+    const cooldown = this.kickCooldownMs;
+    this.kickCooldownMs = 0;
+    const backoff = Math.min(max, Math.max(exponential, cooldown));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connect();

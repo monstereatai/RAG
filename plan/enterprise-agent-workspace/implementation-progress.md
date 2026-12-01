@@ -168,18 +168,18 @@
 | --- | --- | --- | --- | --- | --- |
 | C05 | P1 | 工作群与渠道管理 | verified | 5/5 | [群管理复用](c05-group-admin.md) |
 | J04 | P1 | 钉钉接入调研与配置 | verified | 5/5 | [钉钉调研](j04-dingtalk-research.md) · 2026-11-30 |
-| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | Stream 运行时+本地 WS 契约已验 · J05.05 待 ClientId/真群 |
-| J06 | P1 | 钉钉回复与任务卡片 | blocked | 4/5 | sessionWebhook ack 已挂 · J06.05 待 ClientId live |
+| J05 | P1 | 钉钉消息接收 | blocked | 4/5 | Stream+HTTP 入站成功即写 group-at · J05.05 待 ClientId/真群 |
+| J06 | P1 | 钉钉回复与任务卡片 | blocked | 4/5 | sessionWebhook ack；respondSent 覆盖 receipt · J06.05 待 ClientId live |
 | J07 | P1 | 企业微信接入调研与配置 | verified | 5/5 | [企微调研](j07-wecom-research.md) · 2026-11-30 |
-| J08 | P1 | 企业微信消息接收 | blocked | 4/5 | aibot 长连接+本地 WS 契约已验 · J08.05 待本机 live |
-| J09 | P1 | 企业微信回复与任务卡片 | blocked | 4/5 | aibot_respond_msg ack 已挂 · J09.05 待本机 live |
+| J08 | P1 | 企业微信消息接收 | blocked | 4/5 | 当前 group-at receipt 来自 HTTP fixture；需 WebSocket 真群 @ |
+| J09 | P1 | 企业微信回复与任务卡片 | blocked | 4/5 | 当前 receipt `respondSent=false`；需真群业务闭环与回复 |
 | J10 | P1 | 单机器人多岗位路由 | verified | 5/5 | `channel-adapter-contract` 岗位别名 |
 | J12 | P1 | 群数据与消息同步 | verified | 5/5 | `channel-sync` · loop dedupe |
 | J13 | P1 | 外部审批交互 | verified | 5/5 | `channel-approval-callback` |
 | J14 | P1 | 消息投递可靠性 | verified | 5/5 | `channel-delivery-outbox` |
 | J15 | P1 | 附件与内容安全 | verified | 5/5 | `channel-attachment-security` SSRF |
 | J16 | P1 | 渠道管理与诊断 | verified | 5/5 | `channel-ops-diagnostics` |
-| J17 | P1 | 双平台真实端到端验收 | blocked | 1/5 | J17.04 失败模式契约已验 · live 闭环仍见 [j17-live-e2e-blocker.md](j17-live-e2e-blocker.md) |
+| J17 | P1 | 双平台真实端到端验收 | blocked | 1/5 | 仅 J17.04 契约故障场景已验；两平台业务闭环和 live 证据待补 |
 | L05 | P1 | 通知中心 | verified | 5/5 | `notification-center` |
 | L06 | P1 | 多渠道通知 | verified | 5/5 | `multi-channel-notify` |
 

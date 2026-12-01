@@ -1,37 +1,50 @@
 {
   "id": "unlock_enterprise_im_live",
-  "startedAt": "2026-11-30T14:18:59.883Z",
+  "evidenceValidity": "superseded",
+  "supersededAt": "2026-12-01",
+  "supersededReason": "本次 dry-run 的 WeCom group-at 判断发生在来源门禁修复前；http-aibot-1 是 HTTP fixture，不能作为 WebSocket 真群验收证据。以下 gates 仅保留历史运行记录，不代表当前验收状态。",
+  "startedAt": "2026-12-01T01:07:12.860Z",
   "apply": false,
+  "diagnoseExitCode": 0,
   "readinessExitCode": 0,
+  "networkAllDnsOk": true,
+  "gates": {
+    "wecomConnect": "passed",
+    "wecomGroupAt": "passed",
+    "wecomRespondSent": true,
+    "dingtalkConnect": "blocked",
+    "dingtalkGroupAt": "missing",
+    "dingtalkOutboundCard": "passed",
+    "shop": "blocked"
+  },
   "smokes": {
-    "wecom": {
+    "wecomSmoke": {
       "script": "smoke:wecom:aibot",
-      "exitCode": 1,
-      "ms": 296,
-      "stdoutTail": "\n> backend@0.0.1 smoke:wecom:aibot\n> node scripts/smoke-wecom-aibot-subscribe.mjs\n\n{\n  \"out\": \"/Users/monster/Documents/GitHub/code/RAG/plan/enterprise-agent-workspace/evidence/wecom-aibot-subscribe-live-smoke.json\",\n  \"status\": \"failed\",\n  \"durationMs\": 17\n}\n",
-      "stderrTail": "",
-      "evidence": {
-        "file": "wecom-aibot-subscribe-live-smoke.json",
-        "status": "failed",
-        "errmsg": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com"
-      }
+      "exitCode": 0,
+      "ms": 0,
+      "skipped": true,
+      "reason": "reuse_passed_evidence_keep_nest_session"
     },
-    "dingtalk": {
+    "dingtalkSmoke": {
       "script": "smoke:dingtalk:stream",
       "exitCode": 2,
-      "ms": 215,
-      "stdoutTail": "\n> backend@0.0.1 smoke:dingtalk:stream\n> node scripts/smoke-dingtalk-stream-open.mjs\n\n{\n  \"out\": \"blocked\",\n  \"status\": \"blocked\"\n}\n",
-      "stderrTail": "",
-      "evidence": {
-        "file": "dingtalk-stream-open-live-smoke.json",
-        "status": "blocked",
-        "blocker": "DINGTALK_CLIENT_ID / DINGTALK_CLIENT_SECRET missing (outbound webhook alone is not enough)"
-      }
+      "ms": 647
+    },
+    "shopSmoke": {
+      "script": "smoke:shop-sync",
+      "exitCode": 2,
+      "ms": 528
     }
   },
   "promotions": {
-    "wecom": [],
-    "dingtalk": []
+    "wecomReceive": [],
+    "wecomReply": [],
+    "dingtalkReceive": [],
+    "dingtalkReply": [],
+    "j17": [],
+    "o15": [],
+    "shop": [],
+    "skipped": []
   },
-  "note": "dry-run; re-run with --apply after live smokes pass"
+  "note": "dry-run; record group-at receipts then re-run with --apply"
 }

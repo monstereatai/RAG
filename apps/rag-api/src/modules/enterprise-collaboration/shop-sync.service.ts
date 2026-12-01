@@ -9,6 +9,7 @@ import {
   type ShopSyncMode,
   type ShopSyncSnapshot,
 } from './shop-sync-engine';
+import { writeShopSyncLiveReceipt } from './shop-live-receipt';
 
 @Injectable()
 export class ShopSyncService implements OnModuleInit {
@@ -40,11 +41,20 @@ export class ShopSyncService implements OnModuleInit {
   getStatus() {
     const connectorId = this.config.get<string>('shopSync.connectorId') ?? '';
     const secretRef = this.config.get<string>('shopSync.secretRef') ?? '';
+    const secretRefPresent = secretRef.startsWith('secret://');
+    const missing: string[] = [];
+    if (!connectorId) missing.push('SHOP_CONNECTOR_ID');
+    if (!secretRefPresent) missing.push('SHOP_SECRET_REF');
     return {
       bound: this.bound,
       connectorId: connectorId || null,
-      secretRefPresent: secretRef.startsWith('secret://'),
-      liveCredentialsPresent: secretRef.startsWith('secret://'),
+      secretRefPresent,
+      liveCredentialsPresent: secretRefPresent && Boolean(connectorId),
+      missing,
+      unlockHint:
+        missing.length === 0
+          ? 'run npm run smoke:shop-sync then unlock:im-live --apply'
+          : 'fill SHOP_CONNECTOR_ID + secret:// SHOP_SECRET_REF (see h11-shop-auth-scopes.md)',
     };
   }
 
@@ -91,7 +101,7 @@ export class ShopSyncService implements OnModuleInit {
       }
     }
     const mode = input.mode ?? 'live';
-    return this.engine.syncPage({
+    const snapshot = this.engine.syncPage({
       tenantId: input.tenantId,
       connectorId,
       mode,
@@ -101,5 +111,24 @@ export class ShopSyncService implements OnModuleInit {
       },
       liveCredentialsPresent: secretRef.startsWith('secret://'),
     });
+    // Only archive when live returned rows — empty pages must not fake H11.01.
+    if (
+      mode === 'live' &&
+      snapshot.records.length > 0 &&
+      !snapshot.errors.some((e) => e.code === 'live_credentials_missing')
+    ) {
+      const receipt = writeShopSyncLiveReceipt({
+        connectorId,
+        mode: 'live',
+        recordCount: snapshot.records.length,
+        syncedAt: snapshot.syncedAt,
+      });
+      if (receipt) {
+        this.logger.log(
+          `shop-sync live receipt archived records=${snapshot.records.length}`,
+        );
+      }
+    }
+    return snapshot;
   }
 }

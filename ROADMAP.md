@@ -9,6 +9,9 @@
 - 外部依赖或目标环境尚未验证时，标为待办或阻塞，不作生产就绪结论。
 
 ## 当前状态
+- **Docker Desktop Compose 分组统一（2026-12-01）**：将原 `docker` 分组改为 `rag`，并把 OpenSandbox 纳入同一 Compose 项目标识；原 15 个 RAG/Langfuse 容器和 1 个 OpenSandbox 容器现均带 `rag` 项目标签，旧 `docker` 项目无容器。所有既有数据卷名称保持不变并已核对挂载；原本停止的 Milvus 保持未启动。`docker compose ls -a`、Compose 配置检查和本次改动文件 `git diff --check` 通过。
+- **企业 IM 回执来源门禁（2026-12-01）**：审计发现公开 HTTP fixture 入站曾写入 `status=passed` 的 group-at receipt，来源不可证明真实企业消息。现在仅 WebSocket live 路径生成回执，验收门禁校验 transport；HTTP fixture receipt 已降为 blocked，J17/O15 不再从单条收发回执晋级。清单当前 1004 verified / 1 not_applicable / 10 blocked，父任务 196 verified / 7 blocked；第 6 章有效结果 16 passed / 2 blocked。RAG API build、11 suites / 57 tests 与 DNS helper 1/1 通过。完整 lint 有仓库级存量失败，当前完整结果记于 [验证记录](plan/enterprise-agent-workspace/verification.md#企业-im-回执来源门禁2026-12-01)。
+- **企业数字员工清单收口（2026-12-01，旧统计已被回执审计修正）**：原记录为 203 个父任务 / 1,015 个子任务中 verified 1,007、not_applicable 1、blocked 7；父任务 198 verified / 5 blocked。IM 入站 ack 后新增 `im-followup-access` 规划租户内 RAG/内部系统查询，`im-inbound-dispatch` 拼接 E10 群内录入（写库仍审批门禁）；此前记录的 80 suites / 299 tests 与第 6 章 17/1 属于来源门禁修正前的验证。见 [验证记录](plan/enterprise-agent-workspace/verification.md#im-入站-follow-up-与改动集-lint-收口2026-12-01) 和 [停止条件报告](plan/enterprise-agent-workspace/residual-stop-report.md)。
 - **密钥扫描测试样例（2026-11-30）**：替换会触发 GitHub Push Protection 的 Stripe 格式字面量，保留通用 API 密钥赋值检测覆盖。定向 Jest 1/1，本次待推送差异中的常见服务商密钥格式检查通过。
 - **管理工作台源码提交（2026-11-30）**：纳入 QA 对话草稿、任务与产物面板及工作区推送选项，同时将 `dsh-agent-ops` 的默认构建源码指向 RAG 内置桌面。Admin API 构建与定向测试 58/58、Admin Web 定向测试 109/109、TypeScript 与生产构建、`dsh-agent-ops` 构建通过。
 - **企业协作源码提交（2026-11-30）**：纳入 RAG API、员工 Web 和内置 Electron 源码，使用已有六张协作表的迁移。首次暂存桌面导入时，Git 状态输出超过构建进程默认缓冲区，已调整。RAG API TypeScript、定向 Jest 41/41、员工 Web 构建、桌面产物检查 8/8 和暂存区差异检查通过。
@@ -146,6 +149,8 @@
 - [ ] 确认数据分级、保留周期、脱敏、审计和内审口径。
 
 ## 阻塞与红线
+
+- 企业数字员工清单剩余 10 项 blocked（2026-12-01）：H11.01 店铺凭证；J05.05/J06.05 钉钉 Stream 与真群；J08.05/J09.05 企微真群回执和业务闭环；J17.01/.02/.03/.05 双平台准备、闭环与证据；O15.03 真实企业 E2E。接入单与解锁命令见 `plan/enterprise-agent-workspace/credential-intake.md`；HTTP fixture 不能作为 live receipt。blocked 不计入通过。
 
 - 截至 2026-10-30，本地统一 Docker Compose 项目 `docker` 运行 13 个容器，Langfuse 健康接口返回 200；QA Ops 页面 `localhost:8000` 返回 200。RAG PostgreSQL 宿主机映射为 5433、容器内保持 5432；2026-11-01 检查时宿主机 5432 无监听，5433 连接正常。RAG 三模式回放、外部索引故障演练、多索引对账和生产环境验收仍待完成。
 - 数据库 schema/迁移、`.env`/密钥、CI/CD 和生产发布按根目录 `CLAUDE.md` 的审批边界执行。

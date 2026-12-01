@@ -3,8 +3,14 @@ import type { AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
 import {
   buildAibotRespondStream,
+  buildAibotRespondTemplateCard,
+  buildAibotRespondUpdateCard,
+  buildAibotRespondWelcome,
+  buildAibotSendMsg,
+  isAibotEventCallback,
   isAibotMsgCallback,
   parseWeComAibotMsgCallback,
+  parseWeComAibotTemplateCardEvent,
   WeComAibotLiveSession,
 } from './wecom-aibot-session';
 
@@ -70,6 +76,83 @@ describe('wecom-aibot-session', () => {
     expect(parsed.body.msgtype).toBe('stream');
     expect(parsed.body.stream.finish).toBe(true);
     expect(parsed.body.stream.content).toBe('已接收，处理中');
+  });
+
+  it('builds template_card respond / update / welcome frames', () => {
+    const card = JSON.parse(
+      buildAibotRespondTemplateCard({
+        reqId: 'r-card',
+        templateCard: {
+          card_type: 'button_interaction',
+          main_title: { title: '确认', desc: '写入' },
+          button_list: [
+            { text: '同意', style: 1, key: 'approve' },
+            { text: '拒绝', style: 2, key: 'reject' },
+          ],
+          task_id: 'im-task:1',
+        },
+      }),
+    ) as { cmd: string; body: { msgtype: string } };
+    expect(card.cmd).toBe('aibot_respond_msg');
+    expect(card.body.msgtype).toBe('template_card');
+
+    const update = JSON.parse(
+      buildAibotRespondUpdateCard({
+        reqId: 'r-upd',
+        templateCard: { card_type: 'button_interaction', task_id: 't1' },
+      }),
+    ) as { cmd: string; body: { response_type: string } };
+    expect(update.cmd).toBe('aibot_respond_update_msg');
+    expect(update.body.response_type).toBe('update_template_card');
+
+    const welcome = JSON.parse(
+      buildAibotRespondWelcome({ reqId: 'r-w', content: '你好' }),
+    ) as { cmd: string; body: { msgtype: string } };
+    expect(welcome.cmd).toBe('aibot_respond_welcome_msg');
+    expect(welcome.body.msgtype).toBe('text');
+  });
+
+  it('builds aibot_send_msg for async markdown notify', () => {
+    const raw = JSON.parse(
+      buildAibotSendMsg({
+        chatid: 'chat-1',
+        chatType: 2,
+        msgtype: 'markdown',
+        markdown: { content: '长任务完成' },
+      }),
+    ) as {
+      cmd: string;
+      body: { chatid: string; chat_type: number; msgtype: string };
+    };
+    expect(raw.cmd).toBe('aibot_send_msg');
+    expect(raw.body.chatid).toBe('chat-1');
+    expect(raw.body.chat_type).toBe(2);
+    expect(raw.body.msgtype).toBe('markdown');
+  });
+
+  it('parses template_card_event and detects event frames', () => {
+    expect(
+      isAibotEventCallback({
+        cmd: 'aibot_event_callback',
+        body: { msgtype: 'event', event: { eventtype: 'enter_chat' } },
+      }),
+    ).toBe(true);
+    const ev = parseWeComAibotTemplateCardEvent({
+      reqId: 'req-e',
+      body: {
+        msgid: 'e1',
+        aibotid: 'bot',
+        from: { userid: 'u1' },
+        msgtype: 'event',
+        event: {
+          eventtype: 'template_card_event',
+          event_key: 'approve',
+          task_id: 'im-task:x',
+        },
+      },
+    });
+    expect(ev.eventKey).toBe('approve');
+    expect(ev.taskId).toBe('im-task:x');
   });
 
   it('live session subscribes and handles aibot_msg_callback over local WS', async () => {
@@ -145,6 +228,75 @@ describe('wecom-aibot-session', () => {
     expect(got.subscribed).toBe(true);
     expect(got.msgid).toBe('local-m1');
 
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  });
+
+  it('applies kick cooldown after disconnected_event before reclaiming slot', async () => {
+    const httpServer = createServer();
+    const wss = new WebSocketServer({ server: httpServer });
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, '127.0.0.1', resolve),
+    );
+    const { port } = httpServer.address() as AddressInfo;
+    let subscribeCount = 0;
+
+    wss.on('connection', (socket) => {
+      socket.on('message', (data) => {
+        const msg = JSON.parse(String(data)) as {
+          cmd?: string;
+          headers?: { req_id?: string };
+        };
+        if (msg.cmd !== 'aibot_subscribe') return;
+        subscribeCount += 1;
+        socket.send(
+          JSON.stringify({
+            headers: { req_id: msg.headers?.req_id },
+            errcode: 0,
+            errmsg: 'ok',
+          }),
+        );
+        if (subscribeCount === 1) {
+          socket.send(
+            JSON.stringify({
+              cmd: 'aibot_event_callback',
+              headers: { req_id: 'kick-1' },
+              body: {
+                msgtype: 'event',
+                event: { eventtype: 'disconnected_event' },
+              },
+            }),
+          );
+        }
+      });
+    });
+
+    const session = new WeComAibotLiveSession(
+      {
+        botId: 'bot-1',
+        secret: 'sec-1',
+        wsUrl: `ws://127.0.0.1:${port}`,
+      },
+      {},
+      {
+        pingIntervalMs: 60_000,
+        maxBackoffMs: 2_000,
+        kickCooldownMs: 600,
+      },
+    );
+    session.start();
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(subscribeCount).toBe(1);
+    expect(session.getState().lastError).toBe('server_disconnected_event');
+
+    // Base exponential floor is 500ms; kick cooldown 600ms → reclaim after ~600ms.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(subscribeCount).toBe(1);
+    await new Promise((r) => setTimeout(r, 550));
+    expect(subscribeCount).toBeGreaterThanOrEqual(2);
+
+    session.stop();
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   });

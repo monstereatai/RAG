@@ -45,6 +45,20 @@ export class ImInboundController {
     return { channel: 'dingtalk', mode: 'stream', result };
   }
 
+  /** Restart long-lived aibot WS (e.g. after another subscribe kicked it). */
+  @Post('wecom/aibot/restart')
+  @UseGuards(JwtAuthGuard)
+  wecomAibotRestart() {
+    const started = this.inbound.restartWeComAibotSession();
+    if (!started) {
+      throw new BadRequestException({
+        code: 'wecom_bot_creds_missing',
+        message: 'WECOM_BOT_ID / WECOM_BOT_SECRET required',
+      });
+    }
+    return { channel: 'wecom', mode: 'aibot_ws', action: 'restart', started };
+  }
+
   /** Manual WeCom aibot subscribe probe (uses WECOM_BOT_* from env). */
   @Post('wecom/aibot/probe')
   @UseGuards(JwtAuthGuard)
@@ -56,7 +70,19 @@ export class ImInboundController {
         message: 'WECOM_BOT_ID / WECOM_BOT_SECRET required',
       });
     }
-    return { channel: 'wecom', mode: 'aibot_ws', result };
+    return {
+      channel: 'wecom',
+      mode: 'aibot_ws',
+      result,
+      remediation:
+        !result.ok && result.errcode === 853000
+          ? [
+              '管理后台开启 API 长连接后重填 BotID/Secret',
+              'npm run smoke:wecom:aibot → errcode=0',
+              'npm run start:dev 后群内 @ 机器人',
+            ]
+          : undefined,
+    };
   }
 
   /**
@@ -115,15 +141,11 @@ export class ImInboundController {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const fallback = [body.senderStaffId || body.senderId].filter(
-      Boolean,
-    ) as string[];
+    const fallback = [body.senderStaffId || body.senderId].filter(Boolean);
     const ingested = this.inbound.ingestDingTalk({
       raw: body,
       tenantId,
-      boundExternalUserIds: boundFromHeader.length
-        ? boundFromHeader
-        : fallback,
+      boundExternalUserIds: boundFromHeader.length ? boundFromHeader : fallback,
     });
     return { channel: 'dingtalk', ...ingested };
   }

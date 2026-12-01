@@ -193,7 +193,8 @@ export class CollaborationGroupsController {
     };
   }
 
-  @Put(':id/members/:memberType(human|agent)/:memberId')
+  // path-to-regexp v8 + Swagger 不支持 :param(regex)；human|agent 由 zod 校验。
+  @Put(':id/members/:memberType/:memberId')
   async putTypedMember(
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,
@@ -202,7 +203,7 @@ export class CollaborationGroupsController {
     @Body() body: unknown,
   ) {
     const parsed = parse(updateGroupMember, {
-      ...((body && typeof body === 'object' ? body : {}) as object),
+      ...(body && typeof body === 'object' ? body : {}),
       memberType,
     });
     return this.groups.setGroupMember(
@@ -214,7 +215,7 @@ export class CollaborationGroupsController {
     );
   }
 
-  @Delete(':id/members/:memberType(human|agent)/:memberId')
+  @Delete(':id/members/:memberType/:memberId')
   async removeTypedMember(
     @CurrentUser() user: JwtPayload,
     @Param('id') id: string,

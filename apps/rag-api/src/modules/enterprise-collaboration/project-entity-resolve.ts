@@ -47,7 +47,8 @@ export function resolveProjectEntityCandidates(input: {
       .map((token) => token.trim())
       .filter((token) => token.length >= 2);
     list = list.filter((item) => {
-      const hay = `${item.projectName} ${item.entityName} ${item.entityId}`.toLowerCase();
+      const hay =
+        `${item.projectName} ${item.entityName} ${item.entityId}`.toLowerCase();
       if (hay.includes(q) || q.includes(item.entityName.toLowerCase())) {
         return true;
       }
@@ -77,6 +78,49 @@ export function resolveProjectEntityCandidates(input: {
     options: list,
     reason: 'ambiguous_project_or_entity',
   };
+}
+
+const ENTITY_TYPES = new Set(['shop', 'data_source', 'service']);
+
+/** Accept only string/number JSON scalars; anything else is treated as absent. */
+function readScalar(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number') return String(value);
+  return '';
+}
+
+/** Parse optional IM_ENTITY_CANDIDATES_JSON for live group business intake. */
+export function parseEntityCandidatesJson(
+  raw: string | undefined | null,
+): ProjectEntityCandidate[] {
+  const text = String(raw ?? '').trim();
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: ProjectEntityCandidate[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const entityType = readScalar(row.entityType);
+      if (!ENTITY_TYPES.has(entityType)) continue;
+      const projectId = readScalar(row.projectId).trim();
+      const projectName = readScalar(row.projectName).trim();
+      const entityId = readScalar(row.entityId).trim();
+      const entityName = readScalar(row.entityName).trim();
+      if (!projectId || !projectName || !entityId || !entityName) continue;
+      out.push({
+        projectId,
+        projectName,
+        entityType: entityType as ProjectEntityCandidate['entityType'],
+        entityId,
+        entityName,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 export function freezeOperationDraft(input: {

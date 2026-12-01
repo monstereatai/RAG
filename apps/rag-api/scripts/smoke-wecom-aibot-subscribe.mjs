@@ -4,10 +4,11 @@
  * Never prints secret values. Writes evidence JSON only.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { loadRagApiEnv } from './lib/load-rag-api-env.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ragApi = join(__dirname, '..');
@@ -16,18 +17,7 @@ const evidenceDir = join(
   '../../plan/enterprise-agent-workspace/evidence',
 );
 
-function loadEnv() {
-  const p = join(ragApi, '.env');
-  const out = {};
-  if (!existsSync(p)) return out;
-  for (const line of readFileSync(p, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
-  }
-  return out;
-}
-
-const env = loadEnv();
+const env = loadRagApiEnv(ragApi);
 const botId = env.WECOM_BOT_ID || '';
 const secret = env.WECOM_BOT_SECRET || '';
 const wsUrl = env.WECOM_BOT_WS_URL || 'wss://openws.work.weixin.qq.com';
@@ -35,8 +25,15 @@ const report = {
   id: 'wecom_aibot_subscribe_live_smoke',
   startedAt: new Date().toISOString(),
   botIdPresent: Boolean(botId),
+  botIdPrefix: botId ? botId.slice(0, 6) : undefined,
+  botIdLen: botId ? botId.length : 0,
   secretPresent: Boolean(secret),
+  secretLen: secret ? secret.length : 0,
   wsUrl,
+  docs: {
+    help: 'https://open.work.weixin.qq.com/help2/pc/cat?doc_id=21661',
+    developer: 'https://developer.work.weixin.qq.com/document/path/101463',
+  },
 };
 
 if (!botId || !secret) {
@@ -116,6 +113,15 @@ await new Promise((resolve) => {
   });
 });
 
+if (report.errcode === 853000) {
+  report.remediation = [
+    '管理后台 → 智能机器人 → API模式 → 选「长连接」（勿用接收消息URL）',
+    '重新复制 BotID + 长连接专用 Secret（不是 Token/EncodingAESKey）',
+    '覆盖 apps/rag-api/.env 的 WECOM_BOT_ID / WECOM_BOT_SECRET 后重跑本 smoke',
+    'errcode=0 后再 npm run start:dev，在群里 @ 机器人',
+  ];
+}
+
 mkdirSync(evidenceDir, { recursive: true });
 const out = join(evidenceDir, 'wecom-aibot-subscribe-live-smoke.json');
 writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
@@ -125,7 +131,9 @@ console.log(
       out,
       status: report.status,
       errcode: report.errcode,
+      errmsg: report.errmsg,
       durationMs: report.durationMs,
+      remediation: report.remediation,
     },
     null,
     2,

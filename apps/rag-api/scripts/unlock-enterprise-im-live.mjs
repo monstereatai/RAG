@@ -53,6 +53,7 @@ function readSmoke(fileName) {
     return {
       file: fileName,
       status: body.status ?? 'unknown',
+      transport: body.transport,
       errmsg: body.errmsg ?? body.error ?? body.blocker,
       respondSent: body.respondSent,
       allDnsOk: body.allDnsOk,
@@ -92,9 +93,46 @@ function promote(ids, evidenceNote) {
 
 const diagnose = runNpm('diagnose:enterprise-network');
 const readiness = runNpm('check:blocker-readiness');
-const wecomSmoke = runNpm('smoke:wecom:aibot');
-const dingtalkSmoke = runNpm('smoke:dingtalk:stream');
-const shopSmoke = runNpm('smoke:shop-sync');
+
+// WeCom: 官方单 bot 单连接。若已有 passed smoke，勿再跑 subscribe，
+// 否则会踢掉 Nest 常驻 aibot session（disconnected_event）。
+const wecomConnectExisting = readSmoke('wecom-aibot-subscribe-live-smoke.json');
+const wecomSmoke =
+  wecomConnectExisting.status === 'passed'
+    ? {
+        script: 'smoke:wecom:aibot',
+        exitCode: 0,
+        ms: 0,
+        skipped: true,
+        reason: 'reuse_passed_evidence_keep_nest_session',
+      }
+    : runNpm('smoke:wecom:aibot');
+
+const dingtalkConnectExisting = readSmoke(
+  'dingtalk-stream-open-live-smoke.json',
+);
+const dingtalkSmoke =
+  dingtalkConnectExisting.status === 'passed'
+    ? {
+        script: 'smoke:dingtalk:stream',
+        exitCode: 0,
+        ms: 0,
+        skipped: true,
+        reason: 'reuse_passed_evidence',
+      }
+    : runNpm('smoke:dingtalk:stream');
+
+const shopEvidenceExisting = readSmoke('shop-sync-live-smoke.json');
+const shopSmoke =
+  shopEvidenceExisting.status === 'passed'
+    ? {
+        script: 'smoke:shop-sync',
+        exitCode: 0,
+        ms: 0,
+        skipped: true,
+        reason: 'reuse_passed_evidence',
+      }
+    : runNpm('smoke:shop-sync');
 
 const network = readSmoke('enterprise-network-diagnostic.json');
 const wecomConnect = readSmoke('wecom-aibot-subscribe-live-smoke.json');
@@ -107,9 +145,13 @@ const dingtalkOutboundCard = readSmoke(
 const shopEvidence = readSmoke('shop-sync-live-smoke.json');
 
 const wecomReady =
-  wecomConnect.status === 'passed' && wecomGroupAt.status === 'passed';
+  wecomConnect.status === 'passed' &&
+  wecomGroupAt.status === 'passed' &&
+  wecomGroupAt.transport === 'wecom_aibot_ws';
 const dingtalkReady =
-  dingtalkConnect.status === 'passed' && dingtalkGroupAt.status === 'passed';
+  dingtalkConnect.status === 'passed' &&
+  dingtalkGroupAt.status === 'passed' &&
+  dingtalkGroupAt.transport === 'dingtalk_stream';
 const dingtalkReplyReady =
   dingtalkReady &&
   (dingtalkGroupAt.respondSent === true ||
@@ -121,6 +163,8 @@ const promotions = {
   wecomReply: [],
   dingtalkReceive: [],
   dingtalkReply: [],
+  j17: [],
+  o15: [],
   shop: [],
   skipped: [],
 };
@@ -138,10 +182,10 @@ if (apply) {
     });
   }
   if (wecomReplyReady && wecomGroupAt.respondSent === true) {
-    promotions.wecomReply = promote(
-      ['J09.05'],
-      `wecom group-at respondSent=true (${wecomGroupAt.file})`,
-    );
+    promotions.skipped.push({
+      ids: ['J09.05'],
+      reason: 'one reply receipt does not prove query/intake/approval/write/analysis/reply workflow',
+    });
   } else if (wecomReady) {
     promotions.skipped.push({
       ids: ['J09.05'],
@@ -167,11 +211,35 @@ if (apply) {
     );
   }
 
-  if (shopEvidence.status === 'passed') {
+  // A channel receipt proves only receive/reply. J17/O15 need full workflow evidence.
+  if (dingtalkReady) {
+    promotions.j17.push(
+      ...promote(
+        ['J17.01'],
+        `dingtalk stream+group-at live (${dingtalkConnect.file}, ${dingtalkGroupAt.file})`,
+      ),
+    );
+  }
+  promotions.skipped.push({
+    ids: ['J17.02', 'J17.03', 'J17.05', 'O15.03'],
+    reason: 'channel receipts do not prove the full business workflow; archive passed real enterprise cases first',
+  });
+
+  // H11.01: vault smoke alone is not enough — require desensitized live receipt.
+  const shopReceipt = readSmoke('shop-sync-live-receipt.json');
+  const shopCredsReady =
+    shopEvidence.status === 'passed' ||
+    shopEvidence.status === 'credentials_ready_awaiting_live_sync';
+  if (shopCredsReady && shopReceipt.status === 'passed') {
     promotions.shop = promote(
       ['H11.01'],
-      `live shop sync smoke passed (${shopEvidence.file})`,
+      `live shop sync receipt passed (${shopEvidence.file}, ${shopReceipt.file})`,
     );
+  } else {
+    promotions.skipped.push({
+      ids: ['H11.01'],
+      reason: `need shop vault smoke (${shopEvidence.status}) AND shop-sync-live-receipt.json passed (now=${shopReceipt.status})`,
+    });
   }
 }
 
@@ -198,14 +266,19 @@ const report = {
     : 'dry-run; record group-at receipts then re-run with --apply',
 };
 
-if (
-  apply &&
-  (promotions.wecomReceive.length ||
+const anyImPromoted = Boolean(
+  promotions.wecomReceive.length ||
     promotions.dingtalkReceive.length ||
     promotions.wecomReply.length ||
-    promotions.dingtalkReply.length)
-) {
-  runNpm('test:chapter6-im');
+    promotions.dingtalkReply.length ||
+    promotions.j17.length ||
+    promotions.o15.length,
+);
+const anyShopPromoted = Boolean(promotions.shop.length);
+if (apply && (anyImPromoted || anyShopPromoted)) {
+  if (anyImPromoted) {
+    runNpm('test:chapter6-im');
+  }
   runNpm('sync:enterprise-parents');
 }
 

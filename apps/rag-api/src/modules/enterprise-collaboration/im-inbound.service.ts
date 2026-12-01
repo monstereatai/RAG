@@ -8,10 +8,12 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
+import { ChatService } from '../chat/chat.service';
 import {
   applyChannelApprovalDecision,
   type ChannelApprovalAction,
@@ -19,6 +21,7 @@ import {
 import type { ApprovalRecord } from './approval-guard';
 import { WebhookReplayGuard } from './channel-webhook-security';
 import {
+  buildDingTalkSignedWebhookUrl,
   handleDingTalkInbound,
   type DingTalkInboundTextPayload,
 } from './dingtalk-bot-adapter';
@@ -39,8 +42,11 @@ import {
   DingTalkStreamLiveSession,
   openDingTalkStreamConnection,
 } from './dingtalk-stream-session';
+import { writeImGroupAtLiveReceipt } from './im-live-receipt';
+import { parseEntityCandidatesJson } from './project-entity-resolve';
 import {
   parseWeComAibotMsgCallback,
+  parseWeComAibotTemplateCardEvent,
   subscribeWeComAibotOnce,
   WeComAibotLiveSession,
   type WeComAibotSubscribeResult,
@@ -72,7 +78,62 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
   private dingtalkStreamSession: DingTalkStreamLiveSession | null = null;
   private dingtalkStreamOpen: { ok: boolean; error?: string } | null = null;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly chat?: ChatService,
+  ) {}
+
+  /**
+   * After first ack: fulfill planned RAG / ready system access for a follow-up reply.
+   * RAG uses ChatService (tenant-authorized KB); system_query uses planned preview.
+   */
+  async fulfillFollowUpAccess(
+    plan: ImInboundDispatchPlan | undefined,
+    actorUserId: string,
+  ): Promise<string | null> {
+    const followUp = plan?.followUpAccess;
+    if (!followUp) return null;
+    // system_query ready text is already stitched into the first ack.
+    if (followUp.kind !== 'rag_query' || followUp.status !== 'planned') {
+      return null;
+    }
+    if (!this.chat) {
+      this.logger.warn(
+        `IM follow-up RAG skipped (ChatService unavailable) taskId=${plan?.taskId ?? 'n/a'}`,
+      );
+      return null;
+    }
+    try {
+      const response = await this.chat.chat(
+        {
+          query: followUp.query,
+          mode: 'auto',
+          scope: {
+            projectId: followUp.projectId,
+            channel: plan?.channel,
+          },
+        },
+        actorUserId || 'im-inbound',
+      );
+      const answer = String(response.answer ?? '').trim();
+      if (!answer) return null;
+      return answer.length > 1800 ? `${answer.slice(0, 1800)}…` : answer;
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'rag_followup_failed';
+      this.logger.warn(
+        `IM follow-up RAG failed taskId=${plan?.taskId ?? 'n/a'} err=${msg}`,
+      );
+      return null;
+    }
+  }
+
+  /** Optional env JSON candidates for E10 group business intake. */
+  private entityCandidates() {
+    return parseEntityCandidatesJson(
+      this.config.get<string>('im.entityCandidatesJson'),
+    );
+  }
 
   onModuleInit(): void {
     this.refreshReadiness();
@@ -90,14 +151,12 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
         `wcMissing=${this.readiness.wecom.missing.join(',') || 'none'}`,
     );
     const rawWc = this.config.get<boolean | string>('wecom.aibotAutostart');
-    const wcAutostart =
-      rawWc !== false && rawWc !== '0' && rawWc !== 'false';
+    const wcAutostart = rawWc !== false && rawWc !== '0' && rawWc !== 'false';
     if (wcAutostart && this.readiness.wecom.mode === 'aibot_ws') {
       this.startWeComAibotSession();
     }
     const rawDt = this.config.get<boolean | string>('dingtalk.streamAutostart');
-    const dtAutostart =
-      rawDt !== false && rawDt !== '0' && rawDt !== 'false';
+    const dtAutostart = rawDt !== false && rawDt !== '0' && rawDt !== 'false';
     if (dtAutostart && this.readiness.dingtalk.ready) {
       this.startDingTalkStreamSession();
     }
@@ -165,6 +224,7 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
             raw,
             tenantId,
             boundExternalUserIds,
+            source: 'dingtalk_stream',
           });
           if (!ingested.result.ok) {
             this.logger.warn(
@@ -177,15 +237,84 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
             ingested.dispatch?.ack.kind === 'dingtalk_text'
               ? ingested.dispatch.ack.payload.text.content
               : '已接收，处理中';
-          const delivered = await this.deliverDingTalkSessionWebhook(
+          const textBody = {
+            msgtype: 'text',
+            text: { content: ackText },
+          } as Record<string, unknown>;
+          let delivered = await this.deliverDingTalkSessionWebhook(
             raw.sessionWebhook,
             raw.sessionWebhookExpiredTime,
-            { msgtype: 'text', text: { content: ackText } },
+            textBody,
           );
+          let via: 'session_webhook' | 'async_webhook' | 'failed' = delivered
+            ? 'session_webhook'
+            : 'failed';
+          if (!delivered) {
+            delivered = await this.deliverDingTalkOutboundWebhook(textBody);
+            if (delivered) via = 'async_webhook';
+          }
+          let cardSent = false;
+          if (ingested.dispatch?.approvalCard.kind === 'dingtalk_action_card') {
+            const cardBody = ingested.dispatch.approvalCard
+              .payload as unknown as Record<string, unknown>;
+            cardSent = await this.deliverDingTalkSessionWebhook(
+              raw.sessionWebhook,
+              raw.sessionWebhookExpiredTime,
+              cardBody,
+            );
+            if (!cardSent) {
+              cardSent = await this.deliverDingTalkOutboundWebhook(cardBody);
+            }
+          }
           this.logger.log(
             `DingTalk Stream dispatch taskId=${ingested.dispatch?.taskId ?? 'n/a'} ` +
-              `sessionWebhookSent=${delivered}`,
+              `replyVia=${via} approvalCardSent=${cardSent} ` +
+              `businessIntake=${ingested.dispatch?.businessIntake?.resolveStatus ?? 'n/a'} ` +
+              `followUp=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}:${ingested.dispatch?.followUpAccess?.status ?? 'n/a'}`,
           );
+          if (via !== 'failed') {
+            const followText = await this.fulfillFollowUpAccess(
+              ingested.dispatch,
+              sender || 'im-inbound',
+            );
+            if (followText) {
+              const followBody = {
+                msgtype: 'text',
+                text: { content: followText },
+              } as Record<string, unknown>;
+              const followSent =
+                (await this.deliverDingTalkSessionWebhook(
+                  raw.sessionWebhook,
+                  raw.sessionWebhookExpiredTime,
+                  followBody,
+                )) || (await this.deliverDingTalkOutboundWebhook(followBody));
+              this.logger.log(
+                `DingTalk follow-up access sent=${followSent} kind=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}`,
+              );
+            }
+          }
+          // Overwrite HTTP ingest archive with final respondSent (J06 gate).
+          if (
+            ingested.result.ok &&
+            String(raw.conversationType) === '2' &&
+            (raw.isInAtList === true || Boolean(raw.atUsers?.length))
+          ) {
+            const respondSent = via !== 'failed' || cardSent;
+            this.archiveGroupAtReceipt({
+              channel: 'dingtalk',
+              transport: 'dingtalk_stream',
+              externalMessageId: String(raw.msgId ?? ''),
+              externalUserId: String(raw.senderStaffId || raw.senderId || ''),
+              externalGroupId:
+                String(raw.conversationType) === '2'
+                  ? raw.conversationId
+                  : undefined,
+              respondSent,
+              taskId: ingested.dispatch?.taskId,
+              runId: ingested.dispatch?.runId,
+              notes: `auto_live replyVia=${via} respondSent=${respondSent}`,
+            });
+          }
         },
         onError: (err) => {
           this.dingtalkStreamOpen = { ok: false, error: err };
@@ -204,11 +333,11 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  /** Best-effort sessionWebhook reply (valid within expiry window). */
+  /** Best-effort sessionWebhook reply (text or actionCard; valid within expiry). */
   async deliverDingTalkSessionWebhook(
     sessionWebhook: string | undefined,
     expiredTime: number | undefined,
-    body: { msgtype: string; text: { content: string } },
+    body: Record<string, unknown>,
   ): Promise<boolean> {
     if (!sessionWebhook) return false;
     if (
@@ -225,6 +354,33 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
         body: JSON.stringify(body),
       });
       return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * J06.03 async_notify: signed group-robot webhook when sessionWebhook expired/missing.
+   * Reuses DINGTALK_WEBHOOK_URL + DINGTALK_SECRET (outbound already live-verified).
+   */
+  async deliverDingTalkOutboundWebhook(
+    body: Record<string, unknown>,
+  ): Promise<boolean> {
+    const webhookUrl = this.config.get<string>('dingtalk.webhookUrl') || '';
+    const secret = this.config.get<string>('dingtalk.secret') || '';
+    if (!webhookUrl || !secret) return false;
+    try {
+      const url = buildDingTalkSignedWebhookUrl({ webhookUrl, secret });
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) return false;
+      const json = (await res.json().catch(() => null)) as {
+        errcode?: number;
+      } | null;
+      return json?.errcode === 0 || json?.errcode === undefined;
     } catch {
       return false;
     }
@@ -272,6 +428,12 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
               `errcode=${result.errcode ?? 'n/a'} errmsg=${result.errmsg ?? ''} ` +
               `durationMs=${result.durationMs}`,
           );
+          if (!result.ok && result.errcode === 853000) {
+            this.logger.warn(
+              'WeCom 853000 invalid bot_id/secret — 管理后台开启 API 长连接后重填 ' +
+                'WECOM_BOT_ID/WECOM_BOT_SECRET（勿用 Token/AES），然后 npm run smoke:wecom:aibot',
+            );
+          }
         },
         onMessage: async ({ reqId, body }) => {
           const tenantId =
@@ -284,15 +446,12 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
             .filter(Boolean);
           const sender = body.from?.userid;
           const boundExternalUserIds =
-            configured.length > 0
-              ? configured
-              : sender
-                ? [sender]
-                : [];
+            configured.length > 0 ? configured : sender ? [sender] : [];
           const ingested = this.ingestWeComAibot({
             body,
             tenantId,
             boundExternalUserIds,
+            source: 'wecom_aibot_ws',
           });
           if (!ingested.result.ok) {
             this.logger.warn(
@@ -305,11 +464,146 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
             ingested.dispatch?.ack.kind === 'wecom_text'
               ? ingested.dispatch.ack.payload.text.content
               : '已接收，处理中';
-          const sent = this.aibotSession?.respondText(reqId, ackText) ?? false;
+          const replyPath = ingested.dispatch?.replyPath ?? 'passive';
+          let sent = false;
+          let cardSent = false;
+          if (replyPath === 'async_notify') {
+            // Long-task / passive window exceeded → aibot_send_msg
+            const chatid = body.chatid || body.from?.userid || '';
+            if (chatid) {
+              sent =
+                this.aibotSession?.sendMsg({
+                  chatid,
+                  chatType: body.chattype === 'group' ? 2 : 1,
+                  msgtype: 'markdown',
+                  markdown: { content: ackText },
+                }) ?? false;
+              if (
+                ingested.dispatch?.approvalCard.kind === 'wecom_template_card'
+              ) {
+                cardSent =
+                  this.aibotSession?.sendMsg({
+                    chatid,
+                    chatType: body.chattype === 'group' ? 2 : 1,
+                    msgtype: 'template_card',
+                    templateCard:
+                      ingested.dispatch.approvalCard.payload.template_card,
+                  }) ?? false;
+              }
+            }
+          } else {
+            sent = this.aibotSession?.respondText(reqId, ackText) ?? false;
+            if (
+              ingested.dispatch?.approvalCard.kind === 'wecom_template_card'
+            ) {
+              cardSent =
+                this.aibotSession?.respondTemplateCard(
+                  reqId,
+                  ingested.dispatch.approvalCard.payload.template_card,
+                ) ?? false;
+            }
+          }
           this.logger.log(
             `WeCom aibot dispatch taskId=${ingested.dispatch?.taskId ?? 'n/a'} ` +
-              `respondSent=${sent}`,
+              `replyPath=${replyPath} respondSent=${sent} approvalCardSent=${cardSent} ` +
+              `businessIntake=${ingested.dispatch?.businessIntake?.resolveStatus ?? 'n/a'} ` +
+              `followUp=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}:${ingested.dispatch?.followUpAccess?.status ?? 'n/a'}`,
           );
+          if (sent) {
+            const followText = await this.fulfillFollowUpAccess(
+              ingested.dispatch,
+              sender || 'im-inbound',
+            );
+            if (followText) {
+              const chatid = body.chatid || body.from?.userid || '';
+              const followSent = chatid
+                ? (this.aibotSession?.sendMsg({
+                    chatid,
+                    chatType: body.chattype === 'group' ? 2 : 1,
+                    msgtype: 'markdown',
+                    markdown: { content: followText },
+                  }) ?? false)
+                : false;
+              this.logger.log(
+                `WeCom follow-up access sent=${followSent} kind=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}`,
+              );
+            }
+          }
+          // Overwrite ingest archive with final respondSent after live reply attempt.
+          if (ingested.result.ok && body.chattype === 'group' && body.chatid) {
+            const message =
+              'message' in ingested.result ? ingested.result.message : null;
+            const respondSent = Boolean(sent || cardSent);
+            this.archiveGroupAtReceipt({
+              channel: 'wecom',
+              transport: 'wecom_aibot_ws',
+              externalMessageId: String(body.msgid ?? ''),
+              externalUserId: String(body.from?.userid ?? ''),
+              externalGroupId:
+                body.chattype === 'group' ? body.chatid : undefined,
+              respondSent,
+              taskId: ingested.dispatch?.taskId,
+              runId: ingested.dispatch?.runId,
+              notes: message
+                ? `auto_live replyPath=${replyPath} intake=${ingested.dispatch?.businessIntake?.resolveStatus ?? 'n/a'} respondSent=${respondSent}`
+                : `auto_live replyPath=${replyPath} respondSent=${respondSent}`,
+            });
+          }
+        },
+        onEvent: ({ reqId, eventType, body }) => {
+          if (eventType === 'enter_chat') {
+            const welcome =
+              this.config.get<string>('wecom.welcomeText') ||
+              '您好，我是数字员工。在群里 @我 即可发起查询/补录。';
+            const ok =
+              this.aibotSession?.respondWelcome(reqId, welcome) ?? false;
+            this.logger.log(`WeCom aibot enter_chat welcomeSent=${ok}`);
+            return;
+          }
+          if (eventType === 'template_card_event') {
+            try {
+              const ev = parseWeComAibotTemplateCardEvent({ reqId, body });
+              const decision =
+                ev.eventKey === 'approve' || ev.eventKey === '同意'
+                  ? 'approved'
+                  : ev.eventKey === 'reject' || ev.eventKey === '拒绝'
+                    ? 'rejected'
+                    : 'unknown';
+              const updated =
+                this.aibotSession?.respondUpdateCard(reqId, {
+                  card_type: 'button_interaction',
+                  main_title: {
+                    title: '补字段确认',
+                    desc:
+                      decision === 'approved'
+                        ? '已同意，等待写入执行'
+                        : decision === 'rejected'
+                          ? '已拒绝，未写入'
+                          : `已收到操作：${ev.eventKey}`,
+                  },
+                  button_list: [
+                    {
+                      text: decision === 'approved' ? '已同意' : '已处理',
+                      style: 1,
+                      key: ev.eventKey,
+                    },
+                  ],
+                  task_id: ev.taskId,
+                }) ?? false;
+              this.logger.log(
+                `WeCom aibot template_card_event taskId=${ev.taskId} ` +
+                  `key=${ev.eventKey} decision=${decision} cardUpdated=${updated}`,
+              );
+            } catch (error) {
+              const msg =
+                error instanceof Error ? error.message : 'template_card_failed';
+              this.logger.warn(`WeCom aibot template_card_event: ${msg}`);
+            }
+            return;
+          }
+          if (eventType === 'disconnected_event') {
+            this.logger.warn('WeCom aibot disconnected_event from peer');
+          }
         },
         onError: (err) => {
           this.logger.warn(`WeCom aibot session error: ${err}`);
@@ -318,12 +612,20 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
           if (this.bootstrap.wecom === 'aibot_subscribed') {
             this.bootstrap.wecom = 'credentials_ready_awaiting_live_io';
           }
-          this.logger.warn(`WeCom aibot disconnected: ${reason}`);
+          this.logger.warn(
+            `WeCom aibot disconnected: ${reason} (session will reconnect)`,
+          );
         },
       },
     );
     this.aibotSession.start();
     return true;
+  }
+
+  /** Owner/ops: force re-subscribe after another client kicked the socket. */
+  restartWeComAibotSession(): boolean {
+    this.logger.log('WeCom aibot session restart requested');
+    return this.startWeComAibotSession();
   }
 
   refreshReadiness(): ImInboundReadiness {
@@ -351,22 +653,32 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
   }
 
   getStatus() {
+    const wecomLive = this.wecomAibotLive
+      ? {
+          ok: this.wecomAibotLive.ok,
+          errcode: this.wecomAibotLive.errcode,
+          errmsg: this.wecomAibotLive.errmsg,
+          durationMs: this.wecomAibotLive.durationMs,
+        }
+      : null;
+    const wecomRemediation =
+      wecomLive && !wecomLive.ok && wecomLive.errcode === 853000
+        ? [
+            '管理后台 → 智能机器人 → API模式 → 长连接',
+            '重填 WECOM_BOT_ID / WECOM_BOT_SECRET（长连接专用 Secret，非 Token/AES）',
+            'npm run smoke:wecom:aibot 期望 errcode=0，再 start:dev 后群内 @',
+          ]
+        : undefined;
     return {
       readiness: this.refreshReadiness(),
       bootstrap: { ...this.bootstrap },
-      wecomAibotLive: this.wecomAibotLive
-        ? {
-            ok: this.wecomAibotLive.ok,
-            errcode: this.wecomAibotLive.errcode,
-            errmsg: this.wecomAibotLive.errmsg,
-            durationMs: this.wecomAibotLive.durationMs,
-          }
-        : null,
+      wecomAibotLive: wecomLive,
+      wecomRemediation,
       wecomAibotSession: this.aibotSession?.getState() ?? null,
       dingtalkStream: this.dingtalkStreamOpen,
       dingtalkStreamSession: this.dingtalkStreamSession?.getState() ?? null,
-      note:
-        'WeCom prefers WECOM_BOT_ID/SECRET long-connection; DingTalk @ needs CLIENT_ID Stream (webhook is outbound-only)',
+      entityCandidates: this.entityCandidates().length,
+      note: 'WeCom prefers WECOM_BOT_ID/SECRET long-connection; DingTalk @ needs CLIENT_ID Stream (webhook is outbound-only)',
     };
   }
 
@@ -392,6 +704,7 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
     raw: DingTalkInboundTextPayload;
     tenantId: string;
     boundExternalUserIds: string[];
+    source?: 'http' | 'dingtalk_stream';
   }): {
     result: ReturnType<typeof handleDingTalkInbound>;
     dispatch?: ImInboundDispatchPlan;
@@ -405,13 +718,31 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
       boundExternalUserIds: new Set(input.boundExternalUserIds),
     });
     if (!result.ok) return { result };
-    return {
-      result,
-      dispatch: planDingTalkDispatch({
-        message: result.message,
-        raw: input.raw,
-      }),
-    };
+    const dispatch = planDingTalkDispatch({
+      message: result.message,
+      raw: input.raw,
+      candidates: this.entityCandidates(),
+    });
+    if (
+      input.source === 'dingtalk_stream' &&
+      String(input.raw.conversationType) === '2' &&
+      (input.raw.isInAtList === true || Boolean(input.raw.atUsers?.length))
+    ) {
+      this.archiveGroupAtReceipt({
+        channel: 'dingtalk',
+        transport: 'dingtalk_stream',
+        externalMessageId: String(input.raw.msgId ?? ''),
+        externalUserId: String(
+          input.raw.senderStaffId || input.raw.senderId || '',
+        ),
+        externalGroupId: input.raw.conversationId,
+        respondSent: false,
+        taskId: dispatch.taskId,
+        runId: dispatch.runId,
+        notes: 'auto_dingtalk_stream_group_at respondSent=false',
+      });
+    }
+    return { result, dispatch };
   }
 
   ingestWeCom(input: {
@@ -438,6 +769,7 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
       dispatch: planWeComDispatch({
         message: result.message,
         raw: input.raw,
+        candidates: this.entityCandidates(),
       }),
     };
   }
@@ -458,6 +790,7 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
     };
     tenantId: string;
     boundExternalUserIds: string[];
+    source?: 'http' | 'wecom_aibot_ws';
   }): {
     result:
       | { ok: true; message: ReturnType<typeof parseWeComAibotMsgCallback> }
@@ -467,7 +800,9 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
     this.assertWeComReady();
     const msgid = input.body.msgid;
     if (!msgid) {
-      return { result: { ok: false, code: 'missing_msgid', reason: 'msgid required' } };
+      return {
+        result: { ok: false, code: 'missing_msgid', reason: 'msgid required' },
+      };
     }
     this.replay.assertOnce(`wecom-aibot:${msgid}`);
     this.bootstrap.wecom =
@@ -495,9 +830,31 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
         MsgId: msgid,
         AgentID: 0,
       };
+      const dispatch = planWeComDispatch({
+        message,
+        raw: synthetic,
+        candidates: this.entityCandidates(),
+      });
+      if (
+        input.source === 'wecom_aibot_ws' &&
+        input.body.chattype === 'group' &&
+        input.body.chatid
+      ) {
+        this.archiveGroupAtReceipt({
+          channel: 'wecom',
+          transport: 'wecom_aibot_ws',
+          externalMessageId: String(msgid),
+          externalUserId,
+          externalGroupId: input.body.chatid,
+          respondSent: false,
+          taskId: dispatch.taskId,
+          runId: dispatch.runId,
+          notes: 'auto_wecom_aibot_ws_group_at respondSent=false',
+        });
+      }
       return {
         result: { ok: true, message },
-        dispatch: planWeComDispatch({ message, raw: synthetic }),
+        dispatch,
       };
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'parse_failed';
@@ -510,6 +867,26 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
           reason,
         },
       };
+    }
+  }
+
+  /** Best-effort desensitized group-at archive; fixtures/placeholders no-op. */
+  private archiveGroupAtReceipt(input: {
+    channel: 'dingtalk' | 'wecom';
+    transport: 'wecom_aibot_ws' | 'dingtalk_stream';
+    externalMessageId: string;
+    externalUserId: string;
+    externalGroupId?: string;
+    respondSent: boolean;
+    taskId?: string;
+    runId?: string;
+    notes?: string;
+  }): void {
+    const receiptPath = writeImGroupAtLiveReceipt(input);
+    if (receiptPath) {
+      this.logger.log(
+        `${input.channel} group-at receipt written ${receiptPath}`,
+      );
     }
   }
 

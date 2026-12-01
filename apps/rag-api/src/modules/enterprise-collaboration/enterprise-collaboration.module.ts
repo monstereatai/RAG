@@ -13,6 +13,7 @@ import { OperationsRecoveryService } from './operations-recovery.service';
 import { OperationsIncidentsController } from './operations-incidents.controller';
 import { OperationsIncidentsService } from './operations-incidents.service';
 import { LlmModule } from '../../providers/llm/llm.module';
+import { ChatModule } from '../chat/chat.module';
 import { DomainEventsModule } from '../domain-events/domain-events.module';
 import { SkillsModule } from '../skills/skills.module';
 import { IamModule } from '../iam/iam.module';
@@ -43,6 +44,7 @@ import { ShopSyncService } from './shop-sync.service';
     ArtifactsModule,
     LlmModule,
     SkillsModule,
+    ChatModule,
   ],
   controllers: [
     AnalyticsSubscriptionsController,
@@ -84,4 +86,3 @@ import { ShopSyncService } from './shop-sync.service';
   ],
 })
 export class EnterpriseCollaborationModule {}
-

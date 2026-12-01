@@ -5,8 +5,8 @@
     "dingtalk",
     "wecom"
   ],
-  "startedAt": "2026-11-30T14:21:20.563Z",
-  "finishedAt": "2026-11-30T14:21:25.749Z",
+  "startedAt": "2026-11-30T15:19:53.929Z",
+  "finishedAt": "2026-11-30T15:19:59.992Z",
   "summary": {
     "passed": 0,
     "failed": 0,
@@ -20,7 +20,8 @@
     "hasDingTalkOutbound": true,
     "wecomLiveOk": false,
     "dingtalkStreamLiveOk": false,
-    "ragApiHealth": "not_probed_in_runner"
+    "ragApiHealth": "not_probed_in_runner",
+    "wecomGroupAtOk": false
   },
   "results": [
     {
@@ -29,18 +30,30 @@
       "status": "blocked",
       "blocker": "outbound webhook present; inbound ClientId/Secret missing — live @ group blocked",
       "fixtureExitCode": 0,
-      "fixtureMs": 3701,
+      "fixtureMs": 4235,
       "note": "fixture/unit contracts passed; live acceptance blocked"
     },
     {
       "id": "wecom",
       "title": "企业微信",
       "status": "blocked",
-      "blocker": "WECOM_BOT_* present; live aibot smoke not passed (npm run smoke:wecom:aibot)",
-      "fixtureExitCode": 0,
-      "fixtureMs": 1483,
-      "note": "fixture/unit contracts passed; live acceptance blocked"
+      "exitCode": 0,
+      "ms": 1825,
+      "note": "subscribe smoke passed; group-at receipt is an HTTP fixture without live WebSocket provenance",
+      "originalStatus": "passed"
     }
   ],
-  "rule": "blocked ≠ passed; unrun ≠ passed"
+  "rule": "blocked ≠ passed; unrun ≠ passed",
+  "originalSummary": {
+    "passed": 1,
+    "failed": 0,
+    "blocked": 1
+  },
+  "evidenceAudit": {
+    "auditedAt": "2026-12-01",
+    "scenario": "wecom",
+    "originalStatus": "passed",
+    "effectiveStatus": "blocked",
+    "reason": "wecom-group-at-live.json was generated from HTTP fixture input (http-aibot-1), with no WebSocket transport provenance and respondSent=false"
+  }
 }

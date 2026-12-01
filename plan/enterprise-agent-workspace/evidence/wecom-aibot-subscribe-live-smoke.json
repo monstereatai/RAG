@@ -1,10 +1,19 @@
 {
   "id": "wecom_aibot_subscribe_live_smoke",
-  "startedAt": "2026-11-30T14:27:34.318Z",
+  "startedAt": "2026-11-30T15:11:35.149Z",
   "botIdPresent": true,
+  "botIdPrefix": "aibGk1",
+  "botIdLen": 35,
   "secretPresent": true,
+  "secretLen": 43,
   "wsUrl": "wss://openws.work.weixin.qq.com",
-  "status": "failed",
-  "errmsg": "getaddrinfo ENOTFOUND openws.work.weixin.qq.com",
-  "durationMs": 12
+  "docs": {
+    "help": "https://open.work.weixin.qq.com/help2/pc/cat?doc_id=21661",
+    "developer": "https://developer.work.weixin.qq.com/document/path/101463"
+  },
+  "finishedAt": "2026-11-30T15:11:35.383Z",
+  "durationMs": 229,
+  "errcode": 0,
+  "errmsg": "ok",
+  "status": "passed"
 }

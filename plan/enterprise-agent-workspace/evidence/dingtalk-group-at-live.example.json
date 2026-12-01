@@ -1,0 +1,13 @@
+{
+  "channel": "dingtalk",
+  "transport": "dingtalk_stream",
+  "externalMessageId": "MSGID_FROM_STREAM_CALLBACK",
+  "externalUserId": "staffid_or_userid",
+  "externalGroupId": "optional_conversation_id",
+  "text": "desensitized @bot content",
+  "observedAt": "2026-11-30T00:00:00.000Z",
+  "respondSent": true,
+  "taskId": "optional_im-task:...",
+  "runId": "optional_im-run:...",
+  "notes": "optional free-form; keep desensitized"
+}

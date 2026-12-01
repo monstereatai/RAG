@@ -146,4 +146,54 @@ describe('dingtalk-stream-session', () => {
     await new Promise<void>((resolve) => wss.close(() => resolve()));
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   });
+
+  it('applies kick cooldown after SYSTEM disconnect before reclaiming', async () => {
+    const httpServer = createServer();
+    const wss = new WebSocketServer({ server: httpServer });
+    await new Promise<void>((resolve) =>
+      httpServer.listen(0, '127.0.0.1', resolve),
+    );
+    const { port } = httpServer.address() as AddressInfo;
+    const endpoint = `ws://127.0.0.1:${port}/connect`;
+    let openCount = 0;
+
+    wss.on('connection', (socket) => {
+      openCount += 1;
+      if (openCount === 1) {
+        socket.send(
+          JSON.stringify({
+            type: 'SYSTEM',
+            headers: { topic: 'disconnect', messageId: 'd1' },
+            data: '{}',
+          }),
+        );
+      }
+    });
+
+    const fetchImpl = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ endpoint, ticket: `t-${openCount + 1}` }),
+      text: async () => '',
+    })) as unknown as typeof fetch;
+
+    const session = new DingTalkStreamLiveSession(
+      { clientId: 'cid', clientSecret: 'sec' },
+      {},
+      { fetchImpl, maxBackoffMs: 2_000, kickCooldownMs: 600 },
+    );
+    session.start();
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(openCount).toBe(1);
+    expect(session.getState().lastError).toBe('server_disconnect');
+
+    await new Promise((r) => setTimeout(r, 200));
+    expect(openCount).toBe(1);
+    await new Promise((r) => setTimeout(r, 550));
+    expect(openCount).toBeGreaterThanOrEqual(2);
+
+    session.stop();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  });
 });

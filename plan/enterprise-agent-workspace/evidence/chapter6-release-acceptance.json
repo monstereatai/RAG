@@ -1,17 +1,26 @@
 {
   "chapter": 6,
   "title": "全量发布验收场景",
-  "startedAt": "2026-11-30T12:30:45.663Z",
-  "finishedAt": "2026-11-30T12:31:10.015Z",
+  "only": null,
+  "startedAt": "2026-11-30T16:21:06.481Z",
+  "finishedAt": "2026-11-30T16:22:55.866Z",
   "summary": {
-    "passed": 15,
+    "passed": 16,
     "failed": 0,
-    "blocked": 3
+    "blocked": 2
   },
   "env": {
     "hasDingTalkBot": false,
-    "hasWeComBot": false,
+    "hasWeComBot": true,
+    "hasWeComAibot": true,
+    "hasWeComCallback": false,
     "hasDingTalkOutbound": true,
+    "wecomSubscribeOk": true,
+    "wecomGroupAtOk": false,
+    "wecomLiveOk": false,
+    "dingtalkStreamLiveOk": false,
+    "dingtalkGroupAtOk": false,
+    "dingtalkLiveOk": false,
     "ragApiHealth": "not_probed_in_runner"
   },
   "results": [
@@ -20,17 +29,17 @@
       "title": "普通问答",
       "status": "passed",
       "exitCode": 0,
-      "ms": 3149,
+      "ms": 24042,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/chat/conversation-prefs.service.spec.ts\nPASS src/modules/agent-core/input-governance-router.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       6 passed, 6 total\nSnapshots:   0 total\nTime:        2.243 s, estimated 3 s\nRan all test suites matching /src\\/modules\\/agent-core\\/input-governance-router.spec.ts|src\\/modules\\/chat\\/conversation-prefs.service.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/chat/conversation-prefs.service.spec.ts (16.068 s)\nPASS src/modules/agent-core/input-governance-router.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       6 passed, 6 total\nSnapshots:   0 total\nTime:        19.366 s, estimated 40 s\nRan all test suites matching /src\\/modules\\/agent-core\\/input-governance-router.spec.ts|src\\/modules\\/chat\\/conversation-prefs.service.spec.ts/i.\n"
     },
     {
       "id": "workbench_layout",
       "title": "工作台布局",
       "status": "passed",
       "exitCode": 0,
-      "ms": 3000,
-      "stdoutTail": "\n RUN  v0.34.6 /Users/monster/Documents/GitHub/code/RAG/apps/admin-web\n\n ✓ src/pages/qa-ops/workbench/workbench-state.spec.tsx  (3 tests) 33ms\n ✓ src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx  (15 tests) 207ms\n\n Test Files  2 passed (2)\n      Tests  18 passed (18)\n   Start at  20:30:49\n   Duration  2.40s (transform 276ms, setup 182ms, collect 3.13s, tests 240ms, environment 511ms, prepare 155ms)\n\n",
+      "ms": 10727,
+      "stdoutTail": "\n RUN  v0.34.6 /Users/monster/Documents/GitHub/code/RAG/apps/admin-web\n\n ✓ src/pages/qa-ops/workbench/workbench-state.spec.tsx  (3 tests) 97ms\n ✓ src/pages/qa-ops/workbench/use-workbench-layout.spec.tsx  (15 tests) 2000ms\n\n Test Files  2 passed (2)\n      Tests  18 passed (18)\n   Start at  00:21:32\n   Duration  8.68s (transform 924ms, setup 330ms, collect 10.78s, tests 2.10s, environment 934ms, prepare 319ms)\n\n",
       "stderrTail": "\u001b[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.\u001b[39m\n"
     },
     {
@@ -38,8 +47,8 @@
       "title": "文件与任务",
       "status": "passed",
       "exitCode": 0,
-      "ms": 2542,
-      "stdoutTail": "\n RUN  v0.34.6 /Users/monster/Documents/GitHub/code/RAG/apps/admin-web\n\n ✓ src/pages/qa-ops/workbench/workbench-tasks.spec.ts  (19 tests) 381ms\n ✓ src/pages/qa-ops/workbench/task-progress-panel.spec.tsx  (6 tests) 250ms\n ✓ src/pages/qa-ops/workbench/artifact-preview.spec.tsx  (13 tests) 100ms\n\n Test Files  3 passed (3)\n      Tests  38 passed (38)\n   Start at  20:30:52\n   Duration  2.02s (transform 596ms, setup 169ms, collect 2.74s, tests 731ms, environment 567ms, prepare 185ms)\n\n",
+      "ms": 15863,
+      "stdoutTail": "\n RUN  v0.34.6 /Users/monster/Documents/GitHub/code/RAG/apps/admin-web\n\n ✓ src/pages/qa-ops/workbench/workbench-tasks.spec.ts  (19 tests) 519ms\n ✓ src/pages/qa-ops/workbench/task-progress-panel.spec.tsx  (6 tests) 914ms\n ✓ src/pages/qa-ops/workbench/artifact-preview.spec.tsx  (13 tests) 293ms\n\n Test Files  3 passed (3)\n      Tests  38 passed (38)\n   Start at  00:21:44\n   Duration  12.11s (transform 3.61s, setup 2.04s, collect 9.92s, tests 1.73s, environment 4.74s, prepare 3.00s)\n\n",
       "stderrTail": "\u001b[33mThe CJS build of Vite's Node API is deprecated. See https://vite.dev/guide/troubleshooting.html#vite-cjs-node-api-deprecated for more details.\u001b[39m\n"
     },
     {
@@ -47,54 +56,54 @@
       "title": "数字员工",
       "status": "passed",
       "exitCode": 0,
-      "ms": 1726,
+      "ms": 6848,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/agent-core/effective-authorization.service.spec.ts\nPASS src/modules/agent-core/principal.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        1.097 s, estimated 2 s\nRan all test suites matching /src\\/modules\\/agent-core\\/effective-authorization.service.spec.ts|src\\/modules\\/agent-core\\/principal.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/agent-core/effective-authorization.service.spec.ts\nPASS src/modules/agent-core/principal.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        5.203 s\nRan all test suites matching /src\\/modules\\/agent-core\\/effective-authorization.service.spec.ts|src\\/modules\\/agent-core\\/principal.spec.ts/i.\n"
     },
     {
       "id": "enterprise_group",
       "title": "一个总群",
       "status": "passed",
       "exitCode": 0,
-      "ms": 883,
+      "ms": 2432,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/channel-adapter-contract.spec.ts\nPASS src/modules/enterprise-collaboration/group-audience.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        0.323 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/group-audience.spec.ts|src\\/modules\\/enterprise-collaboration\\/channel-adapter-contract.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/channel-adapter-contract.spec.ts\nPASS src/modules/enterprise-collaboration/group-audience.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        0.792 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/group-audience.spec.ts|src\\/modules\\/enterprise-collaboration\\/channel-adapter-contract.spec.ts/i.\n"
     },
     {
       "id": "commerce",
       "title": "电商录入与分析",
       "status": "passed",
       "exitCode": 0,
-      "ms": 848,
+      "ms": 2607,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/commerce-ops-skills.spec.ts\nPASS src/modules/enterprise-collaboration/shop-sync-engine.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       6 passed, 6 total\nSnapshots:   0 total\nTime:        0.283 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/commerce-ops-skills.spec.ts|src\\/modules\\/enterprise-collaboration\\/shop-sync-engine.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/shop-sync-engine.spec.ts\nPASS src/modules/enterprise-collaboration/commerce-ops-skills.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       6 passed, 6 total\nSnapshots:   0 total\nTime:        1.005 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/commerce-ops-skills.spec.ts|src\\/modules\\/enterprise-collaboration\\/shop-sync-engine.spec.ts/i.\n"
     },
     {
       "id": "analytics",
       "title": "数据分析",
       "status": "passed",
       "exitCode": 0,
-      "ms": 749,
+      "ms": 4484,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\n  Batch5 L01–L04 / M02–M05 / M08 contracts\n    ✓ L01 validates timezone schedules and dedupes triggers (21 ms)\n    ✓ L02 verifies signatures, dedupes, cooldown and concurrency (1 ms)\n    ✓ L03 builds suggestions and gates controlled writes (1 ms)\n    ✓ L04/M04 builds versioned reports with missing metrics (1 ms)\n    ✓ M02/M03 layers, share gate, and governance mutations (2 ms)\n    ✓ M05 publishes skills with dependency and pins run versions (1 ms)\n    ✓ M08 federates and ACL-filters search hits (1 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       7 passed, 7 total\nSnapshots:   0 total\nTime:        0.278 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\n  Batch5 L01–L04 / M02–M05 / M08 contracts\n    ✓ L01 validates timezone schedules and dedupes triggers (68 ms)\n    ✓ L02 verifies signatures, dedupes, cooldown and concurrency (4 ms)\n    ✓ L03 builds suggestions and gates controlled writes (5 ms)\n    ✓ L04/M04 builds versioned reports with missing metrics (3 ms)\n    ✓ M02/M03 layers, share gate, and governance mutations (6 ms)\n    ✓ M05 publishes skills with dependency and pins run versions (3 ms)\n    ✓ M08 federates and ACL-filters search hits (3 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       7 passed, 7 total\nSnapshots:   0 total\nTime:        0.894 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts/i.\n"
     },
     {
       "id": "rd_project",
       "title": "产研项目",
       "status": "passed",
       "exitCode": 0,
-      "ms": 859,
+      "ms": 2421,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/workflow/workspace-command-log.spec.ts\nPASS src/modules/agent-core/checkpoint-recovery.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       3 passed, 3 total\nSnapshots:   0 total\nTime:        0.28 s, estimated 2 s\nRan all test suites matching /src\\/modules\\/agent-core\\/checkpoint-recovery.spec.ts|src\\/modules\\/workflow\\/workspace-command-log.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/agent-core/checkpoint-recovery.spec.ts\nPASS src/modules/workflow/workspace-command-log.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       3 passed, 3 total\nSnapshots:   0 total\nTime:        0.635 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/agent-core\\/checkpoint-recovery.spec.ts|src\\/modules\\/workflow\\/workspace-command-log.spec.ts/i.\n"
     },
     {
       "id": "ops",
       "title": "智能运维",
       "status": "passed",
       "exitCode": 0,
-      "ms": 754,
+      "ms": 1805,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/batch6-contracts.spec.ts\n  Batch6 A06/B19/N02–N08/O11–O17 contracts\n    ✓ A06 denies employee governance routes and rewrites legacy links (2 ms)\n    ✓ B19 restores focus layout and isolates tab scopes (1 ms)\n    ✓ N02–N08 enforce IPC, grants, exec, git, offline and deeplink rules (8 ms)\n    ✓ O11/O12 dataset gates and deterministic scores beat judge (2 ms)\n    ✓ O13–O17 cover ops board, perf, e2e, retention, release gate (2 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\nSnapshots:   0 total\nTime:        0.273 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch6-contracts.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/batch6-contracts.spec.ts\n  Batch6 A06/B19/N02–N08/O11–O17 contracts\n    ✓ A06 denies employee governance routes and rewrites legacy links (5 ms)\n    ✓ B19 restores focus layout and isolates tab scopes (1 ms)\n    ✓ N02–N08 enforce IPC, grants, exec, git, offline and deeplink rules (24 ms)\n    ✓ O11/O12 dataset gates and deterministic scores beat judge (2 ms)\n    ✓ O13–O17 cover ops board, perf, e2e, retention, release gate (6 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\nSnapshots:   0 total\nTime:        0.677 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch6-contracts.spec.ts/i.\n"
     },
     {
       "id": "dingtalk",
@@ -102,34 +111,34 @@
       "status": "blocked",
       "blocker": "outbound webhook present; inbound ClientId/Secret missing — live @ group blocked",
       "fixtureExitCode": 0,
-      "fixtureMs": 917,
+      "fixtureMs": 4408,
       "note": "fixture/unit contracts passed; live acceptance blocked"
     },
     {
       "id": "wecom",
       "title": "企业微信",
       "status": "blocked",
-      "blocker": "WeCom Token/AESKey or Corp credentials missing",
-      "fixtureExitCode": 0,
-      "fixtureMs": 976,
-      "note": "fixture/unit contracts passed; live acceptance blocked"
+      "exitCode": 0,
+      "ms": 2845,
+      "note": "subscribe smoke passed; group-at receipt is an HTTP fixture without live WebSocket provenance",
+      "originalStatus": "passed"
     },
     {
       "id": "cross_channel",
       "title": "跨渠道",
       "status": "passed",
       "exitCode": 0,
-      "ms": 1096,
+      "ms": 2030,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/channel-batch4-contracts.spec.ts\nPASS src/modules/enterprise-collaboration/channel-webhook-security.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       8 passed, 8 total\nSnapshots:   0 total\nTime:        0.408 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/channel-batch4-contracts.spec.ts|src\\/modules\\/enterprise-collaboration\\/channel-webhook-security.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/channel-batch4-contracts.spec.ts\nPASS src/modules/enterprise-collaboration/channel-webhook-security.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       8 passed, 8 total\nSnapshots:   0 total\nTime:        0.536 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/channel-batch4-contracts.spec.ts|src\\/modules\\/enterprise-collaboration\\/channel-webhook-security.spec.ts/i.\n"
     },
     {
       "id": "security",
       "title": "安全",
       "status": "passed",
       "exitCode": 0,
-      "ms": 2592,
-      "stdoutTail": "\n> backend@0.0.1 test:o10-security\n> node scripts/o10-security-regression-report.mjs\n\n{\n  \"reportPath\": \"/Users/monster/Documents/GitHub/code/RAG/plan/enterprise-agent-workspace/evidence/o10-security-regression-report.json\",\n  \"exitCode\": 0,\n  \"ciWired\": false\n}\n",
+      "ms": 4402,
+      "stdoutTail": "\n> backend@0.0.1 test:o10-security\n> node scripts/o10-security-regression-report.mjs\n\n{\n  \"reportPath\": \"/Users/monster/Documents/GitHub/code/RAG/plan/enterprise-agent-workspace/evidence/o10-security-regression-report.json\",\n  \"exitCode\": 0,\n  \"ciWired\": true,\n  \"ciPath\": \".github/workflows/quality-gate.yml → enterprise:readiness → o10-security-regression-report.mjs\"\n}\n",
       "stderrTail": ""
     },
     {
@@ -137,43 +146,58 @@
       "title": "长任务",
       "status": "passed",
       "exitCode": 0,
-      "ms": 1076,
+      "ms": 4766,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/agent-core/side-effect-receipt.spec.ts\nPASS src/modules/agent-core/checkpoint-recovery.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        0.367 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/agent-core\\/checkpoint-recovery.spec.ts|src\\/modules\\/agent-core\\/side-effect-receipt.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/agent-core/checkpoint-recovery.spec.ts\nPASS src/modules/agent-core/side-effect-receipt.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       4 passed, 4 total\nSnapshots:   0 total\nTime:        1.08 s\nRan all test suites matching /src\\/modules\\/agent-core\\/checkpoint-recovery.spec.ts|src\\/modules\\/agent-core\\/side-effect-receipt.spec.ts/i.\n"
     },
     {
       "id": "proactive",
       "title": "主动执行",
       "status": "passed",
       "exitCode": 0,
-      "ms": 1152,
+      "ms": 1792,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\n  Batch5 L01–L04 / M02–M05 / M08 contracts\n    ✓ L01 validates timezone schedules and dedupes triggers (28 ms)\n    ✓ L02 verifies signatures, dedupes, cooldown and concurrency (1 ms)\n    ✓ L03 builds suggestions and gates controlled writes (2 ms)\n    ✓ L04/M04 builds versioned reports with missing metrics\n    ✓ M02/M03 layers, share gate, and governance mutations (2 ms)\n    ✓ M05 publishes skills with dependency and pins run versions (2 ms)\n    ✓ M08 federates and ACL-filters search hits (2 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       7 passed, 7 total\nSnapshots:   0 total\nTime:        0.398 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\n  Batch5 L01–L04 / M02–M05 / M08 contracts\n    ✓ L01 validates timezone schedules and dedupes triggers (44 ms)\n    ✓ L02 verifies signatures, dedupes, cooldown and concurrency (2 ms)\n    ✓ L03 builds suggestions and gates controlled writes (2 ms)\n    ✓ L04/M04 builds versioned reports with missing metrics (1 ms)\n    ✓ M02/M03 layers, share gate, and governance mutations (4 ms)\n    ✓ M05 publishes skills with dependency and pins run versions (2 ms)\n    ✓ M08 federates and ACL-filters search hits (2 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       7 passed, 7 total\nSnapshots:   0 total\nTime:        0.595 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts/i.\n"
     },
     {
       "id": "memory_skills",
       "title": "记忆与 Skills",
       "status": "passed",
       "exitCode": 0,
-      "ms": 1144,
+      "ms": 1847,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/batch7-extensibility.spec.ts\nPASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       11 passed, 11 total\nSnapshots:   0 total\nTime:        0.427 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts|src\\/modules\\/enterprise-collaboration\\/batch7-extensibility.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/batch5-contracts.spec.ts\nPASS src/modules/enterprise-collaboration/batch7-extensibility.spec.ts\n\nTest Suites: 2 passed, 2 total\nTests:       11 passed, 11 total\nSnapshots:   0 total\nTime:        0.795 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch5-contracts.spec.ts|src\\/modules\\/enterprise-collaboration\\/batch7-extensibility.spec.ts/i.\n"
     },
     {
       "id": "native_desktop",
       "title": "原生桌面",
-      "status": "blocked",
-      "blocker": "real OS install/upgrade needs signing certs (N09.05); update/signing unit contracts already verified separately"
+      "status": "passed",
+      "exitCode": 0,
+      "ms": 13530,
+      "stdoutTail": "{\n  \"out\": \"/Users/monster/Documents/GitHub/code/RAG/plan/enterprise-agent-workspace/evidence/n09-local-os-acceptance.json\",\n  \"passed\": true,\n  \"steps\": [\n    \"source_app_present:true\",\n    \"codesign_probe:true\",\n    \"install_copy:true\",\n    \"runtime_launch_electron_node:true\",\n    \"failure_corrupt_binary:true\",\n    \"upgrade_contracts_vitest:true\"\n  ]\n}\n",
+      "stderrTail": ""
     },
     {
       "id": "engineering_quality",
       "title": "工程质量",
       "status": "passed",
       "exitCode": 0,
-      "ms": 888,
+      "ms": 2532,
       "stdoutTail": "",
-      "stderrTail": "PASS src/modules/enterprise-collaboration/batch6-contracts.spec.ts\n  Batch6 A06/B19/N02–N08/O11–O17 contracts\n    ✓ A06 denies employee governance routes and rewrites legacy links (3 ms)\n    ✓ B19 restores focus layout and isolates tab scopes (1 ms)\n    ✓ N02–N08 enforce IPC, grants, exec, git, offline and deeplink rules (10 ms)\n    ✓ O11/O12 dataset gates and deterministic scores beat judge (1 ms)\n    ✓ O13–O17 cover ops board, perf, e2e, retention, release gate (3 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\nSnapshots:   0 total\nTime:        0.329 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch6-contracts.spec.ts/i.\n"
+      "stderrTail": "PASS src/modules/enterprise-collaboration/batch6-contracts.spec.ts\n  Batch6 A06/B19/N02–N08/O11–O17 contracts\n    ✓ A06 denies employee governance routes and rewrites legacy links (4 ms)\n    ✓ B19 restores focus layout and isolates tab scopes (1 ms)\n    ✓ N02–N08 enforce IPC, grants, exec, git, offline and deeplink rules (22 ms)\n    ✓ O11/O12 dataset gates and deterministic scores beat judge (2 ms)\n    ✓ O13–O17 cover ops board, perf, e2e, retention, release gate (4 ms)\n\nTest Suites: 1 passed, 1 total\nTests:       5 passed, 5 total\nSnapshots:   0 total\nTime:        0.635 s, estimated 1 s\nRan all test suites matching /src\\/modules\\/enterprise-collaboration\\/batch6-contracts.spec.ts/i.\n"
     }
   ],
-  "rule": "blocked ≠ passed; unrun ≠ passed"
+  "rule": "blocked ≠ passed; unrun ≠ passed",
+  "originalSummary": {
+    "passed": 17,
+    "failed": 0,
+    "blocked": 1
+  },
+  "evidenceAudit": {
+    "auditedAt": "2026-12-01",
+    "scenario": "wecom",
+    "originalStatus": "passed",
+    "effectiveStatus": "blocked",
+    "reason": "wecom-group-at-live.json was generated from HTTP fixture input (http-aibot-1), with no WebSocket transport provenance and respondSent=false"
+  }
 }

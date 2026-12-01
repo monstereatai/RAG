@@ -596,3 +596,40 @@ cd apps/admin-web && pnpm exec vitest run \
   src/pages/agent-ops/published-run-version.spec.ts
 ```
 
+
+## IM 入站 follow-up 与改动集 lint 收口（2026-12-01）
+
+2026-12-01。承接 IM 入站 ack 链路：`im-inbound-dispatch.ts` 在 ack + 审批卡之后拼接 E10 群内业务录入计划（clarify/写库仍走审批），并通过 `im-followup-access.ts` 为 ack 后的知识问答/内部系统查询生成租户内访问计划（`rag_query` 交 `ChatService` 兑现，`system_query` 可内联返回行与回执）。纯规划器，不新增第二套 Agent Core，也不在缺凭证时外发。
+
+同轮修掉上一轮遗留的改动集静态检查缺口（45 errors → 0），全部集中在本次改动文件，未触碰模块外存量基线：
+
+- `rawDataToText`（ws `RawData` → UTF-8）替代 `String(data)`，消除 `no-base-to-string`；DingTalk Stream 的 `opaque` 解析改为显式 `unknown` 断言。
+- `WeComAibotEventType` 由「字面量联合 + string」改为开放 `string`，消除 `no-redundant-type-constituents`；`teardownSocket` 去掉未使用参数。
+- `conversationType` 改为 `string`；`parseEntityCandidatesJson` 用 `readScalar` 只接受字符串/数字标量。
+- WeCom `onEvent` 去掉无 `await` 的 `async`；Prettier 与多余断言由 `eslint --fix` 统一。
+
+```bash
+cd apps/rag-api && npx tsc --noEmit -p tsconfig.build.json   # exit 0
+cd apps/rag-api && npx eslint <本次改动 12 个文件>            # exit 0
+cd apps/rag-api && npm run build                              # exit 0
+cd apps/rag-api && npx jest src/modules/enterprise-collaboration --runInBand
+# exit 0，80 suites / 299 tests passed
+```
+
+2026-12-01 回执来源审计发现，当前 `wecom-group-at-live.json` 的 `http-aibot-1` 和 `dingtalk-group-at-live.json` 的 `msg-fixture-001` 均由 HTTP fixture 入站生成，不能证明真实 WebSocket 群 @。J08.05、J09.05、J17.03 因此恢复 blocked；完整业务闭环项不得只凭收发 receipt 晋级。当前 10 项阻塞见 [residual stop report](residual-stop-report.md)，blocked 不计入通过。
+
+## 企业 IM 回执来源门禁（2026-12-01）
+
+HTTP fixture 入站不再写入 live receipt。只有钉钉 Stream / 企微 aibot WebSocket 群消息可产生对应 transport 的回执；钉钉还要求群会话和 @ 标记。readiness、解锁和第 6 章脚本核验 receipt transport；单条回复 receipt 不能把完整查询/录入/审批/分析闭环标为通过。当前证据文件已标为 `blocked`，保留 fixture ID 便于审计。
+
+| 检查 | 结果 |
+| --- | --- |
+| `apps/rag-api` `npm run build` | exit 0 |
+| 企业协作定向 Jest（11 suites） | 57 tests passed |
+| `node --test scripts/lib/preserve-dns-diagnostic.test.mjs` | 1/1 passed |
+| blocker readiness | exit 0；`unlockableNow=[J08.05,J09.05]`，`promoteReadyNow=[]` |
+| 修改的生产 TypeScript 文件 ESLint | 15 files，exit 0 |
+| `npm run lint`（全 RAG API） | exit 1；1,610 errors / 23 warnings |
+| `git diff --check` | 仅报告 Markdown 硬换行所用的尾随空格 |
+
+node `--check` 对回执、readiness、release acceptance 和 unlock 脚本均退出 0。未执行外部企业群消息联调；当前需要真实测试群输入与业务闭环证据。

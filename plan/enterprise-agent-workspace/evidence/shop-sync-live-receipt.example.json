@@ -1,0 +1,10 @@
+{
+  "id": "shop_sync_live_receipt",
+  "status": "passed",
+  "recordedAt": "2026-11-30T00:00:00.000Z",
+  "connectorId": "taobao-sandbox",
+  "mode": "live",
+  "recordCount": 1,
+  "syncedAt": "2026-11-30T00:00:00.000Z",
+  "notes": "Desensitized; do not include session keys. Copy to shop-sync-live-receipt.json after real sync."
+}

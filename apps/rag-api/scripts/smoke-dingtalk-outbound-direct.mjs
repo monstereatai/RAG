@@ -4,28 +4,19 @@
  * Does NOT cover inbound bot @ routing (still needs ClientId/Secret).
  */
 import { createHmac } from 'node:crypto';
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadRagApiEnv } from './lib/load-rag-api-env.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const envPath = join(__dirname, '../.env');
+const ragApi = join(__dirname, '..');
 const evidenceDir = join(
-  __dirname,
-  '../../../plan/enterprise-agent-workspace/evidence',
+  ragApi,
+  '../../plan/enterprise-agent-workspace/evidence',
 );
 
-function loadEnv(path) {
-  const out = {};
-  if (!existsSync(path)) return out;
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m) out[m[1]] = m[2].trim();
-  }
-  return out;
-}
-
-const env = loadEnv(envPath);
+const env = loadRagApiEnv(ragApi);
 const webhookUrl = env.DINGTALK_WEBHOOK_URL ?? '';
 const secret = env.DINGTALK_SECRET ?? '';
 
