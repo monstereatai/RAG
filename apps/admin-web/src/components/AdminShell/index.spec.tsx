@@ -98,7 +98,7 @@ describe('ModulePage navigation', () => {
   });
 });
 
-describe('AdminShell workbench navigation', () => {
+describe('AdminShell primary navigation', () => {
   it('keeps primary module navigation available when the desktop nav is hidden', async () => {
     render(
       <AdminShell>
@@ -108,50 +108,53 @@ describe('AdminShell workbench navigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '打开主导航' }));
     const qaItem = await screen.findByRole('menuitem', { name: 'AI 对话' });
+    expect(
+      await screen.findByRole('menuitem', { name: '产研工作台' }),
+    ).toBeInTheDocument();
     fireEvent.click(qaItem);
     await waitFor(() => expect(history.push).toHaveBeenCalledWith('/qa-ops'));
   });
 
-  it('keeps the workbench selected on a production workflow deep link', async () => {
+  it('keeps the production workbench selected on its deep links', () => {
     history.location.pathname = '/agent-ops/workflows/thread-1';
-    render(<AdminShell>workflow</AdminShell>);
+    const { rerender } = render(<AdminShell>workflow</AdminShell>);
 
-    const workbench = screen.getByRole('button', { name: 'AI 工作台' });
-    expect(workbench).toHaveAttribute('aria-current', 'true');
-    fireEvent.click(workbench);
-    const production = await screen.findByRole('menuitem', {
-      name: '产研工作台',
-    });
-    expect(production).toHaveClass('ant-dropdown-menu-item-selected');
-    fireEvent.click(production);
-    expect(history.push).toHaveBeenCalledWith('/agent-ops');
+    const production = screen.getByRole('link', { name: '产研工作台' });
+    expect(production).toHaveAttribute('aria-current', 'page');
+    expect(production).toHaveClass('active');
+
+    history.location.pathname = '/agent-ops/digital-employees';
+    rerender(<AdminShell>digital employees</AdminShell>);
+    expect(screen.getByRole('link', { name: '产研工作台' })).toHaveClass(
+      'active',
+    );
   });
 
-  it('selects AI 对话 from the workbench menu and restores selection after a pathname change', async () => {
+  it('shows AI 对话 and 产研工作台 as separate primary links', () => {
     history.location.pathname = '/agent-ops';
     const { rerender } = render(<AdminShell>production</AdminShell>);
-    const workbench = screen.getByRole('button', { name: 'AI 工作台' });
-    expect(workbench).toHaveAttribute('aria-current', 'true');
-    fireEvent.click(workbench);
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'AI 对话' }));
-    expect(history.push).toHaveBeenCalledWith('/qa-ops');
+    expect(screen.getByRole('link', { name: '产研工作台' })).toHaveClass(
+      'active',
+    );
+    expect(screen.getByRole('link', { name: 'AI 对话' })).not.toHaveClass(
+      'active',
+    );
 
     history.location.pathname = '/qa-ops';
     rerender(<AdminShell>qa</AdminShell>);
-    expect(screen.getByRole('button', { name: 'AI 工作台' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'AI 对话' })).toHaveAttribute(
       'aria-current',
-      'true',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'AI 工作台' }));
-    expect(await screen.findByRole('menuitem', { name: 'AI 对话' })).toHaveClass(
-      'ant-dropdown-menu-item-selected',
+      'page',
     );
   });
 
   it('keeps unauthorized workbench access gated by API permissions rather than shell hide', () => {
-    // Shell shows AI 工作台 to authenticated admins; RequirePermission on
+    // Shell shows both links to authenticated admins; RequirePermission on
     // /api/admin/qa-ops and /api/admin/agent-ops rejects missing scopes.
     render(<AdminShell>content</AdminShell>);
-    expect(screen.getByRole('button', { name: 'AI 工作台' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'AI 对话' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: '产研工作台' }),
+    ).toBeInTheDocument();
   });
 });

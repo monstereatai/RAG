@@ -36,6 +36,8 @@ const PUBLIC_PATH: string = '/';
 export default defineConfig({
   alias: {
     '@root': join(__dirname, '..'),
+    react: join(__dirname, '..', 'node_modules', 'react'),
+    'react-dom': join(__dirname, '..', 'node_modules', 'react-dom'),
   },
   /**
    * @name 开启 hash 模式

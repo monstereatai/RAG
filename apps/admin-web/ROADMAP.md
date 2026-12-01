@@ -72,7 +72,7 @@
 - [x] AI 问答产物中心：从当前输入或最近回答生成 Markdown、Word、Excel、SVG 架构图和 PNG，支持任务状态轮询、下载、内部／外部分享
 - [x] AI 问答直接生成附件：对话请求明确文件类型时，解析 AG-UI `output.artifacts`，在回答卡片内轮询状态并提供下载、分享按钮
 - [x] 外部分享页：`/shared/artifacts/:token` 无需登录，展示文件信息、有效期、下载次数并预览 PNG／SVG；390px 移动端无横向溢出
-- [x] 产研中台入口：顶栏“产研中台”进入 `/agent-ops`，首屏展示产研运工作流，并提供人工审批、Agent 单案例评测、Bad Case 审核回灌和调用轨迹查询
+- [x] 产研工作台入口：顶栏“产研工作台”独立进入 `/agent-ops`，首屏展示产研运工作流，并提供人工审批、Agent 单案例评测、Bad Case 审核回灌和调用轨迹查询
 - [x] Agent 运营菜单补齐：Agent Evals 和调用轨迹新增独立路由及左侧菜单入口，仍复用原有评测和 Trace 接口
 - [x] Agent 运营移动端：390px 下隐藏冗长品牌文字，表单、页签、按钮无横向溢出
 
@@ -125,6 +125,8 @@
 
 ## 最近验证
 
+- 2026-12-01：修复 QA 工作台首屏 React hook 异常（统一 `react` / `react-dom` 解析路径），并修复输入区操作行选择器、附件说明换行和重复字符计数。浏览器确认 `/qa-ops` 恢复渲染；QA 工作台定向 Vitest 22/22、Biome lint 与 `git diff --check` 通过。
+- 2026-12-01：顶栏“AI 对话”和“产研工作台”恢复独立入口，数字员工与平台运营继续留在产研工作台内部菜单。AdminShell 定向 Vitest 7/7、改动文件 Biome lint 通过；全量 tsc 报 4 个未改动文件类型错误，Ant Design lint 与 production build 被 macOS native binding code-signature 阻断。
 - 2026-11-21：Agent Ops 工作区可选 ZIP 或已配置的 GitHub/Gitee/GitLab 仓库，GitLab 默认关闭；仓库模式检出默认分支并创建或恢复 `codex/<工作流ID>`。用户可在管理端明确确认后提交和推送，Coding/QA 不自动推送。Hook 定向测试 4/4、TypeScript、Ant Design lint、Biome lint、production build 通过；严格 Biome check 仍报告工作流详情文件格式差异。未做登录态浏览器 E2E 或真实平台账号联调。
 - 2026-11-09：Agent 工作台支持显式选择 frontend/backend coding 或 qa verify，展示角色对应 Artifact、QA 报告/人工复核状态，并可下载 QA JSON 报告和 Coding 输出 ZIP。`pnpm run lint`（Biome + TypeScript）、`pnpm exec antd lint ./src`、`pnpm run build`、工作区 Hook 定向 Vitest 3/3 通过。未做登录态浏览器 E2E 或生产验收。
 - 2026-11-01：文档治理列表新增历史中文乱码文件名显示恢复和上传时间格式化（本地时区，`YYYY-MM-DD HH:mm:ss`）；新上传文件名由 Admin/RAG 两层按 UTF-8 解析。Admin Web production build、目标 Biome、格式化工具 Vitest 3/3 通过。全量 `pnpm run lint` 的 Biome 阶段通过，TypeScript 阶段被未改动的 `workflow-detail-artifact-sections.tsx:517` 缺少 `Alert` 导入阻断。

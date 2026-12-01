@@ -1546,7 +1546,6 @@ export function QaOpsView(props: QaOpsController) {
             <Input.TextArea
               autoSize={{ minRows: 2, maxRows: 3 }}
               maxLength={MAX_CONVERSATION_DRAFT_LENGTH}
-              showCount
               onChange={(event) => setInput(event.target.value)}
               onPaste={(event) => {
                 const images = Array.from(event.clipboardData.files).filter(
@@ -1630,7 +1629,7 @@ export function QaOpsView(props: QaOpsController) {
                 ))}
               </div>
             )}
-            <div>
+            <div className="chat-input-actions">
               <span className="qa-model-summary">
                 岗位 · {activeRolePreset?.shortName ?? activeRolePreset?.name ?? '默认'}
                 {' · '}

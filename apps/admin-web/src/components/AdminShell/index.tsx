@@ -8,7 +8,6 @@ import {
   CommentOutlined,
   ControlOutlined,
   DatabaseOutlined,
-  DownOutlined,
   ExperimentOutlined,
   FileTextOutlined,
   FolderOutlined,
@@ -62,18 +61,12 @@ export interface SideNavItem {
   path?: string;
 }
 
-const workbenchNav = [
-  { key: '/qa-ops', label: 'AI 对话' },
-  { key: '/agent-ops', label: '产研工作台' },
-  { key: '/agent-ops/digital-employees', label: '数字员工' },
-  { key: '/agent-ops/run-center', label: '平台运营' },
-];
-
 const mainNav = [
   { label: '首页大盘', path: '/dashboard' },
   { label: '文档管理', path: '/documents' },
   { label: '智能搜索', path: '/search-ops' },
-  { label: 'AI 工作台', path: '/qa-ops', children: workbenchNav },
+  { label: 'AI 对话', path: '/qa-ops' },
+  { label: '产研工作台', path: '/agent-ops' },
   { label: '知识图谱', path: '/graph-ops' },
   { label: '个人中心', path: '/account/center' },
   { label: '系统管理', path: '/system/users' },
@@ -83,7 +76,8 @@ const moduleMatchers: Record<string, string[]> = {
   '/dashboard': ['/dashboard'],
   '/documents': ['/documents'],
   '/search-ops': ['/search-ops'],
-  '/qa-ops': workbenchNav.map(({ key }) => key),
+  '/qa-ops': ['/qa-ops'],
+  '/agent-ops': ['/agent-ops'],
   '/graph-ops': ['/graph-ops'],
   '/account/center': ['/account', '/account-security'],
   '/system/users': ['/system'],
@@ -536,16 +530,13 @@ export function AdminShell({
   currentUser?: API.CurrentUser;
 }) {
   const pathname = history.location.pathname;
-  const activeWorkbench = workbenchNav.find(
-    ({ key }) => pathname === key || pathname.startsWith(`${key}/`),
-  )?.key;
   const activePath =
     mainNav.find((item) =>
       moduleMatchers[item.path]?.some(
         (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
       ),
     )?.path ?? '/dashboard';
-  const selectedKeys = [activeWorkbench ?? activePath];
+  const selectedKeys = [activePath];
   const executionEnv = resolveExecutionEnvironment();
   const showEnvBadge = isNonProductionEnvironment(executionEnv);
 
@@ -566,54 +557,25 @@ export function AdminShell({
           ) : null}
         </Link>
         <nav aria-label="主导航" className="rag-admin-main-nav">
-          {mainNav.map((item) =>
-            item.children ? (
-              <Dropdown
-                key={item.path}
-                menu={{
-                  items: item.children,
-                  onClick: ({ key }) => history.push(key),
-                  selectable: true,
-                  selectedKeys,
-                }}
-                trigger={['click']}
-              >
-                <button
-                  aria-current={activeWorkbench ? 'true' : undefined}
-                  aria-haspopup="menu"
-                  className={activeWorkbench ? 'active' : ''}
-                  type="button"
-                >
-                  {item.label}
-                  <DownOutlined aria-hidden="true" />
-                </button>
-              </Dropdown>
-            ) : (
-              <Link
-                aria-current={item.path === activePath ? 'page' : undefined}
-                className={item.path === activePath ? 'active' : ''}
-                key={item.path}
-                to={item.path}
-              >
-                {item.label}
-              </Link>
-            ),
-          )}
+          {mainNav.map((item) => (
+            <Link
+              aria-current={item.path === activePath ? 'page' : undefined}
+              className={item.path === activePath ? 'active' : ''}
+              key={item.path}
+              to={item.path}
+            >
+              {item.label}
+            </Link>
+          ))}
         </nav>
         <div className="rag-admin-userbar">
           <Tooltip title="打开主导航">
             <Dropdown
               menu={{
-                items: mainNav.map((item) =>
-                  item.children
-                    ? {
-                        key: 'workbench',
-                        type: 'group' as const,
-                        label: item.label,
-                        children: item.children,
-                      }
-                    : { key: item.path, label: item.label },
-                ),
+                items: mainNav.map((item) => ({
+                  key: item.path,
+                  label: item.label,
+                })),
                 onClick: ({ key }) => history.push(key),
                 selectable: true,
                 selectedKeys,

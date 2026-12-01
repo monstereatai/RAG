@@ -1035,6 +1035,7 @@ canvas {
 
 .chat-input {
   flex-shrink: 0;
+  min-width: 0;
   margin: 0 26px 10px;
   padding: 7px;
   border: 1px solid #1677ff;
@@ -1078,22 +1079,26 @@ canvas {
   white-space: nowrap;
 }
 
-.qa-attachment-status,
-.qa-attachment-note {
+.qa-attachment-status {
   color: #667085;
   white-space: nowrap;
 }
 
 .qa-attachment-note {
-  flex-basis: 100%;
+  display: block;
+  max-width: 100%;
   font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
-.chat-input > div {
+.chat-input-actions {
   position: relative;
   display: flex;
   justify-content: flex-end;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -1701,7 +1706,6 @@ ol {
   .agent-approval-row,
   .agent-metric-grid { grid-template-columns: 1fr; }
 
-  .chat-input > div { flex-wrap: wrap; }
   .chat-plugin-control { min-width: 180px; max-width: 100%; flex: 1; }
 }
 
