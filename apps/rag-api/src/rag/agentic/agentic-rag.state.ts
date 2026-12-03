@@ -8,7 +8,15 @@ export interface AgenticSubQuestion {
   question: string;
   /** 依赖的前置子问题，当前用于记录规划关系和后续局部重试。 */
   dependsOn: string[];
-  status: 'planned' | 'retrieved' | 'sufficient' | 'needs_more' | 'completed';
+  status:
+    | 'planned'
+    | 'retrieved'
+    | 'sufficient'
+    | 'needs_more'
+    | 'conflict'
+    | 'restricted'
+    | 'source_error'
+    | 'completed';
   evidenceIds: string[];
   retrievalAttempts: number;
   sufficient: boolean;
@@ -59,6 +67,12 @@ export interface AgentExecutionState {
   lastNode?: string;
 }
 
+export type RetrievalRankingState =
+  | 'pending'
+  | 'applied'
+  | 'skipped'
+  | 'degraded';
+
 /** 恢复时重新注入授权边界，避免 Command.resume 以空用户／空 scope 继续检索。 */
 export interface AgenticResumeContext {
   userId?: string;
@@ -102,6 +116,10 @@ export const AgenticRagState = Annotation.Root({
     reducer: (_prev, next) => next,
     default: () => 'simple',
   }),
+  routeReasonCode: Annotation<string>({
+    reducer: (_prev, next) => next,
+    default: () => '',
+  }),
 
   /** 查询扩展后的多角度问句（含原始问题） */
   augmentedQueries: Annotation<string[]>({
@@ -133,6 +151,12 @@ export const AgenticRagState = Annotation.Root({
     default: () => [],
   }),
 
+  /** 当前候选集合是否已经过最终排序；旧 checkpoint 缺字段时视为 pending。 */
+  rankingState: Annotation<RetrievalRankingState>({
+    reducer: (_prev, next) => next,
+    default: () => 'pending',
+  }),
+
   /** 同一 Run 已尝试过的请求级检索指纹，包含空结果与失败查询。 */
   retrievalFingerprints: Annotation<string[]>({
     reducer: (prev, next) =>
@@ -140,9 +164,28 @@ export const AgenticRagState = Annotation.Root({
     default: () => [],
   }),
 
+  /** 已执行查询总数及初始／补充预算，随 checkpoint 恢复，旧状态由指纹推导。 */
+  retrievalQueryCount: Annotation<number>({
+    reducer: (_prev, next) => next,
+    default: () => 0,
+  }),
+  initialRetrievalQueryCount: Annotation<number>({
+    reducer: (_prev, next) => next,
+    default: () => 0,
+  }),
+  supplementalRoundCount: Annotation<number>({
+    reducer: (_prev, next) => next,
+    default: () => 0,
+  }),
+  /** 证据不足时，是否仍有未尝试且预算内的本地补充查询。 */
+  supplementalRetrievalAvailable: Annotation<boolean>({
+    reducer: (_prev, next) => next,
+    default: () => false,
+  }),
+
   /** 最近一次检索的来源状态；旧 checkpoint 缺字段时按未执行处理。 */
   retrievalStatus: Annotation<
-    'not_executed' | 'hit' | 'no_result' | 'source_error'
+    'not_executed' | 'hit' | 'no_result' | 'source_error' | 'restricted'
   >({
     reducer: (_prev, next) => next,
     default: () => 'not_executed',

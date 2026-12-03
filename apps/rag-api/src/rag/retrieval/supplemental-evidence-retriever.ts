@@ -7,6 +7,7 @@ import type {
   ImageSearchItem,
 } from '../../modules/image-index/image-index.service';
 import type { RetrievedChunk } from '../evidence/retrieval.types';
+import type { RetrievalCallLimiter } from './retrieval-sources';
 
 export interface GraphProbeResult {
   attempted: boolean;
@@ -72,6 +73,7 @@ export class SupplementalEvidenceRetriever {
     userId: string | undefined,
     allowedDocIds: ReadonlySet<string> | undefined,
     isDocumentVisible: (docId: string) => boolean,
+    limiter?: RetrievalCallLimiter,
   ): Promise<GraphProbeResult> {
     const startedAt = Date.now();
     const enabled = this.isGraphEnabled();
@@ -99,11 +101,19 @@ export class SupplementalEvidenceRetriever {
     }
 
     try {
+      const graphRequest = limiter
+        ? limiter.run(() =>
+            this.graphService!.queryGraph(query, userId, {
+              generateAnswer: false,
+              allowedDocIds: [...allowedDocIds],
+            }),
+          )
+        : this.graphService!.queryGraph(query, userId, {
+            generateAnswer: false,
+            allowedDocIds: [...allowedDocIds],
+          });
       const result = await Promise.race([
-        this.graphService!.queryGraph(query, userId, {
-          generateAnswer: false,
-          allowedDocIds: [...allowedDocIds],
-        }),
+        graphRequest,
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('timeout')), 1200),
         ),
@@ -151,6 +161,7 @@ export class SupplementalEvidenceRetriever {
     userId: string | undefined,
     allowedDocIds: ReadonlySet<string> | undefined,
     isDocumentVisible: (docId: string) => boolean,
+    limiter?: RetrievalCallLimiter,
   ): Promise<ImageProbeResult> {
     const startedAt = Date.now();
     const enabled = this.isImageEnabled();
@@ -178,12 +189,21 @@ export class SupplementalEvidenceRetriever {
     }
 
     try {
+      const imageRequest = limiter
+        ? limiter.run(() =>
+            this.imageIndexService!.searchText(query, {
+              topK: 6,
+              userId,
+              allowedDocIds,
+            }),
+          )
+        : this.imageIndexService!.searchText(query, {
+            topK: 6,
+            userId,
+            allowedDocIds,
+          });
       const searchedHits = await Promise.race([
-        this.imageIndexService!.searchText(query, {
-          topK: 6,
-          userId,
-          allowedDocIds,
-        }),
+        imageRequest,
         new Promise<never>((_, reject) =>
           setTimeout(() => reject(new Error('timeout')), 1200),
         ),

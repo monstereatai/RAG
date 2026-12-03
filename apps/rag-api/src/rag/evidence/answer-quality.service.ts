@@ -47,9 +47,11 @@ export class AnswerQualityService {
       conflicts.length === 0;
     const status = sufficient
       ? 'sufficient'
-      : coverage.some((item) => item.covered) || conflicts.length > 0
-        ? 'partial'
-        : 'insufficient';
+      : conflicts.length > 0
+        ? 'conflict'
+        : coverage.some((item) => item.covered)
+          ? 'partial'
+          : 'insufficient';
 
     return {
       sufficient,

@@ -3,6 +3,31 @@ import { retrievalProfileForTaskType } from './retrieval/context-builder';
 import type { RetrievalExecutionPlan } from './planning/retrieval-policy.service';
 
 describe('RagService retrieval sources and ranking', () => {
+  it('includes a stable source URI when building reference metadata', () => {
+    const { service } = createService();
+
+    const references = service.toReferences([
+      {
+        id: 'chunk-1',
+        content: '住宿报销上限为 650 元。',
+        docId: 'doc-1',
+        chunkIndex: 3,
+        bm25Score: 0.2,
+        cosineScore: 0.8,
+        totalScore: 0.7,
+        sourceMetadata: JSON.stringify({
+          sourceUrl: 'https://docs.test/travel',
+        }),
+      },
+    ]);
+
+    expect(references[0]).toMatchObject({
+      docId: 'doc-1',
+      chunkIndex: 3,
+      sourceUri: 'https://docs.test/travel',
+    });
+  });
+
   it('refuses for vector-only hits with no query token overlap', async () => {
     const { service, llmInvoke } = createService({
       vectorStoreProvider: {

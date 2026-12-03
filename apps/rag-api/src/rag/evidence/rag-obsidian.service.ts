@@ -74,6 +74,7 @@ export class RagObsidianService {
       headingPath: [hit.type, hit.title],
       retrievalSource: 'obsidian',
       contextRole: 'obsidian',
+      sourceUri: hit.sourceUrl ?? hit.path,
     }));
   }
 

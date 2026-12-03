@@ -109,7 +109,7 @@ describe('AnswerQualityService retrieval assessment', () => {
 
     expect(result).toMatchObject({
       sufficient: false,
-      status: 'partial',
+      status: 'conflict',
       reasonCode: 'version_conflict',
       conflicts: ['activity.points.daily'],
     });

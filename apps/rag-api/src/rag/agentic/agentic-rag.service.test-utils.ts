@@ -79,6 +79,9 @@ export function createService(overrides: Record<string, unknown> = {}) {
   } as unknown as BochaSearchService;
   const dashScopeRerankService = {
     isEnabled: jest.fn().mockReturnValue(false),
+    rerank: jest.fn((_query: string, chunks: RetrievedChunk[]) =>
+      Promise.resolve(chunks),
+    ),
   } as unknown as DashScopeRerankService;
   const toolPolicy = { decide: jest.fn().mockReturnValue({ allowed: true }) };
   const badCaseFlywheel = {
@@ -91,6 +94,9 @@ export function createService(overrides: Record<string, unknown> = {}) {
     observeAgentToolCall: jest.fn(),
     observeAgentLoopDecision: jest.fn(),
     observeAgentEmptyRetrieval: jest.fn(),
+    observeRerankCall: jest.fn(),
+    observeRetrievalStage: jest.fn(),
+    observeRetrievalRecalled: jest.fn(),
   };
   const tracingService = {
     recordAgentNode: jest.fn().mockReturnValue({}),
@@ -152,6 +158,8 @@ export function createService(overrides: Record<string, unknown> = {}) {
     badCaseFlywheel,
     evidencePolicy,
     bochaSearchService,
+    dashScopeRerankService,
+    metricsService,
     toolPolicy,
     agentLoop,
   };

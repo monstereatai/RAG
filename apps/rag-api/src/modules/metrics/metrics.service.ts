@@ -51,6 +51,19 @@ export class MetricsService implements OnModuleInit {
     buckets: [1, 2, 3, 5, 8, 12, 20, 30, 50],
   });
 
+  private readonly rerankCallsTotal = new Counter({
+    name: 'rag_rerank_calls_total',
+    help: 'Rerank provider calls by route and outcome',
+    labelNames: ['route', 'status'] as const,
+  });
+
+  private readonly rerankCandidateCount = new Histogram({
+    name: 'rag_rerank_candidate_count',
+    help: 'Candidate count sent to the rerank provider',
+    labelNames: ['route'] as const,
+    buckets: [2, 4, 8, 12, 20, 30, 50],
+  });
+
   /** 检索各阶段耗时：向量检索、BM25、Rerank、邻居扩展、图谱。 */
   private readonly retrievalDuration = new Histogram({
     name: 'rag_retrieval_duration_seconds',
@@ -263,6 +276,15 @@ export class MetricsService implements OnModuleInit {
       { stage: stage || 'unknown', source: source || 'unknown' },
       count,
     );
+  }
+
+  observeRerankCall(
+    route: 'simple' | 'agentic',
+    status: 'success' | 'degraded',
+    candidateCount: number,
+  ): void {
+    this.rerankCallsTotal.inc({ route, status });
+    this.rerankCandidateCount.observe({ route }, candidateCount);
   }
 
   observeRetrievalContext(

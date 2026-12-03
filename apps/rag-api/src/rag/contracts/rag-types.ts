@@ -56,6 +56,7 @@ export interface RagAnswerResult {
     retrievalSource?: RetrievedChunk['retrievalSource'];
     contextRole?: RetrievedChunk['contextRole'];
     citationLabel?: string;
+    sourceUri?: string;
   }>;
   retrievalSufficient?: boolean;
   retrievalReason?: string;

@@ -11,6 +11,9 @@ import { VectorStoreProvider } from '../../providers/vector-store/vector-store.p
 
 const MAX_DESCRIPTION_BYTES = 8 * 1024;
 const MAX_TABLE_ROWS = 20;
+const MAX_DESCRIPTION_ACL_DOC_IDS = 1_000;
+const MAX_DESCRIPTION_INITIAL_OVERFETCH = 200;
+const MAX_DESCRIPTION_SUPPLEMENTAL_OVERFETCH = 300;
 
 export interface DocumentRetrievalDescriptionDraft {
   tenantId: string;
@@ -56,6 +59,15 @@ export interface ReplaceDocumentRetrievalDescriptionsInput {
 export interface SearchDocumentRetrievalDescriptionsOptions {
   tenantId: string;
   topK?: number;
+  allowedDocIds?: ReadonlySet<string> | null;
+  onDiagnostics?: (
+    diagnostics: DocumentRetrievalDescriptionSearchDiagnostics,
+  ) => void;
+}
+
+export interface DocumentRetrievalDescriptionSearchDiagnostics {
+  candidateCount: number;
+  filteredCount: number;
 }
 
 export interface DocumentRetrievalDescriptionSearchHit {
@@ -277,7 +289,7 @@ export class DocumentRetrievalDescriptionService {
     return prepared.map(({ entity }) => entity);
   }
 
-  /** 向量候选只按租户约束；调用方必须再按允许的 docId 做 ACL 复核。 */
+  /** 向量候选可下推小型文档 ACL；结果仍须由调用方按原文块做 ACL 复核。 */
   async searchByVector(
     vector: number[],
     options: SearchDocumentRetrievalDescriptionsOptions,
@@ -285,21 +297,97 @@ export class DocumentRetrievalDescriptionService {
     const tenantId = options.tenantId?.trim();
     if (!tenantId) throw new Error('searchByVector requires tenantId');
     const topK = Math.max(1, Math.min(options.topK ?? 10, 100));
-    const vectorHits = await this.vectorStore.searchDescriptions(vector, {
-      tenantId,
-      topK,
-    });
-    if (vectorHits.length === 0) return [];
+    const allowedDocIds = options.allowedDocIds ?? undefined;
+    if (allowedDocIds?.size === 0) {
+      options.onDiagnostics?.({ candidateCount: 0, filteredCount: 0 });
+      return [];
+    }
 
-    const ids = [...new Set(vectorHits.map((hit) => hit.id))];
+    let vectorHits: Awaited<
+      ReturnType<VectorStoreProvider['searchDescriptions']>
+    > = [];
+    if (!allowedDocIds || allowedDocIds.size <= MAX_DESCRIPTION_ACL_DOC_IDS) {
+      vectorHits = await this.vectorStore.searchDescriptions(vector, {
+        tenantId,
+        topK,
+        ...(allowedDocIds ? { allowedDocIds } : {}),
+      });
+    } else {
+      // For very large ACL sets, avoid oversized Milvus expressions. Search a
+      // bounded tenant-wide window, then expand it once if ACL filtering leaves
+      // too few candidates.
+      const initialLimit = Math.min(
+        topK * 2,
+        MAX_DESCRIPTION_INITIAL_OVERFETCH,
+      );
+      const firstHits = await this.vectorStore.searchDescriptions(vector, {
+        tenantId,
+        topK: initialLimit,
+      });
+      const mergedHits = new Map(firstHits.map((hit) => [hit.id, hit]));
+      const visibleFirstHits = firstHits.filter(
+        (hit) => hit.tenantId === tenantId && allowedDocIds.has(hit.docId),
+      );
+      if (visibleFirstHits.length < topK && firstHits.length >= initialLimit) {
+        const supplementalLimit = Math.min(
+          topK * 3,
+          MAX_DESCRIPTION_SUPPLEMENTAL_OVERFETCH,
+        );
+        if (supplementalLimit > initialLimit) {
+          const supplementalHits = await this.vectorStore.searchDescriptions(
+            vector,
+            { tenantId, topK: supplementalLimit },
+          );
+          for (const hit of supplementalHits) {
+            const previous = mergedHits.get(hit.id);
+            if (!previous || hit.score > previous.score) {
+              mergedHits.set(hit.id, hit);
+            }
+          }
+        }
+      }
+      vectorHits = [...mergedHits.values()]
+        .sort((left, right) => right.score - left.score)
+        .slice(0, MAX_DESCRIPTION_SUPPLEMENTAL_OVERFETCH);
+    }
+    const candidateCount = new Set(vectorHits.map((hit) => hit.id)).size;
+    const authorizedVectorHits = vectorHits.filter(
+      (hit) =>
+        hit.tenantId === tenantId &&
+        (!allowedDocIds || allowedDocIds.has(hit.docId)),
+    );
+    if (authorizedVectorHits.length === 0) {
+      options.onDiagnostics?.({
+        candidateCount,
+        filteredCount: candidateCount,
+      });
+      return [];
+    }
+
+    const ids = [...new Set(authorizedVectorHits.map((hit) => hit.id))];
     const descriptions = await this.descriptionRepo.find({
       where: { id: In(ids), tenantId },
     });
     const byId = new Map(
       descriptions.map((description) => [description.id, description]),
     );
+    const validVectorHits = authorizedVectorHits.filter((hit) => {
+      const description = byId.get(hit.id);
+      return (
+        description?.tenantId === tenantId &&
+        description.docId === hit.docId &&
+        (!allowedDocIds || allowedDocIds.has(description.docId))
+      );
+    });
+    options.onDiagnostics?.({
+      candidateCount,
+      filteredCount: Math.max(0, candidateCount - validVectorHits.length),
+    });
+    if (validVectorHits.length === 0) return [];
+
+    const validIds = [...new Set(validVectorHits.map((hit) => hit.id))];
     const links = await this.sourceChunkRepo.find({
-      where: { descriptionId: In(ids) },
+      where: { descriptionId: In(validIds) },
     });
     const chunkIdsByDescription = new Map<string, string[]>();
     for (const link of links) {
@@ -309,7 +397,7 @@ export class DocumentRetrievalDescriptionService {
       chunkIdsByDescription.set(link.descriptionId, idsForDescription);
     }
 
-    return vectorHits.flatMap((hit) => {
+    return validVectorHits.flatMap((hit) => {
       const description = byId.get(hit.id);
       if (!description || description.docId !== hit.docId) return [];
       return [

@@ -13,6 +13,7 @@ import { RunnableConfig } from '@langchain/core/runnables';
 import {
   buildExplicitSubQuestions,
   buildSubQuestions,
+  resolveAgenticRouteDecision,
   resolveAutoRoute,
 } from './agentic-rag-planning';
 import { AgenticRagBase } from './agentic-rag.base';
@@ -31,18 +32,20 @@ export class AgenticRagPlanning extends AgenticRagBase {
       {}) as RetrieveOptions;
     const queryPlan =
       retrieveOptions.queryPlan ?? createFallbackQueryPlan(state.query);
-    let route: 'simple' | 'agentic';
-
-    if (mode === 'auto') {
-      route = resolveAutoRoute(queryPlan, state.retrievalSufficient);
-    } else {
-      route = mode;
-    }
+    const decision = resolveAgenticRouteDecision({
+      mode,
+      queryPlan,
+      allowConversationStateAnswer: Boolean(
+        retrieveOptions.allowConversationStateAnswer,
+      ),
+      multiIntent: queryPlan.subQueries.length > 0,
+      fastPathSufficient: state.retrievalSufficient,
+    });
 
     this.logger.log(
-      `Route decision: ${route} (mode=${mode}, query="${state.query.slice(0, 50)}")`,
+      `Route decision: ${decision.route} (${decision.reasonCode}; mode=${mode}, query="${state.query.slice(0, 50)}")`,
     );
-    return { route };
+    return { route: decision.route, routeReasonCode: decision.reasonCode };
   }
 
   resolveAutoRoute(

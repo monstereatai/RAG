@@ -8,6 +8,8 @@ import type {
   PlannedRetrievalQuery,
   RetrievalExecutionPlan,
 } from '../contracts/retrieval-execution-plan';
+import { RETRIEVAL_INITIAL_QUERY_LIMIT } from '../contracts/retrieval-execution-plan';
+import { normalizePlannedQueries } from '../retrieval/query-normalizer';
 
 export type {
   PlannedRetrievalQuery,
@@ -63,27 +65,24 @@ export class RetrievalPolicyService {
         : sourcePolicy === 'web_allowed'
           ? 'realtime_web_allowed'
           : 'stable_public_direct';
-    const queries: PlannedRetrievalQuery[] = [
-      { text: original, kind: 'original', weight: 1 },
-    ];
-    if (
-      ['follow_up', 'mixed'].includes(plan.contextMode) &&
-      contextual &&
-      contextual !== original
-    ) {
+    const queries: PlannedRetrievalQuery[] = [];
+    if (['follow_up', 'mixed'].includes(plan.contextMode) && contextual) {
       queries.push({ text: contextual, kind: 'standalone', weight: 0.85 });
     }
     for (const subQuery of plan.subQueries.slice(0, 3)) {
       const text = subQuery.trim();
-      if (text && !queries.some((query) => query.text === text)) {
-        queries.push({ text, kind: 'sub_query', weight: 0.7 });
-      }
+      if (text) queries.push({ text, kind: 'sub_query', weight: 0.7 });
     }
+    const boundedQueries = normalizePlannedQueries(
+      queries,
+      original,
+      RETRIEVAL_INITIAL_QUERY_LIMIT,
+    );
     const detected = retrievalProfileForTaskType(plan.taskType);
     return {
       planVersion: 2,
       sourcePolicy,
-      queries,
+      queries: boundedQueries,
       profile: profileOverrides
         ? { ...detected, ...profileOverrides, intent: detected.intent }
         : detected,

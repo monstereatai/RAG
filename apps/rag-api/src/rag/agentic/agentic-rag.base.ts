@@ -43,6 +43,7 @@ import { AgenticArtifactStoreService } from './agentic-artifact-store.service';
 import { AgenticAnswerGenerationService } from './agentic-answer-generation.service';
 import { AgentLoopService } from '../../modules/agent-loop/agent-loop.service';
 import { hasExplicitRetrievalScope } from './agentic-rag-planning';
+import { RETRIEVAL_INITIAL_QUERY_LIMIT } from '../contracts/retrieval-execution-plan';
 
 export class AgenticRagBase {
   protected readonly logger = new Logger('AgenticRagService');
@@ -104,11 +105,9 @@ export class AgenticRagBase {
       1,
     );
     this.maxRetries = this.intConfig('agentic.maxRetries', 2, 0, 5);
-    this.maxRetrievalQueries = this.intConfig(
-      'agentic.maxRetrievalQueries',
-      4,
-      1,
-      8,
+    this.maxRetrievalQueries = Math.min(
+      RETRIEVAL_INITIAL_QUERY_LIMIT,
+      this.intConfig('agentic.maxRetrievalQueries', 4, 1, 8),
     );
     this.maxSubQuestions = this.intConfig('agentic.maxSubQuestions', 3, 1, 5);
     this.maxRetrievedChunks = this.intConfig(

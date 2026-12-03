@@ -174,10 +174,14 @@ export interface IVectorStoreProvider {
     records: RetrievalDescriptionVectorRecord[],
   ): Promise<void>;
 
-  /** 仅按 tenantId 限定候选；文档 ACL 由上层复核。 */
+  /** 按 tenantId 检索；较小文档 ACL 集合可下推，调用方仍需二次复核。 */
   searchDescriptions(
     queryVector: number[],
-    options: { tenantId: string; topK: number },
+    options: {
+      tenantId: string;
+      topK: number;
+      allowedDocIds?: ReadonlySet<string>;
+    },
   ): Promise<RetrievalDescriptionVectorHit[]>;
 
   /** 返回租户下某文档已存在的描述向量 ID，用于索引对账。 */

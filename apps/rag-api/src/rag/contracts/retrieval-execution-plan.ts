@@ -10,6 +10,12 @@ export interface PlannedRetrievalQuery {
   weight: number;
 }
 
+export const RETRIEVAL_INITIAL_QUERY_LIMIT = 4;
+export const RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT = 2;
+export const RETRIEVAL_SUPPLEMENTAL_QUERY_LIMIT = 1;
+export const RETRIEVAL_TOTAL_QUERY_LIMIT = 6;
+export const RETRIEVAL_DEFAULT_CONCURRENCY = 4;
+
 /** Immutable retrieval decisions shared by chat entry points and retrieval implementations. */
 export interface RetrievalExecutionPlan {
   planVersion: 2;

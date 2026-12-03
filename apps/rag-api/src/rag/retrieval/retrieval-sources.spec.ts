@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import {
+  RetrievalCallLimiter,
   RetrievalSources,
   type SourceRecallRequest,
 } from './retrieval-sources';
@@ -65,6 +66,44 @@ function fixture(mode = 'fallback') {
 }
 
 describe('RetrievalSources degradation compatibility', () => {
+  it('keeps external provider concurrency within a shared request limit', async () => {
+    const f = fixture();
+    const limiter = new RetrievalCallLimiter(2);
+    let active = 0;
+    let maxActive = 0;
+    const track = async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+    };
+    f.embedding.embedQuery.mockImplementation(async () => {
+      await track();
+      return [0.1];
+    });
+    f.es.search.mockImplementation(async () => {
+      await track();
+      return [];
+    });
+    f.es.knnSearch.mockImplementation(async () => {
+      await track();
+      return [];
+    });
+    f.descriptions.searchByVector.mockImplementation(async () => {
+      await track();
+      return [];
+    });
+
+    await Promise.all(
+      Array.from({ length: 3 }, () =>
+        f.service.recall({ ...f.request, limiter }),
+      ),
+    );
+
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(2);
+  });
+
   it('keeps keyword hits when embedding fails and does not call ES without a query vector', async () => {
     const f = fixture();
     f.embedding.embedQuery.mockRejectedValue(new Error('embedding timeout'));
@@ -116,6 +155,71 @@ describe('RetrievalSources degradation compatibility', () => {
     });
     expect(result.descriptionUsed).toBe(false);
     expect(result.vectorSource).toBe('elasticsearch');
+  });
+
+  it('skips description search for supplemental planned queries', async () => {
+    const f = fixture('always');
+    f.es.knnSearch.mockResolvedValue([
+      { id: 'a', docId: 'doc-a', chunkIndex: 0, content: 'source', score: 0.9 },
+    ]);
+
+    const result = await f.service.recall({
+      ...f.request,
+      descriptionSearch: false,
+    });
+
+    expect(f.descriptions.searchByVector).not.toHaveBeenCalled();
+    expect(result.descriptionCandidateCount).toBe(0);
+    expect(result.descriptionFilteredCount).toBe(0);
+    expect(result.descriptionSourceChunkCount).toBe(0);
+  });
+
+  it('reports description candidates, ACL filters, and valid source chunks', async () => {
+    const f = fixture('always');
+    f.descriptions.searchByVector.mockImplementation(
+      async (_vector, options) => {
+        options.onDiagnostics?.({ candidateCount: 4, filteredCount: 2 });
+        return [
+          {
+            id: 'description-1',
+            tenantId: 'tenant',
+            docId: 'doc-a',
+            userId: 'user',
+            descriptionType: 'document_summary',
+            indexGeneration: 'generation-1',
+            docVersion: 'v1',
+            content: 'summary',
+            sourceChunkIds: ['chunk-a'],
+            score: 0.9,
+          },
+        ];
+      },
+    );
+    f.request.resolveDescriptionHits = jest.fn().mockResolvedValue([
+      {
+        id: 'chunk-a',
+        docId: 'doc-a',
+        chunkIndex: 0,
+        content: 'source chunk',
+        score: 0.9,
+      },
+    ]);
+
+    const result = await f.service.recall(f.request);
+
+    expect(f.descriptions.searchByVector).toHaveBeenCalledWith(
+      [0.1],
+      expect.objectContaining({
+        tenantId: 'tenant',
+        allowedDocIds: f.request.allowedDocIds,
+      }),
+    );
+    expect(result).toMatchObject({
+      descriptionCandidateCount: 4,
+      descriptionFilteredCount: 2,
+      descriptionSourceChunkCount: 1,
+      descriptionUsed: true,
+    });
   });
 
   it('keeps independent vector and local BM25 on an ES keyword outage', async () => {

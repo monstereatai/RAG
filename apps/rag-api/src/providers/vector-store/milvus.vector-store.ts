@@ -862,35 +862,81 @@ export class MilvusVectorStoreProvider
 
   async searchDescriptions(
     queryVector: number[],
-    options: { tenantId: string; topK: number },
+    options: {
+      tenantId: string;
+      topK: number;
+      allowedDocIds?: ReadonlySet<string>;
+    },
   ): Promise<RetrievalDescriptionVectorHit[]> {
     if (this.isCircuitOpen()) {
       throw new Error('Milvus description search circuit is open');
     }
+    if (options.allowedDocIds?.size === 0) return [];
+    const topK = Math.max(1, Math.min(Math.floor(options.topK), 300));
+    const allowedDocIds = options.allowedDocIds;
+    const docIds = allowedDocIds ? [...allowedDocIds] : [];
+    const batches =
+      allowedDocIds && allowedDocIds.size <= 1_000
+        ? chunkArray(docIds, 200)
+        : [undefined];
+    const searchLimit =
+      allowedDocIds && allowedDocIds.size > 1_000
+        ? Math.min(topK * 3, 300)
+        : topK;
+    const hits: RetrievalDescriptionVectorHit[] = [];
     try {
-      const result = await this.withTimeout(
-        this.client.search({
-          collection_name: this.descriptionCollection,
-          vector: queryVector,
-          limit: options.topK,
-          metric_type: MetricType.COSINE,
-          params: this.getSearchParams(),
-          output_fields: ['id', 'doc_id', 'tenant_id', 'user_id', 'content'],
-          filter: `tenant_id == "${escapeMilvusString(options.tenantId)}"`,
-          timeout: this.searchTimeoutMs,
-        }),
-        this.searchTimeoutMs + 200,
-        'Milvus description search',
-      );
+      for (const batch of batches) {
+        const filters = [
+          `tenant_id == "${escapeMilvusString(options.tenantId)}"`,
+        ];
+        if (batch) {
+          filters.push(
+            `doc_id in [${batch
+              .map((id) => `"${escapeMilvusString(id)}"`)
+              .join(',')}]`,
+          );
+        }
+        const result = await this.withTimeout(
+          this.client.search({
+            collection_name: this.descriptionCollection,
+            vector: queryVector,
+            limit: searchLimit,
+            metric_type: MetricType.COSINE,
+            params: this.getSearchParams(),
+            output_fields: ['id', 'doc_id', 'tenant_id', 'user_id', 'content'],
+            filter: filters.join(' && '),
+            timeout: this.searchTimeoutMs,
+          }),
+          this.searchTimeoutMs + 200,
+          'Milvus description search',
+        );
+        hits.push(
+          ...(result.results as Array<Record<string, unknown>>).map((hit) => ({
+            id: readMilvusString(hit, 'id'),
+            docId: readMilvusString(hit, 'doc_id'),
+            tenantId: readMilvusString(hit, 'tenant_id'),
+            userId: readMilvusString(hit, 'user_id'),
+            content: readMilvusString(hit, 'content'),
+            score: Number(hit['score'] ?? 0),
+          })),
+        );
+      }
       this.recordSuccess();
-      return (result.results as Array<Record<string, unknown>>).map((hit) => ({
-        id: readMilvusString(hit, 'id'),
-        docId: readMilvusString(hit, 'doc_id'),
-        tenantId: readMilvusString(hit, 'tenant_id'),
-        userId: readMilvusString(hit, 'user_id'),
-        content: readMilvusString(hit, 'content'),
-        score: Number(hit['score'] ?? 0),
-      }));
+      const uniqueHits = new Map<string, RetrievalDescriptionVectorHit>();
+      for (const hit of hits) {
+        if (
+          hit.tenantId !== options.tenantId ||
+          (allowedDocIds && !allowedDocIds.has(hit.docId))
+        ) {
+          continue;
+        }
+        const previous = uniqueHits.get(hit.id);
+        if (!previous || hit.score > previous.score)
+          uniqueHits.set(hit.id, hit);
+      }
+      return [...uniqueHits.values()]
+        .sort((left, right) => right.score - left.score)
+        .slice(0, topK);
     } catch (error) {
       this.recordFailure(error);
       throw error;

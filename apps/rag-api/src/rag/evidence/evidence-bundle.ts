@@ -19,6 +19,8 @@ export type EvidenceAssessmentStatus =
   | 'sufficient'
   | 'partial'
   | 'insufficient'
+  | 'conflict'
+  | 'restricted'
   | 'source_error';
 
 export interface EvidenceCoverage {

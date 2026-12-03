@@ -8,7 +8,10 @@ import {
 } from './agentic-rag.service.test-utils';
 import type { AgenticRagServiceInternals } from './agentic-rag.service.test-utils';
 import type { LlmInvokeOptions } from '../../providers/llm/llm-provider.interface';
-import { resolveAgenticRoute } from './agentic-rag-planning';
+import {
+  resolveAgenticRoute,
+  resolveAgenticRouteDecision,
+} from './agentic-rag-planning';
 
 describe('AgenticRagService budget boundaries', () => {
   it('routes Auto from the structured plan and evidence sufficiency', () => {
@@ -27,9 +30,43 @@ describe('AgenticRagService budget boundaries', () => {
     };
     const lookupPlan = createFallbackQueryPlan('资料里说了什么？');
 
-    expect(resolveAutoRoute(comparisonPlan, true)).toBe('agentic');
+    expect(resolveAutoRoute(comparisonPlan, true)).toBe('simple');
     expect(resolveAutoRoute(lookupPlan, true)).toBe('simple');
     expect(resolveAutoRoute(lookupPlan, false)).toBe('agentic');
+    expect(
+      resolveAutoRoute(
+        {
+          ...comparisonPlan,
+          taskType: 'synthesis',
+          subQueries: ['对象 A', '对象 B'],
+        },
+        true,
+      ),
+    ).toBe('simple');
+    expect(resolveAutoRoute({ ...lookupPlan, domain: 'realtime' }, true)).toBe(
+      'simple',
+    );
+    expect(
+      resolveAutoRoute({ ...lookupPlan, requiresDynamicPlanning: true }, true),
+    ).toBe('agentic');
+    expect(
+      resolveAgenticRouteDecision({
+        mode: 'auto',
+        queryPlan: comparisonPlan,
+        allowConversationStateAnswer: false,
+        multiIntent: true,
+        fastPathSufficient: true,
+      }),
+    ).toEqual({ route: 'simple', reasonCode: 'evidence_complete' });
+    expect(
+      resolveAgenticRouteDecision({
+        mode: 'simple',
+        queryPlan: { ...lookupPlan, requiresDynamicPlanning: true },
+        allowConversationStateAnswer: false,
+        multiIntent: false,
+        fastPathSufficient: true,
+      }),
+    ).toEqual({ route: 'agentic', reasonCode: 'dynamic_dependency' });
   });
 
   it.each([
@@ -40,6 +77,15 @@ describe('AgenticRagService budget boundaries', () => {
       allowConversationStateAnswer: false,
       multiIntent: false,
       fastPathSufficient: false,
+      expected: 'agentic' as const,
+    },
+    {
+      name: 'dynamic dependencies force Agentic even in simple mode',
+      mode: 'simple' as const,
+      plan: { requiresDynamicPlanning: true },
+      allowConversationStateAnswer: false,
+      multiIntent: false,
+      fastPathSufficient: true,
       expected: 'agentic' as const,
     },
     {
@@ -70,22 +116,22 @@ describe('AgenticRagService budget boundaries', () => {
       expected: 'simple' as const,
     },
     {
-      name: 'multi-intent plans force Agentic',
+      name: 'fixed multi-intent plans use Simple when Fast Path evidence is sufficient',
       mode: 'auto' as const,
       plan: {},
       allowConversationStateAnswer: false,
       multiIntent: true,
       fastPathSufficient: true,
-      expected: 'agentic' as const,
+      expected: 'simple' as const,
     },
     {
-      name: 'complex plans force Agentic despite sufficient fast-path evidence',
+      name: 'fixed comparison plans use Simple despite multiple subqueries',
       mode: 'auto' as const,
       plan: { taskType: 'comparison' as const },
       allowConversationStateAnswer: false,
       multiIntent: false,
       fastPathSufficient: true,
-      expected: 'agentic' as const,
+      expected: 'simple' as const,
     },
     {
       name: 'Auto uses the fast route when evidence is sufficient',

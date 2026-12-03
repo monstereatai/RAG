@@ -11,6 +11,7 @@ export const queryPlanSchema = z.object({
   taskType: z
     .enum(['lookup', 'procedure', 'comparison', 'synthesis'])
     .default('lookup'),
+  requiresDynamicPlanning: z.boolean().default(false),
   needsGraph: z.boolean().default(false),
   entities: z.array(z.string().trim().min(1).max(100)).max(10).default([]),
   filters: z
@@ -40,6 +41,7 @@ export function createFallbackQueryPlan(query: string): QueryPlan {
     standaloneQuery: query.trim(),
     subQueries: [],
     taskType: 'lookup',
+    requiresDynamicPlanning: false,
     needsGraph: false,
     entities: [],
     filters: {},

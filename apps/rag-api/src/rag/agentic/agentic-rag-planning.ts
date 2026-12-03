@@ -10,9 +10,36 @@ export function resolveAutoRoute(
   queryPlan: QueryPlan,
   fastPathSufficient: boolean,
 ): 'simple' | 'agentic' {
-  if (requiresAgenticPlan(queryPlan)) return 'agentic';
-  if (!fastPathSufficient) return 'agentic';
-  return 'simple';
+  return resolveAutoRouteDecision(queryPlan, fastPathSufficient).route;
+}
+
+export type AgenticRouteReasonCode =
+  | 'tool_execution_required'
+  | 'dynamic_dependency'
+  | 'explicit_simple_mode'
+  | 'explicit_agentic_mode'
+  | 'conversation_state_answer'
+  | 'evidence_complete'
+  | 'evidence_missing';
+
+export interface AgenticRouteDecision {
+  route: 'simple' | 'agentic';
+  reasonCode: AgenticRouteReasonCode;
+}
+
+export function resolveAutoRouteDecision(
+  queryPlan: QueryPlan,
+  fastPathSufficient: boolean,
+): AgenticRouteDecision {
+  if (queryPlan.action === 'execute') {
+    return { route: 'agentic', reasonCode: 'tool_execution_required' };
+  }
+  if (queryPlan.requiresDynamicPlanning) {
+    return { route: 'agentic', reasonCode: 'dynamic_dependency' };
+  }
+  return fastPathSufficient
+    ? { route: 'simple', reasonCode: 'evidence_complete' }
+    : { route: 'agentic', reasonCode: 'evidence_missing' };
 }
 
 export function resolveAgenticRoute(input: {
@@ -22,21 +49,36 @@ export function resolveAgenticRoute(input: {
   multiIntent: boolean;
   fastPathSufficient: boolean;
 }): 'simple' | 'agentic' {
-  if (input.queryPlan.action === 'execute') return 'agentic';
-  if (input.mode === 'simple') return 'simple';
-  if (input.mode === 'agentic') return 'agentic';
-  if (input.allowConversationStateAnswer) return 'simple';
-  if (input.multiIntent) return 'agentic';
-  return resolveAutoRoute(input.queryPlan, input.fastPathSufficient);
+  return resolveAgenticRouteDecision(input).route;
+}
+
+export function resolveAgenticRouteDecision(input: {
+  mode: 'simple' | 'agentic' | 'auto';
+  queryPlan: QueryPlan;
+  allowConversationStateAnswer: boolean;
+  multiIntent?: boolean;
+  fastPathSufficient: boolean;
+}): AgenticRouteDecision {
+  if (input.queryPlan.action === 'execute') {
+    return { route: 'agentic', reasonCode: 'tool_execution_required' };
+  }
+  if (input.queryPlan.requiresDynamicPlanning) {
+    return { route: 'agentic', reasonCode: 'dynamic_dependency' };
+  }
+  if (input.mode === 'simple') {
+    return { route: 'simple', reasonCode: 'explicit_simple_mode' };
+  }
+  if (input.mode === 'agentic') {
+    return { route: 'agentic', reasonCode: 'explicit_agentic_mode' };
+  }
+  if (input.allowConversationStateAnswer) {
+    return { route: 'simple', reasonCode: 'conversation_state_answer' };
+  }
+  return resolveAutoRouteDecision(input.queryPlan, input.fastPathSufficient);
 }
 
 export function requiresAgenticPlan(queryPlan: QueryPlan): boolean {
-  return (
-    queryPlan.subQueries.length > 0 ||
-    ['comparison', 'synthesis'].includes(queryPlan.taskType) ||
-    queryPlan.domain === 'realtime' ||
-    queryPlan.action === 'execute'
-  );
+  return queryPlan.requiresDynamicPlanning || queryPlan.action === 'execute';
 }
 
 export function buildSubQuestions(

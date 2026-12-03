@@ -114,50 +114,97 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
         subQuestion.question,
         evidence,
       );
-      const sufficient = gate.sufficient || Boolean(deterministicAnswer);
+      const isConflict = gate.status === 'conflict';
+      const sufficient =
+        !isConflict && (gate.sufficient || Boolean(deterministicAnswer));
       return {
         ...subQuestion,
         sufficient,
-        status: sufficient ? ('sufficient' as const) : ('needs_more' as const),
+        status: isConflict
+          ? ('conflict' as const)
+          : sufficient
+            ? ('sufficient' as const)
+            : ('needs_more' as const),
         reason: deterministicAnswer
-          ? '结构化证据可直接回答，保留当前片段进入生成与引用门禁'
+          ? isConflict
+            ? gate.reason
+            : '结构化证据可直接回答，保留当前片段进入生成与引用门禁'
           : gate.reason,
       };
     });
     const unresolved = evaluatedSubQuestions.filter((item) => !item.sufficient);
     const canUseSemanticCoverage =
       state.retrievedChunks.length > 0 && subQuestions.length === 1;
+    const localGate = this.assessRetrievedChunks(
+      state.query,
+      state.retrievedChunks,
+      retrieveOptions.queryPlan?.taskType,
+      subQuestions.map((item) => item.question),
+    );
 
     if (
       state.retrievedChunks.length === 0 ||
       (unresolved.length > 0 && !canUseSemanticCoverage)
     ) {
+      const evidenceStatus =
+        localGate.status === 'conflict'
+          ? 'conflict'
+          : state.retrievalStatus === 'source_error'
+            ? 'source_error'
+            : state.retrievalStatus === 'restricted' &&
+                state.retrievedChunks.length === 0
+              ? 'restricted'
+              : state.retrievedChunks.length === 0
+                ? 'insufficient'
+                : localGate.status;
+      const reasonCode =
+        localGate.status === 'conflict'
+          ? (localGate.reasonCode ?? 'version_conflict')
+          : evidenceStatus === 'source_error'
+            ? state.retrievalReasonCode || 'source_failure'
+            : evidenceStatus === 'restricted'
+              ? 'access_restricted'
+              : state.retrievalReasonCode === 'retrieval_budget_exhausted'
+                ? 'retrieval_budget_exhausted'
+                : state.retrievalReasonCode ||
+                  (state.retrievedChunks.length === 0
+                    ? 'no_evidence'
+                    : 'missing_aspects');
+      const retrievalReason =
+        localGate.status === 'conflict'
+          ? localGate.reason
+          : evidenceStatus === 'source_error'
+            ? '本地证据源调用失败，无法完成检索判断'
+            : evidenceStatus === 'restricted'
+              ? '当前权限范围内没有可访问的证据源'
+              : state.retrievalReasonCode === 'retrieval_budget_exhausted'
+                ? `检索预算已耗尽，仍有 ${unresolved.length} 个子问题缺少直接证据：${unresolved.map((item) => item.question).join('；')}`
+                : state.retrievedChunks.length === 0
+                  ? '没有检索到任何可用片段'
+                  : `仍有 ${unresolved.length} 个子问题缺少直接证据：${unresolved.map((item) => item.question).join('；')}`;
       const res = {
         retrievalSufficient: false,
-        retrievalReason:
-          state.retrievalStatus === 'source_error'
-            ? '本地证据源调用失败，无法完成检索判断'
-            : state.retrievedChunks.length === 0
-              ? '没有检索到任何可用片段'
-              : `仍有 ${unresolved.length} 个子问题缺少直接证据：${unresolved.map((item) => item.question).join('；')}`,
-        subQuestions: evaluatedSubQuestions,
+        retrievalReason,
+        retrievalReasonCode: reasonCode,
+        subQuestions: evaluatedSubQuestions.map((item) =>
+          (evidenceStatus === 'source_error' ||
+            evidenceStatus === 'restricted') &&
+          item.status !== 'conflict'
+            ? {
+                ...item,
+                status: evidenceStatus,
+                reason: retrievalReason,
+              }
+            : item,
+        ),
       };
       onEvent?.({
         type: 'sufficiency',
         data: {
           sufficient: res.retrievalSufficient,
-          reason: res.retrievalReason,
-          evidenceStatus:
-            state.retrievalStatus === 'source_error'
-              ? 'source_error'
-              : state.retrievedChunks.length === 0
-                ? 'insufficient'
-                : 'partial',
-          reasonCode:
-            state.retrievalReasonCode ||
-            (state.retrievalStatus === 'source_error'
-              ? 'source_failure'
-              : 'missing_aspects'),
+          reason: retrievalReason,
+          evidenceStatus,
+          reasonCode,
           missingAspects: unresolved.map((item) => item.question),
           coverage: evaluatedSubQuestions.map((item) => ({
             id: item.id,
@@ -170,13 +217,10 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
       return res;
     }
 
-    const localGate = this.assessRetrievedChunks(
-      state.query,
-      state.retrievedChunks,
-      retrieveOptions.queryPlan?.taskType,
-      subQuestions.map((item) => item.question),
-    );
-    if (!localGate.sufficient && !canUseSemanticCoverage) {
+    if (
+      !localGate.sufficient &&
+      (!canUseSemanticCoverage || localGate.status === 'conflict')
+    ) {
       onEvent?.({
         type: 'sufficiency',
         data: {
@@ -259,15 +303,22 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
       this.logger.log(`Retrieval sufficiency: sufficient=${result.sufficient}`);
 
       const deterministicAnswer = deterministicEvidenceAnswer;
-      const semanticCoverage = result.sufficient && canUseSemanticCoverage;
+      const hasDeterministicConflict = localGate.status === 'conflict';
+      const semanticCoverage =
+        result.sufficient &&
+        canUseSemanticCoverage &&
+        !hasDeterministicConflict;
       const sufficient =
-        (result.sufficient && (unresolved.length === 0 || semanticCoverage)) ||
-        Boolean(deterministicAnswer);
-      const resolvedReason = semanticCoverage
-        ? '单问题语义评估认为当前片段足以回答，仍须通过答案引用门禁'
-        : sufficient && !result.sufficient && deterministicAnswer
-          ? '结构化证据可直接回答，保留当前片段进入生成与引用门禁'
-          : result.reason;
+        !hasDeterministicConflict &&
+        ((result.sufficient && (unresolved.length === 0 || semanticCoverage)) ||
+          Boolean(deterministicAnswer));
+      const resolvedReason = hasDeterministicConflict
+        ? localGate.reason
+        : semanticCoverage
+          ? '单问题语义评估认为当前片段足以回答，仍须通过答案引用门禁'
+          : sufficient && !result.sufficient && deterministicAnswer
+            ? '结构化证据可直接回答，保留当前片段进入生成与引用门禁'
+            : result.reason;
       const resolvedSubQuestions = evaluatedSubQuestions.map((item) => {
         const itemSufficient = item.sufficient || semanticCoverage;
         return {
@@ -493,6 +544,7 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
             id: `web:${result.url}`,
             content: parts.join('\n'),
             docId: result.url,
+            sourceUri: result.url,
             chunkIndex: resultIndex,
             bm25Score: 0,
             cosineScore: 0,
@@ -523,6 +575,7 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
           0,
           this.maxRetrievedChunks,
         ),
+        ...(webChunks.length > 0 ? { rankingState: 'pending' as const } : {}),
         subQuestions: subQuestions.map((item) => ({
           ...item,
           evidenceIds: [
@@ -713,6 +766,16 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
 
       const passed = result.confidence >= this.confidenceThreshold;
       const retryCount = state.retryCount + 1;
+      const retryTarget =
+        result.retryTarget === 'retrieval' &&
+        state.rankingState !== undefined &&
+        state.rankingState !== 'pending'
+          ? 'generate'
+          : result.retryTarget;
+      const retryReason =
+        retryTarget === 'generate' && result.retryTarget === 'retrieval'
+          ? `${result.reason}；本轮补充检索预算已在最终排序前收敛，按已验证证据重新组织或拒答。`
+          : result.reason;
 
       this.logger.log(
         `Reflection: confidence=${result.confidence.toFixed(2)}, passed=${passed}, retry=${retryCount}/${this.maxRetries}, retryTarget=${result.retryTarget}`,
@@ -724,7 +787,7 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
           confidence: result.confidence,
           passed,
           retryCount,
-          reason: result.reason,
+          reason: retryReason,
         },
       });
 
@@ -734,8 +797,8 @@ export class AgenticRagEvidence extends AgenticRagRetrieval {
         retryCount,
         reflectionFeedback: passed
           ? ''
-          : `答案需要补充或修正：${result.reason}`.slice(0, 500),
-        retryTarget: result.retryTarget,
+          : `答案需要补充或修正：${retryReason}`.slice(0, 500),
+        retryTarget,
       };
     } catch (err) {
       await this.rethrowIfAbortedOrCancelled(err, config);

@@ -11,6 +11,7 @@ import type {
   RetrievalScope,
   RetrievedChunk,
 } from '../evidence/retrieval.types';
+import { sourceUriFromMetadata } from '../evidence/retrieval.types';
 import type { EvidenceAssessment } from './evidence-bundle';
 import { EvidencePolicyService } from './evidence-policy.service';
 import { GroundedAnswerGenerationService } from '../generation/grounded-answer-generation.service';
@@ -379,6 +380,7 @@ export class RagEvidenceService {
       retrievalSource: c.retrievalSource,
       contextRole: c.contextRole,
       citationLabel: c.citationLabel,
+      sourceUri: c.sourceUri ?? sourceUriFromMetadata(c.sourceMetadata),
     }));
   }
 }

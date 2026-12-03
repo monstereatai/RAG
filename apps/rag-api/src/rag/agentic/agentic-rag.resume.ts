@@ -422,6 +422,16 @@ export class AgenticRagResume extends AgenticRagEvidence {
       this.metricsService.observeAgentLoopDecision('max_retries');
       return 'end';
     }
+    if (
+      state.retryTarget === 'retrieval' &&
+      state.rankingState !== undefined &&
+      state.rankingState !== 'pending'
+    ) {
+      this.metricsService.observeAgentLoopDecision(
+        'retrieval_closed_after_final_rerank',
+      );
+      return 'generate';
+    }
     this.metricsService.observeAgentLoopDecision('retry');
     return state.retryTarget === 'retrieval' ? 'retrieval' : 'generate';
   }

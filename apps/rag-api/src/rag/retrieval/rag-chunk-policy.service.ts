@@ -103,7 +103,10 @@ export class RagChunkPolicyService {
     authoritativeEntries?: readonly Bm25PersistedEntry[],
   ): Awaited<ReturnType<VectorStoreProvider['similaritySearch']>> {
     const entriesById = new Map(
-      (authoritativeEntries ?? this.persistedEntries).map((entry) => [entry.id, entry]),
+      (authoritativeEntries ?? this.persistedEntries).map((entry) => [
+        entry.id,
+        entry,
+      ]),
     );
     const byChunkId = new Map<
       string,
@@ -219,7 +222,7 @@ export class RagChunkPolicyService {
     query: string,
     chunks: RetrievedChunk[],
     signal?: AbortSignal,
-  ): Promise<{ chunks: RetrievedChunk[]; applied: boolean }> {
+  ): ReturnType<RetrievalPostprocessor['applyRerank']> {
     return this.retrievalPostprocessor.applyRerank(query, chunks, signal);
   }
 

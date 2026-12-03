@@ -151,9 +151,12 @@ describe('RetrievalPostprocessor compatibility', () => {
     ]);
     expect(rerank).toHaveBeenCalledWith('query', input, 20, signal);
     rerank.mockRejectedValueOnce(new Error('provider unavailable'));
-    expect(await service.applyRerank('query', input)).toEqual({
+    expect(await service.applyRerank('query', input)).toMatchObject({
       chunks: input,
       applied: false,
+      attempted: true,
+      degraded: true,
+      candidateCount: 2,
     });
     expect(input[0].rerankScore).toBeUndefined();
   });

@@ -276,19 +276,37 @@ export class RetrievalPostprocessor {
     query: string,
     chunks: RetrievedChunk[],
     signal?: AbortSignal,
-  ): Promise<{ chunks: RetrievedChunk[]; applied: boolean }> {
+  ): Promise<{
+    chunks: RetrievedChunk[];
+    applied: boolean;
+    attempted: boolean;
+    degraded: boolean;
+    candidateCount: number;
+  }> {
     if (
       chunks.length < 2 ||
       !this.isRerankEnabled() ||
       !this.rerankService ||
       !this.rerankService.isEnabled()
     ) {
-      return { chunks, applied: false };
+      return {
+        chunks,
+        applied: false,
+        attempted: false,
+        degraded: false,
+        candidateCount: chunks.length,
+      };
     }
     const topN = this.intConfig('RAG_RERANK_TOP_N', 20, 1, 50);
     const candidates = chunks.slice(0, topN);
     if (candidates.length < 2) {
-      return { chunks, applied: false };
+      return {
+        chunks,
+        applied: false,
+        attempted: false,
+        degraded: false,
+        candidateCount: candidates.length,
+      };
     }
     try {
       const reranked = signal
@@ -296,7 +314,13 @@ export class RetrievalPostprocessor {
         : await this.rerankService.rerank(query, candidates, topN);
       // rerank 服务短路（未真正调用远端）时会原样返回同一数组，视为未生效
       if (reranked === candidates || reranked.length === 0) {
-        return { chunks, applied: false };
+        return {
+          chunks,
+          applied: false,
+          attempted: true,
+          degraded: true,
+          candidateCount: candidates.length,
+        };
       }
       const rerankScoreById = new Map(
         reranked.map((chunk) => [chunk.id, chunk.totalScore]),
@@ -317,12 +341,21 @@ export class RetrievalPostprocessor {
       return {
         chunks: [...rerankedHead, ...chunks.slice(topN)],
         applied: true,
+        attempted: true,
+        degraded: false,
+        candidateCount: candidates.length,
       };
     } catch (err) {
       this.logger.warn(
         `DashScope rerank failed, keep original order: ${(err as Error).message}`,
       );
-      return { chunks, applied: false };
+      return {
+        chunks,
+        applied: false,
+        attempted: true,
+        degraded: true,
+        candidateCount: candidates.length,
+      };
     }
   }
 
@@ -424,8 +457,8 @@ export class RetrievalPostprocessor {
 
     for (const hit of hits) {
       add(hit);
-      const sameDocument = entries.filter((entry) =>
-        entry.docId === hit.docId && this.sameSourceFile(entry, hit),
+      const sameDocument = entries.filter(
+        (entry) => entry.docId === hit.docId && this.sameSourceFile(entry, hit),
       );
       for (const entry of sameDocument) {
         const distance = Math.abs(entry.chunkIndex - hit.chunkIndex);
@@ -454,15 +487,19 @@ export class RetrievalPostprocessor {
 
   /** A ZIP repository shares one docId; code expansion must stay in one file. */
   private sameSourceFile(entry: IndexedChunk, hit: RetrievedChunk): boolean {
-    if (entry.documentType !== 'code' && hit.documentType !== 'code') return true;
+    if (entry.documentType !== 'code' && hit.documentType !== 'code')
+      return true;
     const filePath = (raw?: string | null): string | null => {
       if (!raw) return null;
       try {
         const data: unknown = JSON.parse(raw);
-        if (!data || typeof data !== 'object' || !('filePath' in data)) return null;
+        if (!data || typeof data !== 'object' || !('filePath' in data))
+          return null;
         const path = (data as { filePath: unknown }).filePath;
         return typeof path === 'string' && path.length > 0 ? path : null;
-      } catch { return null; }
+      } catch {
+        return null;
+      }
     };
     const entryPath = filePath(entry.sourceMetadata);
     return Boolean(entryPath && entryPath === filePath(hit.sourceMetadata));

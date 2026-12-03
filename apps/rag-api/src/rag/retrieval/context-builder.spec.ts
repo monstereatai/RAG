@@ -1,4 +1,8 @@
-import { ContextBuilder, retrievalProfileForTaskType } from './context-builder';
+import {
+  ContextBuilder,
+  retrievalProfileForTaskType,
+  tokenizeForMmr,
+} from './context-builder';
 import type { RetrievedChunk } from '../evidence/retrieval.types';
 
 function chunk(
@@ -70,5 +74,83 @@ describe('ContextBuilder', () => {
     ]);
     expect(result.context).toContain('[片段 1｜hit]');
     expect(result.context).toContain('[片段 4｜hit]');
+  });
+
+  it('uses rerank relevance and selects a distinct Chinese passage after a near duplicate', () => {
+    const profile = {
+      ...retrievalProfileForTaskType('lookup'),
+      candidateDepth: 3,
+      finalTopK: 2,
+      maxChunksPerDocument: 3,
+    };
+    const result = new ContextBuilder().build(
+      [
+        {
+          ...chunk(
+            'c1',
+            'd1',
+            '活动规则：每日完成两场任务即可领取奖励。',
+            0.95,
+          ),
+          rerankScore: 0.75,
+        },
+        {
+          ...chunk(
+            'c2',
+            'd2',
+            '活动规则：每日完成两场任务即可获得活动奖励。',
+            0.99,
+          ),
+          rerankScore: 0.73,
+        },
+        {
+          ...chunk('c3', 'd3', '活动时间：七月开放，八月结束。', 0.2),
+          rerankScore: 0.72,
+        },
+      ],
+      profile,
+      '活动规则',
+    );
+
+    expect(result.chunks.map((item) => item.id)).toEqual(['c1', 'c3']);
+  });
+
+  it('falls back to totalScore when rerank scores are absent', () => {
+    const profile = {
+      ...retrievalProfileForTaskType('lookup'),
+      candidateDepth: 2,
+      finalTopK: 1,
+      maxChunksPerDocument: 2,
+    };
+    const result = new ContextBuilder().build(
+      [
+        chunk('c1', 'd1', 'key low result', 0.2),
+        chunk('c2', 'd2', 'key high result', 0.9),
+      ],
+      profile,
+      'key',
+    );
+
+    expect(result.chunks.map((item) => item.id)).toEqual(['c2', 'c1']);
+  });
+
+  it('tokenizes Chinese, mixed text, conditions, negation, dates and versions', () => {
+    const tokens = tokenizeForMmr(
+      '仅当用户未提交 v2.1.0 版本，2026-12-03 前不得发布 OpenAI RAG 工具。',
+    );
+
+    expect([...tokens]).toEqual(
+      expect.arrayContaining([
+        '仅当',
+        '未提',
+        '不得',
+        'v2.1.0',
+        '2026-12-03',
+        'openai',
+        'rag',
+      ]),
+    );
+    expect(tokenizeForMmr('')).toEqual(new Set());
+    expect(tokenizeForMmr('法')).toEqual(new Set(['法']));
   });
 });

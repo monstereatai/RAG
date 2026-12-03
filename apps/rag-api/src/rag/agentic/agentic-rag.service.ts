@@ -26,7 +26,7 @@ import { TracingService } from '../../modules/tracing/tracing.service';
 import { AgenticArtifactStoreService } from './agentic-artifact-store.service';
 import { AgenticAnswerGenerationService } from './agentic-answer-generation.service';
 import { AgentLoopService } from '../../modules/agent-loop/agent-loop.service';
-import { AgenticRagState } from './agentic-rag.state';
+import { AgenticRagState, type AgenticRagStateType } from './agentic-rag.state';
 import { StateGraph, START, END } from '@langchain/langgraph';
 export { type AgenticRagRunResult } from './agentic-rag.types';
 
@@ -155,12 +155,10 @@ export class AgenticRagService extends AgenticRagExecution {
     workflow.addConditionalEdges(
       'sufficiency',
       (state) => {
-        if (state.retrievalSufficient || state.webSearchAttempted) {
-          return 'rerank';
-        }
-        return 'webSearchFallback';
+        return this.routeAfterSufficiency(state);
       },
       {
+        retrieval: 'retrieval',
         rerank: 'rerank',
         webSearchFallback: 'webSearchFallback',
       },
@@ -202,5 +200,30 @@ export class AgenticRagService extends AgenticRagExecution {
     this.app = workflow.compile({
       checkpointer: this.checkpointer,
     });
+  }
+
+  routeAfterSufficiency(
+    state: Pick<
+      AgenticRagStateType,
+      | 'retrievalSufficient'
+      | 'webSearchAttempted'
+      | 'supplementalRetrievalAvailable'
+      | 'retrievalReasonCode'
+      | 'retrievalStatus'
+      | 'subQuestions'
+    >,
+  ): 'retrieval' | 'rerank' | 'webSearchFallback' {
+    if (state.retrievalSufficient || state.webSearchAttempted) return 'rerank';
+    if (
+      state.retrievalReasonCode === 'version_conflict' ||
+      state.retrievalStatus === 'restricted' ||
+      state.subQuestions.some((item) =>
+        ['conflict', 'restricted'].includes(item.status),
+      )
+    ) {
+      return 'rerank';
+    }
+    if (state.supplementalRetrievalAvailable) return 'retrieval';
+    return 'webSearchFallback';
   }
 }

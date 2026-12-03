@@ -17,16 +17,21 @@ import type {
   RetrievalScope,
   RetrievedChunk,
 } from '../evidence/retrieval.types';
-import type { RetrievalExecutionPlan } from '../contracts/retrieval-execution-plan';
+import {
+  RETRIEVAL_DEFAULT_CONCURRENCY,
+  RETRIEVAL_INITIAL_QUERY_LIMIT,
+  type RetrievalExecutionPlan,
+} from '../contracts/retrieval-execution-plan';
 import type { RetrieveOptions } from '../contracts/rag-types';
 import { RagIndexService } from '../indexing/rag-index.service';
 import { RagChunkPolicyService } from './rag-chunk-policy.service';
 import type { Bm25PersistedEntry } from '../indexing/bm25-store';
 import { ContextBuilder, retrievalProfileForTaskType } from './context-builder';
 import { fusePlannedQueryRuns } from './planned-query-fusion';
-import { normalizeQuery } from './query-normalizer';
+import type { PlannedFusionCandidateProvenance } from './planned-query-fusion';
+import { normalizePlannedQueries, normalizeQuery } from './query-normalizer';
 import { RetrievalPostprocessor } from './retrieval-postprocessor';
-import { RetrievalSources } from './retrieval-sources';
+import { RetrievalCallLimiter, RetrievalSources } from './retrieval-sources';
 import { SupplementalEvidenceRetriever } from './supplemental-evidence-retriever';
 import { AuthoritativeChunkService } from './authoritative-chunk.service';
 
@@ -116,10 +121,16 @@ export class RagRetrievalService {
     options: RetrieveOptions = {},
     userId?: string,
   ): Promise<DetailedRetrievalResult> {
-    const plannedQueries = executionPlan.queries
-      .map((item) => ({ ...item, text: item.text.trim() }))
-      .filter((item) => item.text.length > 0);
     const fallbackQuery = options.rankingQuery?.trim() ?? '';
+    const plannedOriginal = executionPlan.queries.find(
+      (item) => item.kind === 'original',
+    )?.text;
+    const originalRawQuery = plannedOriginal?.trim() || fallbackQuery;
+    const plannedQueries = normalizePlannedQueries(
+      executionPlan.queries,
+      originalRawQuery,
+      RETRIEVAL_INITIAL_QUERY_LIMIT,
+    );
     const queries =
       plannedQueries.length > 0
         ? plannedQueries
@@ -133,12 +144,14 @@ export class RagRetrievalService {
             ]
           : [];
     const originalQuery = normalizeQuery(
-      queries.find((item) => item.kind === 'original')?.text ??
-        queries[0]?.text ??
-        fallbackQuery,
+      fallbackQuery ||
+        queries.find((item) => item.kind === 'original')?.text ||
+        queries[0]?.text ||
+        '',
     );
     const profile = executionPlan.profile;
     const originalIndex = queries.findIndex((item) => item.kind === 'original');
+    const retrievalCallLimiter = this.createRetrievalCallLimiter();
     const queryRuns = await Promise.allSettled(
       queries.map((plannedQuery, index) =>
         this.retrieveDetailed(
@@ -161,6 +174,7 @@ export class RagRetrievalService {
             },
           },
           userId,
+          retrievalCallLimiter,
         ),
       ),
     );
@@ -170,7 +184,26 @@ export class RagRetrievalService {
       queryRuns,
       supplementalEvidence: options.supplementalEvidence,
       rankScore: (rank) => this.chunkPolicy.rankScore(rank),
+      candidateRanks: (run) => [
+        ...(run.diagnostics.candidates?.keyword ?? []).map(
+          (candidate, index) => ({
+            id: candidate.id,
+            channel: 'keyword' as const,
+            rawRank: candidate.rawRank ?? index + 1,
+          }),
+        ),
+        ...(run.diagnostics.candidates?.vector ?? []).map(
+          (candidate, index) => ({
+            id: candidate.id,
+            channel: 'vector' as const,
+            rawRank: candidate.rawRank ?? index + 1,
+          }),
+        ),
+      ],
     });
+    const candidateProvenanceById = new Map(
+      fusion.candidateProvenance.map((candidate) => [candidate.id, candidate]),
+    );
     for (const failure of fusion.failures) {
       this.logger.warn(
         `Planned retrieval failed for ${failure.kind}: ${failure.message}`,
@@ -199,37 +232,39 @@ export class RagRetrievalService {
       }
     }
 
-    let rerankOutcome: { chunks: RetrievedChunk[]; applied: boolean };
-    if (merged.length > 0) {
-      const rerankStartedAt = process.hrtime.bigint();
-      try {
-        rerankOutcome = await this.chunkPolicy.applyRerank(
-          originalQuery,
-          merged,
-          options.signal,
-        );
-      } catch (error) {
-        this.metricsService.observeRetrievalStage(
-          'rerank',
-          'error',
-          Number(process.hrtime.bigint() - rerankStartedAt) / 1e9,
-        );
-        throw error;
-      }
-      if (rerankOutcome.applied) {
-        this.metricsService.observeRetrievalStage(
-          'rerank',
-          'success',
-          Number(process.hrtime.bigint() - rerankStartedAt) / 1e9,
-        );
-        this.metricsService.observeRetrievalRecalled(
-          'rerank',
-          'rerank',
-          rerankOutcome.chunks.length,
-        );
-      }
-    } else {
-      rerankOutcome = { chunks: [], applied: false };
+    const rerankStartedAt = process.hrtime.bigint();
+    const rerankOutcome =
+      !options.skipRerank && merged.length > 0
+        ? await this.chunkPolicy.applyRerank(
+            originalQuery,
+            merged,
+            options.signal,
+          )
+        : {
+            chunks: merged,
+            applied: false,
+            attempted: false,
+            degraded: false,
+            candidateCount: merged.length,
+          };
+    const rerankElapsedSeconds =
+      Number(process.hrtime.bigint() - rerankStartedAt) / 1e9;
+    if (rerankOutcome.attempted) {
+      this.metricsService.observeRerankCall(
+        'simple',
+        rerankOutcome.degraded ? 'degraded' : 'success',
+        rerankOutcome.candidateCount,
+      );
+      this.metricsService.observeRetrievalStage(
+        'rerank',
+        rerankOutcome.degraded ? 'error' : 'success',
+        rerankElapsedSeconds,
+      );
+      this.metricsService.observeRetrievalRecalled(
+        'rerank',
+        'rerank',
+        rerankOutcome.chunks.length,
+      );
     }
 
     const globalAllowedDocIds = userId
@@ -276,9 +311,22 @@ export class RagRetrievalService {
       budgetRemoved: built.stats.budgetRemoved,
       contextCharacters: built.stats.contextCharacters,
       contextualQueryUsed: queries.length > 1,
-      degradedChannels: [...new Set(queryRuns.flatMap((run) =>
-        run.status === 'fulfilled' ? (run.value.diagnostics.degradedChannels ?? []) : [],
-      ))],
+      rerank: {
+        attempted: rerankOutcome.attempted,
+        applied: rerankOutcome.applied,
+        candidateCount: rerankOutcome.candidateCount,
+        elapsedMs: rerankOutcome.attempted ? rerankElapsedSeconds * 1000 : 0,
+        degraded: rerankOutcome.degraded,
+      },
+      degradedChannels: [
+        ...new Set(
+          queryRuns.flatMap((run) =>
+            run.status === 'fulfilled'
+              ? (run.value.diagnostics.degradedChannels ?? [])
+              : [],
+          ),
+        ),
+      ],
       ...(bm25FallbackChunks.length > 0
         ? { retrievalFallback: 'bm25' as const }
         : {}),
@@ -311,6 +359,15 @@ export class RagRetrievalService {
               : 0),
           0,
         ),
+        descriptionFilteredCandidates: queryRuns.reduce(
+          (sum, result) =>
+            sum +
+            (result.status === 'fulfilled'
+              ? (result.value.diagnostics.stages
+                  ?.descriptionFilteredCandidates ?? 0)
+              : 0),
+          0,
+        ),
         descriptionSourceChunks: queryRuns.reduce(
           (sum, result) =>
             sum +
@@ -339,7 +396,12 @@ export class RagRetrievalService {
               ? (result.value.diagnostics.candidates?.keyword ?? [])
               : [],
           )
-          .concat(this.snapshotCandidates(bm25FallbackChunks))
+          .concat(
+            this.snapshotCandidates(bm25FallbackChunks, {
+              query: originalQuery,
+              channel: 'keyword',
+            }),
+          )
           .slice(0, 50),
         vector: queryRuns
           .flatMap((result) =>
@@ -348,10 +410,16 @@ export class RagRetrievalService {
               : [],
           )
           .slice(0, 50),
-        fused: this.snapshotCandidates(merged),
-        rerankInput: this.snapshotCandidates(merged),
-        reranked: this.snapshotCandidates(rerankOutcome.chunks),
-        context: this.snapshotCandidates(built.chunks),
+        fused: this.snapshotCandidates(merged, { candidateProvenanceById }),
+        rerankInput: this.snapshotCandidates(merged, {
+          candidateProvenanceById,
+        }),
+        reranked: this.snapshotCandidates(rerankOutcome.chunks, {
+          candidateProvenanceById,
+        }),
+        context: this.snapshotCandidates(built.chunks, {
+          candidateProvenanceById,
+        }),
       },
     };
     return {
@@ -371,7 +439,10 @@ export class RagRetrievalService {
     query: string,
     options: RetrieveOptions = {},
     userId?: string,
+    callLimiter?: RetrievalCallLimiter,
   ): Promise<DetailedRetrievalResult> {
+    const retrievalCallLimiter =
+      callLimiter ?? this.createRetrievalCallLimiter();
     const vectorSearch = options.vectorSearch ?? true;
     const normalizedQuery = normalizeQuery(query);
     const profile =
@@ -407,6 +478,7 @@ export class RagRetrievalService {
           userId,
           allowedDocIds ?? undefined,
           isDocumentVisible,
+          retrievalCallLimiter,
         )
       : Promise.resolve(graphProbeDisabled);
     const imageQueryKind = options.executionPlan?.queries[0]?.kind;
@@ -417,6 +489,7 @@ export class RagRetrievalService {
             userId,
             allowedDocIds ?? undefined,
             isDocumentVisible,
+            retrievalCallLimiter,
           )
         : Promise.resolve(
             this.supplementalEvidenceRetriever.skippedImageProbe(
@@ -437,6 +510,7 @@ export class RagRetrievalService {
       cosineHits,
       vectorSource,
       descriptionCandidateCount,
+      descriptionFilteredCount,
       descriptionSourceChunkCount,
       keywordFailed,
       vectorFailed,
@@ -444,6 +518,10 @@ export class RagRetrievalService {
       normalizedQuery,
       candidateDepth,
       vectorSearch,
+      descriptionSearch:
+        !options.executionPlan ||
+        options.executionPlan.queries[0]?.kind === 'original',
+      limiter: retrievalCallLimiter,
       userId,
       tenantId: options.tenantId,
       scope: options.scope,
@@ -462,27 +540,42 @@ export class RagRetrievalService {
             )
           : undefined;
         return this.chunkPolicy.mapDescriptionHitsToSourceChunks(
-          hits, query, ids, owner, scope, entries,
+          hits,
+          query,
+          ids,
+          owner,
+          scope,
+          entries,
         );
       },
       verifyLegacyVectorHits: this.authoritativeChunks
         ? async (hits) => {
             const raw = hits.map((hit) => ({
-              ...hit, bm25Score: 0, cosineScore: hit.score, totalScore: hit.score,
+              ...hit,
+              bm25Score: 0,
+              cosineScore: hit.score,
+              totalScore: hit.score,
             }));
-            const trusted = await this.authoritativeChunks!.hydrateCandidates(raw, {
-              userId,
-              tenantId: options.tenantId,
-              allowedDocIds: allowedDocIds ?? undefined,
-            });
+            const trusted = await this.authoritativeChunks!.hydrateCandidates(
+              raw,
+              {
+                userId,
+                tenantId: options.tenantId,
+                allowedDocIds: allowedDocIds ?? undefined,
+              },
+            );
             return trusted
-              .filter((chunk) =>
-                this.chunkPolicy.isLifecycleVisible(chunk, options.scope) &&
-                this.chunkPolicy.matchesScope(chunk, options.scope),
+              .filter(
+                (chunk) =>
+                  this.chunkPolicy.isLifecycleVisible(chunk, options.scope) &&
+                  this.chunkPolicy.matchesScope(chunk, options.scope),
               )
               .map((chunk) => ({
-                id: chunk.id, docId: chunk.docId, chunkIndex: chunk.chunkIndex,
-                content: chunk.content, score: chunk.cosineScore,
+                id: chunk.id,
+                docId: chunk.docId,
+                chunkIndex: chunk.chunkIndex,
+                content: chunk.content,
+                score: chunk.cosineScore,
               }));
           }
         : undefined,
@@ -516,29 +609,31 @@ export class RagRetrievalService {
       .sort((a, b) => b.totalScore - a.totalScore);
     // DashScope 重排：authority/scope 过滤排序后、最终截断前执行，只调整顺序并挂 rerankScore
     const rerankStartedAt = process.hrtime.bigint();
-    let rerankOutcome: { chunks: typeof scoped; applied: boolean };
-    try {
-      rerankOutcome = options.skipRerank
-        ? { chunks: scoped, applied: false }
-        : await this.chunkPolicy.applyRerank(
-            options.rankingQuery ?? normalizedQuery,
-            scoped,
-            options.signal,
-          );
-    } catch (error) {
-      this.metricsService.observeRetrievalStage(
-        'rerank',
-        'error',
-        Number(process.hrtime.bigint() - rerankStartedAt) / 1e9,
+    const rerankOutcome = options.skipRerank
+      ? {
+          chunks: scoped,
+          applied: false,
+          attempted: false,
+          degraded: false,
+          candidateCount: scoped.length,
+        }
+      : await this.chunkPolicy.applyRerank(
+          options.rankingQuery ?? normalizedQuery,
+          scoped,
+          options.signal,
+        );
+    const rerankElapsedSeconds =
+      Number(process.hrtime.bigint() - rerankStartedAt) / 1e9;
+    if (rerankOutcome.attempted) {
+      this.metricsService.observeRerankCall(
+        'simple',
+        rerankOutcome.degraded ? 'degraded' : 'success',
+        rerankOutcome.candidateCount,
       );
-      throw error;
-    }
-    // 未启用或短路（未真正调用远端）时不记录耗时，避免污染 P95/P99
-    if (rerankOutcome.applied) {
       this.metricsService.observeRetrievalStage(
         'rerank',
-        'success',
-        Number(process.hrtime.bigint() - rerankStartedAt) / 1e9,
+        rerankOutcome.degraded ? 'error' : 'success',
+        rerankElapsedSeconds,
       );
       this.metricsService.observeRetrievalRecalled(
         'rerank',
@@ -569,9 +664,9 @@ export class RagRetrievalService {
     );
     const shouldMergeGraph = graphRequested;
     const shouldMergeImages = imageProbe.hits.length > 0;
-    const supplementaryDocIds = [...new Set(
-      [...graphChunks, ...imageChunks].map((chunk) => chunk.docId),
-    )];
+    const supplementaryDocIds = [
+      ...new Set([...graphChunks, ...imageChunks].map((chunk) => chunk.docId)),
+    ];
     const visibleEvidenceDocIds = this.authoritativeChunks
       ? await this.authoritativeChunks.loadVisibleEvidenceDocIds(
           supplementaryDocIds,
@@ -582,39 +677,45 @@ export class RagRetrievalService {
           },
           options.scope,
         )
-      : new Set(supplementaryDocIds.filter((docId) =>
-          this.chunkPolicy.isEvidenceDocumentVisible(
-            docId, userId, allowedDocIds ?? undefined, options.scope,
+      : new Set(
+          supplementaryDocIds.filter((docId) =>
+            this.chunkPolicy.isEvidenceDocumentVisible(
+              docId,
+              userId,
+              allowedDocIds ?? undefined,
+              options.scope,
+            ),
           ),
-        ));
-    const authoritativeContext = !options.candidateOnly && this.authoritativeChunks
-      ? await this.authoritativeChunks.loadContextChunks(
-          ranked.map((chunk) => chunk.docId),
-          {
-            tenantId: options.tenantId,
-            userId,
-            allowedDocIds: allowedDocIds ?? undefined,
-          },
-        )
-      : undefined;
+        );
+    const authoritativeContext =
+      !options.candidateOnly && this.authoritativeChunks
+        ? await this.authoritativeChunks.loadContextChunks(
+            ranked.map((chunk) => chunk.docId),
+            {
+              tenantId: options.tenantId,
+              userId,
+              allowedDocIds: allowedDocIds ?? undefined,
+            },
+          )
+        : undefined;
     const expanded = options.candidateOnly
       ? ranked
       : authoritativeContext
-      ? this.chunkPolicy.expandContextChunksFrom(
-          authoritativeContext,
-          ranked,
-          profile,
-          userId,
-          options.scope,
-          allowedDocIds ?? undefined,
-        )
-      : this.chunkPolicy.expandContextChunks(
-          ranked,
-          profile,
-          userId,
-          options.scope,
-          allowedDocIds ?? undefined,
-        );
+        ? this.chunkPolicy.expandContextChunksFrom(
+            authoritativeContext,
+            ranked,
+            profile,
+            userId,
+            options.scope,
+            allowedDocIds ?? undefined,
+          )
+        : this.chunkPolicy.expandContextChunks(
+            ranked,
+            profile,
+            userId,
+            options.scope,
+            allowedDocIds ?? undefined,
+          );
     const visibleGraphChunks = graphChunks.filter((chunk) =>
       visibleEvidenceDocIds.has(chunk.docId),
     );
@@ -646,6 +747,9 @@ export class RagRetrievalService {
           },
         }
       : this.contextBuilder.build(stagedChunks, profile, normalizedQuery);
+    const fusionRankById = new Map(
+      fused.map((chunk, index) => [chunk.id, index + 1]),
+    );
     const diagnostics: RetrievalDiagnostics = {
       intent: profile.intent,
       candidateDepth: profile.candidateDepth,
@@ -660,6 +764,13 @@ export class RagRetrievalService {
       documentLimitRemoved: built.stats.documentLimitRemoved,
       budgetRemoved: built.stats.budgetRemoved,
       contextCharacters: built.stats.contextCharacters,
+      rerank: {
+        attempted: rerankOutcome.attempted,
+        applied: rerankOutcome.applied,
+        candidateCount: rerankOutcome.candidateCount,
+        elapsedMs: rerankOutcome.attempted ? rerankElapsedSeconds * 1000 : 0,
+        degraded: rerankOutcome.degraded,
+      },
       graphProbe: {
         ...graphProbe,
         factCount: visibleGraphChunks.length,
@@ -675,6 +786,7 @@ export class RagRetrievalService {
         keywordCandidates: bm25Hits.length,
         vectorCandidates: cosineHits.length,
         descriptionCandidates: descriptionCandidateCount,
+        descriptionFilteredCandidates: descriptionFilteredCount,
         descriptionSourceChunks: descriptionSourceChunkCount,
         fusedCandidates: fusedCandidateCount,
         scopedCandidates: scoped.length,
@@ -683,12 +795,34 @@ export class RagRetrievalService {
         filteredByBudget: built.stats.budgetRemoved,
       },
       candidates: {
-        keyword: this.snapshotCandidates(bm25Hits),
-        vector: this.snapshotCandidates(cosineHits),
-        fused: this.snapshotCandidates(fused),
-        rerankInput: this.snapshotCandidates(scoped),
-        reranked: this.snapshotCandidates(ranked),
-        context: this.snapshotCandidates(built.chunks),
+        keyword: this.snapshotCandidates(bm25Hits, {
+          query: normalizedQuery,
+          channel: 'keyword',
+        }),
+        vector: this.snapshotCandidates(cosineHits, {
+          query: normalizedQuery,
+          channel: 'vector',
+        }),
+        fused: this.snapshotCandidates(fused, {
+          query: normalizedQuery,
+          channel: 'hybrid',
+          fusionRankById,
+        }),
+        rerankInput: this.snapshotCandidates(scoped, {
+          query: normalizedQuery,
+          channel: 'hybrid',
+          fusionRankById,
+        }),
+        reranked: this.snapshotCandidates(ranked, {
+          query: normalizedQuery,
+          channel: 'hybrid',
+          fusionRankById,
+        }),
+        context: this.snapshotCandidates(built.chunks, {
+          query: normalizedQuery,
+          channel: 'hybrid',
+          fusionRankById,
+        }),
       },
     };
     // cd：记录监控，那种检索问题，留下多少片段，有多少相邻片段，上下文多少字符
@@ -739,6 +873,20 @@ export class RagRetrievalService {
     );
   }
 
+  private createRetrievalCallLimiter(): RetrievalCallLimiter {
+    const configured = Number(
+      this.configService.get<number>('retrieval.maxConcurrentCalls') ??
+        RETRIEVAL_DEFAULT_CONCURRENCY,
+    );
+    const maxConcurrentCalls = Number.isFinite(configured)
+      ? Math.max(
+          1,
+          Math.min(RETRIEVAL_DEFAULT_CONCURRENCY, Math.floor(configured)),
+        )
+      : RETRIEVAL_DEFAULT_CONCURRENCY;
+    return new RetrievalCallLimiter(maxConcurrentCalls);
+  }
+
   private snapshotCandidates(
     chunks: Array<{
       id: string;
@@ -749,19 +897,58 @@ export class RagRetrievalService {
       rerankScore?: number;
       retrievalSource?: RetrievedChunk['retrievalSource'];
     }>,
+    options: {
+      query?: string;
+      channel?: 'keyword' | 'vector' | 'hybrid' | 'supplemental';
+      fusionRankById?: ReadonlyMap<string, number>;
+      candidateProvenanceById?: ReadonlyMap<
+        string,
+        PlannedFusionCandidateProvenance
+      >;
+    } = {},
   ): RetrievalCandidateSnapshot[] {
-    return chunks.slice(0, 50).map((chunk) => ({
-      id: chunk.id,
-      docId: chunk.docId,
-      chunkIndex: chunk.chunkIndex,
-      score: Number((chunk.totalScore ?? chunk.score ?? 0).toFixed(6)),
-      ...(chunk.rerankScore === undefined
-        ? {}
-        : { rerankScore: chunk.rerankScore }),
-      ...(chunk.retrievalSource
-        ? { retrievalSource: chunk.retrievalSource }
-        : {}),
-    }));
+    return chunks.slice(0, 50).map((chunk, index) => {
+      const provenance = options.candidateProvenanceById?.get(chunk.id);
+      const channel =
+        options.channel ??
+        (provenance
+          ? 'hybrid'
+          : chunk.retrievalSource === 'bm25'
+            ? 'keyword'
+            : chunk.retrievalSource === 'vector'
+              ? 'vector'
+              : chunk.retrievalSource === 'web' ||
+                  chunk.retrievalSource === 'obsidian' ||
+                  chunk.retrievalSource === 'attachment' ||
+                  chunk.retrievalSource === 'expansion'
+                ? 'supplemental'
+                : undefined);
+      const fusionRank =
+        options.fusionRankById?.get(chunk.id) ?? provenance?.fusionRank;
+      return {
+        id: chunk.id,
+        docId: chunk.docId,
+        chunkIndex: chunk.chunkIndex,
+        score: Number((chunk.totalScore ?? chunk.score ?? 0).toFixed(6)),
+        ...(chunk.rerankScore === undefined
+          ? {}
+          : { rerankScore: chunk.rerankScore }),
+        ...(chunk.retrievalSource
+          ? { retrievalSource: chunk.retrievalSource }
+          : {}),
+        ...(options.query ? { query: options.query } : {}),
+        ...(channel ? { channel } : {}),
+        ...(channel === 'keyword' || channel === 'vector'
+          ? { rawRank: index + 1 }
+          : channel === 'hybrid'
+            ? { rawRank: fusionRank ?? index + 1 }
+            : {}),
+        ...(fusionRank === undefined ? {} : { fusionRank }),
+        ...(provenance
+          ? { queryContributions: provenance.queryContributions }
+          : {}),
+      };
+    });
   }
 
   /**

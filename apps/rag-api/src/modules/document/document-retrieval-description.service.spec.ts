@@ -316,6 +316,146 @@ describe('DocumentRetrievalDescriptionService', () => {
     ]);
   });
 
+  it('filters description candidates by tenant and document ACL before loading source mappings', async () => {
+    const { service, vectorStore, descriptionRepo, sourceChunkRepo } =
+      createService();
+    const allowedDocIds = new Set(['doc-allowed']);
+    vectorStore.searchDescriptions.mockResolvedValue([
+      {
+        id: 'description-allowed',
+        tenantId: 'tenant-1',
+        docId: 'doc-allowed',
+        userId: 'owner-1',
+        content: 'allowed vector text',
+        score: 0.91,
+      },
+      {
+        id: 'description-denied',
+        tenantId: 'tenant-1',
+        docId: 'doc-denied',
+        userId: 'owner-2',
+        content: 'denied vector text',
+        score: 0.9,
+      },
+      {
+        id: 'description-cross-tenant',
+        tenantId: 'tenant-2',
+        docId: 'doc-allowed',
+        userId: 'owner-3',
+        content: 'cross tenant vector text',
+        score: 0.89,
+      },
+    ]);
+    descriptionRepo.find.mockResolvedValue([
+      {
+        id: 'description-allowed',
+        tenantId: 'tenant-1',
+        docId: 'doc-allowed',
+        descriptionType: 'document_summary',
+        indexGeneration: 'generation-1',
+        docVersion: 'v1',
+        content: 'authorized text',
+      },
+    ]);
+    sourceChunkRepo.find.mockResolvedValue([
+      { descriptionId: 'description-allowed', sourceChunkId: 'chunk-1' },
+    ]);
+    const diagnostics: Array<{
+      candidateCount: number;
+      filteredCount: number;
+    }> = [];
+
+    const hits = await service.searchByVector([0.1], {
+      tenantId: 'tenant-1',
+      topK: 3,
+      allowedDocIds,
+      onDiagnostics: (value) => diagnostics.push(value),
+    });
+
+    expect(vectorStore.searchDescriptions).toHaveBeenCalledWith([0.1], {
+      tenantId: 'tenant-1',
+      topK: 3,
+      allowedDocIds,
+    });
+    expect(descriptionRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ tenantId: 'tenant-1' }),
+      }),
+    );
+    expect(sourceChunkRepo.find).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({}) }),
+    );
+    expect(hits.map((hit) => hit.docId)).toEqual(['doc-allowed']);
+    expect(diagnostics).toEqual([{ candidateCount: 3, filteredCount: 2 }]);
+  });
+
+  it('supplements a large ACL over-fetch once within the candidate budget', async () => {
+    const { service, vectorStore, descriptionRepo, sourceChunkRepo } =
+      createService();
+    const allowedDocIds = new Set(
+      Array.from({ length: 1_001 }, (_, index) => `allowed-${index}`),
+    );
+    const deniedHits = Array.from({ length: 8 }, (_, index) => ({
+      id: `denied-${index}`,
+      tenantId: 'tenant-1',
+      docId: `denied-doc-${index}`,
+      userId: 'owner',
+      content: 'denied',
+      score: 0.99 - index / 100,
+    }));
+    const allowedHits = Array.from({ length: 4 }, (_, index) => ({
+      id: `allowed-description-${index}`,
+      tenantId: 'tenant-1',
+      docId: `allowed-${index}`,
+      userId: 'owner',
+      content: 'allowed',
+      score: 0.8 - index / 100,
+    }));
+    vectorStore.searchDescriptions.mockImplementation(
+      async (_vector: number[], options: { topK: number }) =>
+        options.topK === 8 ? deniedHits : [...deniedHits, ...allowedHits],
+    );
+    descriptionRepo.find.mockResolvedValue(
+      allowedHits.map((hit) => ({
+        id: hit.id,
+        tenantId: hit.tenantId,
+        docId: hit.docId,
+        descriptionType: 'document_summary',
+        indexGeneration: 'generation-1',
+        docVersion: 'v1',
+        content: hit.content,
+      })),
+    );
+    sourceChunkRepo.find.mockResolvedValue(
+      allowedHits.map((hit, index) => ({
+        descriptionId: hit.id,
+        sourceChunkId: `chunk-${index}`,
+      })),
+    );
+    const diagnostics: Array<{
+      candidateCount: number;
+      filteredCount: number;
+    }> = [];
+
+    const hits = await service.searchByVector([0.1], {
+      tenantId: 'tenant-1',
+      topK: 4,
+      allowedDocIds,
+      onDiagnostics: (value) => diagnostics.push(value),
+    });
+
+    expect(vectorStore.searchDescriptions).toHaveBeenCalledTimes(2);
+    expect(
+      vectorStore.searchDescriptions.mock.calls.map((call) => call[1]),
+    ).toEqual([
+      { tenantId: 'tenant-1', topK: 8 },
+      { tenantId: 'tenant-1', topK: 12 },
+    ]);
+    expect(hits).toHaveLength(4);
+    expect(hits.every((hit) => allowedDocIds.has(hit.docId))).toBe(true);
+    expect(diagnostics).toEqual([{ candidateCount: 12, filteredCount: 8 }]);
+  });
+
   it('audits IDs, content and source mappings instead of comparing counts alone', async () => {
     const {
       service,

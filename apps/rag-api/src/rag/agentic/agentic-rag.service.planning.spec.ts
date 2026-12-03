@@ -83,7 +83,7 @@ describe('AgenticRagService budget boundaries', () => {
     expect(answer).toHaveBeenCalled();
   });
 
-  it('retrieves one shared candidate bundle from every execution-plan query', async () => {
+  it('respects the initial query budget when preparing the shared candidate bundle', async () => {
     const { service, ragService } = createService();
     const retrieve = jest
       .fn()
@@ -143,7 +143,6 @@ describe('AgenticRagService budget boundaries', () => {
       queries: [
         ...executionPlan.queries,
         { text: '计划子问题 A', kind: 'sub_query', weight: 1 },
-        { text: '计划子问题 B', kind: 'sub_query', weight: 1 },
       ],
     };
     expect(retrieve).toHaveBeenCalledWith(

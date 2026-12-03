@@ -9,7 +9,13 @@ export interface AgenticRagRunResult {
   retryCount: number;
   retrievalSufficient?: boolean;
   retrievalReason?: string;
-  evidenceStatus?: 'sufficient' | 'partial' | 'insufficient' | 'source_error';
+  evidenceStatus?:
+    | 'sufficient'
+    | 'partial'
+    | 'insufficient'
+    | 'conflict'
+    | 'restricted'
+    | 'source_error';
   reasonCode?: string;
   missingAspects?: string[];
   obsidianPaths?: string[];

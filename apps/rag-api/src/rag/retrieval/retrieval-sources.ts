@@ -16,6 +16,39 @@ import {
   type RankedRetrievalHit,
 } from './retrieval-postprocessor';
 
+/** Request-scoped semaphore shared by all planned-query provider calls. */
+export class RetrievalCallLimiter {
+  private activeCalls = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(maxConcurrentCalls: number) {
+    this.maxConcurrentCalls = Number.isFinite(maxConcurrentCalls)
+      ? Math.max(1, Math.floor(maxConcurrentCalls))
+      : 4;
+  }
+
+  private readonly maxConcurrentCalls: number;
+
+  async run<T>(operation: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await operation();
+    } finally {
+      const next = this.waiters.shift();
+      if (next) next();
+      else this.activeCalls -= 1;
+    }
+  }
+
+  private async acquire(): Promise<void> {
+    if (this.activeCalls < this.maxConcurrentCalls) {
+      this.activeCalls += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => this.waiters.push(resolve));
+  }
+}
+
 type VectorHits = Awaited<ReturnType<VectorStoreProvider['similaritySearch']>>;
 type DescriptionHits = Awaited<
   ReturnType<DocumentRetrievalDescriptionService['searchByVector']>
@@ -25,6 +58,8 @@ export interface SourceRecallRequest {
   normalizedQuery: string;
   candidateDepth: number;
   vectorSearch: boolean;
+  descriptionSearch?: boolean;
+  limiter?: RetrievalCallLimiter;
   userId?: string;
   tenantId?: string;
   scope?: RetrievalScope;
@@ -83,23 +118,28 @@ export class RetrievalSources {
       resolveDescriptionHits,
       verifyLegacyVectorHits,
     } = input;
+    const limiter = input.limiter ?? new RetrievalCallLimiter(4);
     const queryVectorAttempt = vectorSearch
-      ? this.embeddingProvider.embedQuery(normalizedQuery).then(
-          (vector) => ({ ok: true as const, vector }),
-          (error: unknown) => ({ ok: false as const, error }),
-        )
+      ? limiter
+          .run(() => this.embeddingProvider.embedQuery(normalizedQuery))
+          .then(
+            (vector) => ({ ok: true as const, vector }),
+            (error: unknown) => ({ ok: false as const, error }),
+          )
       : null;
     let bm25Hits = localBm25Hits;
     let keywordFailed = false;
     const bm25StartedAt = process.hrtime.bigint();
     try {
       if (this.elasticsearchProvider.isEnabled()) {
-        const esHits = await this.elasticsearchProvider.search(
-          normalizedQuery,
-          candidateDepth,
-          userId,
-          scope,
-          allowedDocIds ?? undefined,
+        const esHits = await limiter.run(() =>
+          this.elasticsearchProvider.search(
+            normalizedQuery,
+            candidateDepth,
+            userId,
+            scope,
+            allowedDocIds ?? undefined,
+          ),
         );
         bm25Hits = esHits;
       }
@@ -119,9 +159,10 @@ export class RetrievalSources {
         `Elasticsearch keyword search failed; using local BM25 migration fallback: ${(error as Error).message}`,
       );
     }
-    const bm25Source = this.elasticsearchProvider.isEnabled() && !keywordFailed
-      ? 'elasticsearch'
-      : 'bm25';
+    const bm25Source =
+      this.elasticsearchProvider.isEnabled() && !keywordFailed
+        ? 'elasticsearch'
+        : 'bm25';
     this.metricsService.observeRetrievalHits(
       bm25Source,
       vectorSearch ? 'hybrid' : 'keyword',
@@ -139,6 +180,7 @@ export class RetrievalSources {
       ReturnType<VectorStoreProvider['similaritySearch']>
     > = [];
     let descriptionCandidateCount = 0;
+    let descriptionFilteredCount = 0;
     let descriptionSourceChunkCount = 0;
     let descriptionUsed = false;
     let vectorSource: RagVectorSource = 'none';
@@ -160,14 +202,17 @@ export class RetrievalSources {
             userId,
             scope,
             allowedDocIds ?? undefined,
+            limiter,
           );
         } else {
           // 迁移期兼容：ES 不可用时才读取既有 Milvus 主 chunk 集合。
-          cosineHits = await this.vectorStoreProvider.similaritySearch(
-            vector,
-            candidateDepth,
-            userId,
-            allowedDocIds ?? undefined,
+          cosineHits = await limiter.run(() =>
+            this.vectorStoreProvider.similaritySearch(
+              vector,
+              candidateDepth,
+              userId,
+              allowedDocIds ?? undefined,
+            ),
           );
           cosineHits = verifyLegacyVectorHits
             ? await verifyLegacyVectorHits(cosineHits)
@@ -194,23 +239,42 @@ export class RetrievalSources {
         );
       }
       // 2. 查找引用片段
-      if (queryVector && this.retrievalDescriptionService) {
+      if (
+        input.descriptionSearch !== false &&
+        queryVector &&
+        this.retrievalDescriptionService &&
+        cosineHits.length < candidateDepth
+      ) {
         try {
-          const descriptionHits =
-            await this.retrievalDescriptionService.searchByVector(queryVector, {
+          let diagnosticsReported = false;
+          const descriptionHits = await limiter.run(() =>
+            this.retrievalDescriptionService!.searchByVector(queryVector, {
               tenantId: tenantId ?? 'legacy',
               topK: candidateDepth,
-            });
-          descriptionCandidateCount = descriptionHits.length;
-          descriptionUsed = descriptionHits.length > 0;
-          const sourceHits = await resolveDescriptionHits(
-            descriptionHits,
-            normalizedQuery,
-            allowedDocIds,
-            userId,
-            scope,
+              allowedDocIds,
+              onDiagnostics: ({ candidateCount, filteredCount }) => {
+                diagnosticsReported = true;
+                descriptionCandidateCount = candidateCount;
+                descriptionFilteredCount = filteredCount;
+              },
+            }),
+          );
+          if (!diagnosticsReported) {
+            descriptionCandidateCount = descriptionHits.length;
+          }
+          const sourceHits = await limiter.run(() =>
+            Promise.resolve(
+              resolveDescriptionHits(
+                descriptionHits,
+                normalizedQuery,
+                allowedDocIds,
+                userId,
+                scope,
+              ),
+            ),
           );
           descriptionSourceChunkCount = sourceHits.length;
+          descriptionUsed = sourceHits.length > 0;
           cosineHits = this.postprocessor.mergeVectorCandidates(
             cosineHits,
             sourceHits,
@@ -249,14 +313,22 @@ export class RetrievalSources {
       );
     }
 
-    if (keywordFailed && (!vectorSearch || vectorFailed) && cosineHits.length === 0 && bm25Hits.length === 0) {
-      throw new Error('All available retrieval channels failed; refusing to report a false empty result');
+    if (
+      keywordFailed &&
+      (!vectorSearch || vectorFailed) &&
+      cosineHits.length === 0 &&
+      bm25Hits.length === 0
+    ) {
+      throw new Error(
+        'All available retrieval channels failed; refusing to report a false empty result',
+      );
     }
     return {
       bm25Hits,
       cosineHits,
       vectorSource,
       descriptionCandidateCount,
+      descriptionFilteredCount,
       descriptionSourceChunkCount,
       descriptionUsed,
       keywordFailed,
@@ -270,18 +342,23 @@ export class RetrievalSources {
     userId?: string,
     scope?: RetrievalScope,
     allowedDocIds?: ReadonlySet<string>,
+    limiter?: RetrievalCallLimiter,
   ): Promise<Awaited<ReturnType<VectorStoreProvider['similaritySearch']>>> {
-    const knnHits = await this.elasticsearchProvider.knnSearch(
-      queryVector,
-      candidateDepth,
-      userId,
-      {
-        includeDeprecated: scope?.includeDeprecated,
-        ...(scope?.effectiveTime ? { effectiveTime: scope.effectiveTime } : {}),
-        scope,
-        allowedDocIds,
-      },
-    );
+    const request = () =>
+      this.elasticsearchProvider.knnSearch(
+        queryVector,
+        candidateDepth,
+        userId,
+        {
+          includeDeprecated: scope?.includeDeprecated,
+          ...(scope?.effectiveTime
+            ? { effectiveTime: scope.effectiveTime }
+            : {}),
+          scope,
+          allowedDocIds,
+        },
+      );
+    const knnHits = await (limiter ? limiter.run(request) : request());
     return knnHits.map((hit) => ({
       id: hit.id,
       content: hit.content,

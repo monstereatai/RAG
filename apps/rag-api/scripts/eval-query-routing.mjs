@@ -14,8 +14,16 @@ const policyModulePath = path.resolve(
   process.cwd(),
   'dist/src/rag/planning/retrieval-policy.service.js',
 );
+const routingModulePath = path.resolve(
+  process.cwd(),
+  'dist/src/rag/agentic/agentic-rag-planning.js',
+);
 
-if (!fs.existsSync(plannerModulePath) || !fs.existsSync(policyModulePath)) {
+if (
+  !fs.existsSync(plannerModulePath) ||
+  !fs.existsSync(policyModulePath) ||
+  !fs.existsSync(routingModulePath)
+) {
   console.error(
     'QueryPlan 评测需要先执行 `npm run build`，以加载编译后的生产实现。',
   );
@@ -23,6 +31,9 @@ if (!fs.existsSync(plannerModulePath) || !fs.existsSync(policyModulePath)) {
 } else {
   const { QueryPlannerService } = await import(plannerModulePath);
   const { RetrievalPolicyService } = await import(policyModulePath);
+  const { requiresAgenticPlan, resolveAutoRouteDecision } = await import(
+    routingModulePath
+  );
   const policy = new RetrievalPolicyService();
   const results = [];
 
@@ -35,6 +46,7 @@ if (!fs.existsSync(plannerModulePath) || !fs.existsSync(policyModulePath)) {
     });
     const plan = await planner.plan(item.query, item.context ?? []);
     const executionPlan = policy.build(item.query, plan, item.scope);
+    const routeDecision = resolveAutoRouteDecision(plan, true);
     const actual = {
       action: plan.action,
       domain: plan.domain,
@@ -42,6 +54,10 @@ if (!fs.existsSync(plannerModulePath) || !fs.existsSync(policyModulePath)) {
       taskType: plan.taskType,
       subQueries: plan.subQueries,
       needsGraph: plan.needsGraph,
+      requiresDynamicPlanning: plan.requiresDynamicPlanning,
+      requiresAgenticPlan: requiresAgenticPlan(plan),
+      autoRouteWithEvidence: routeDecision.route,
+      autoRouteReasonCode: routeDecision.reasonCode,
       sourcePolicy: executionPlan.sourcePolicy,
       queries: executionPlan.queries.map((query) => query.text),
       useGraph: executionPlan.useGraph,

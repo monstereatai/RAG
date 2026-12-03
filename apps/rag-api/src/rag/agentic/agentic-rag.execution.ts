@@ -17,7 +17,7 @@ import {
   buildExplicitSubQuestions,
   hasExplicitScopeFilter,
   requiresAgenticPlan,
-  resolveAgenticRoute,
+  resolveAgenticRouteDecision,
 } from './agentic-rag-planning';
 import { AgenticRagResume } from './agentic-rag.resume';
 import type { AgenticRagRunResult } from './agentic-rag.types';
@@ -31,6 +31,23 @@ function hasInterruptingTasks(snapshot: unknown): boolean {
     const interrupts: unknown = Reflect.get(task, 'interrupts');
     return Array.isArray(interrupts) && interrupts.length > 0;
   });
+}
+
+function evidenceStatusForState(
+  state: AgenticRagStateType,
+): AgenticRagRunResult['evidenceStatus'] {
+  if (state.retrievalReasonCode === 'version_conflict') return 'conflict';
+  if (state.retrievalStatus === 'source_error') return 'source_error';
+  if (
+    state.retrievalStatus === 'restricted' &&
+    state.retrievedChunks.length === 0
+  ) {
+    return 'restricted';
+  }
+  if (state.retrievalSufficient) return 'sufficient';
+  return state.subQuestions.some((item) => item.sufficient)
+    ? 'partial'
+    : 'insufficient';
 }
 
 export class AgenticRagExecution extends AgenticRagResume {
@@ -255,7 +272,12 @@ export class AgenticRagExecution extends AgenticRagResume {
         '这个问题存在多种可能含义。请补充具体对象、项目或业务场景。';
       onEvent?.({
         type: 'routing',
-        data: { mode, route: 'clarify', reason: 'ambiguous_query' },
+        data: {
+          mode,
+          route: 'clarify',
+          routeReasonCode: 'ambiguous_query',
+          reason: 'ambiguous_query',
+        },
       });
       onEvent?.({
         type: 'sufficiency',
@@ -284,6 +306,7 @@ export class AgenticRagExecution extends AgenticRagResume {
       // Simple 才允许在明确 direct_answer 边界内跳过检索。
       (mode === 'simple' || mode === 'auto') &&
       queryPlan.action === 'direct' &&
+      !queryPlan.requiresDynamicPlanning &&
       !multiIntent &&
       !supplementalEvidencePresent &&
       !scopeRestricted &&
@@ -307,7 +330,12 @@ export class AgenticRagExecution extends AgenticRagResume {
       } else {
         onEvent?.({
           type: 'routing',
-          data: { mode, route: 'simple', reason: 'system_capability_direct' },
+          data: {
+            mode,
+            route: 'simple',
+            routeReasonCode: 'system_capability_direct',
+            reason: 'system_capability_direct',
+          },
         });
         onEvent?.({
           type: 'sufficiency',
@@ -372,14 +400,14 @@ export class AgenticRagExecution extends AgenticRagResume {
     }
     // Auto 先检查快速路径的证据；不足时升级到 Agentic 状态图。
     const fastPathGate =
-      !multiIntent && mode === 'auto'
+      mode === 'auto'
         ? await this.fastPathCapability.assessFastPath(
             query,
             userId,
             retrieveOptions,
           )
         : null;
-    const route = resolveAgenticRoute({
+    const routeDecision = resolveAgenticRouteDecision({
       mode,
       queryPlan,
       allowConversationStateAnswer: Boolean(
@@ -388,6 +416,7 @@ export class AgenticRagExecution extends AgenticRagResume {
       multiIntent,
       fastPathSufficient: Boolean(fastPathGate?.sufficient),
     });
+    const route = routeDecision.route;
     observedRoute = route;
     onEvent?.({
       type: 'routing',
@@ -395,21 +424,14 @@ export class AgenticRagExecution extends AgenticRagResume {
         mode,
         route,
         routeDecision: route,
+        routeReasonCode: routeDecision.reasonCode,
         reasonCode:
-          fastPathGate?.assessment?.reasonCode ??
-          (multiIntent
-            ? 'multi_intent_query'
-            : requiresAgenticPlan(queryPlan)
-              ? 'complex_query'
-              : fastPathGate?.sufficient
-                ? 'evidence_complete'
-                : 'evidence_missing'),
+          fastPathGate?.assessment?.reasonCode ?? routeDecision.reasonCode,
+        evidenceReasonCode: fastPathGate?.assessment?.reasonCode,
         evidenceStatus: fastPathGate?.assessment?.status,
         missingAspects: fastPathGate?.assessment?.missingAspects,
         ...routeMetadata,
-        ...(multiIntent
-          ? { reason: 'multi_intent_query', subQueries: queryPlan.subQueries }
-          : {}),
+        ...(multiIntent ? { subQueries: queryPlan.subQueries } : {}),
       },
     });
     if (fastPathGate) {
@@ -602,14 +624,7 @@ export class AgenticRagExecution extends AgenticRagResume {
         retryCount: 0,
         retrievalSufficient: finalState.retrievalSufficient,
         retrievalReason: finalState.retrievalReason,
-        evidenceStatus:
-          finalState.retrievalStatus === 'source_error'
-            ? 'source_error'
-            : finalState.retrievalSufficient
-              ? 'sufficient'
-              : finalState.subQuestions.some((item) => item.sufficient)
-                ? 'partial'
-                : 'insufficient',
+        evidenceStatus: evidenceStatusForState(finalState),
         reasonCode: finalState.retrievalReasonCode,
         missingAspects: finalState.subQuestions
           .filter((item) => !item.sufficient)
@@ -625,14 +640,7 @@ export class AgenticRagExecution extends AgenticRagResume {
       };
     }
 
-    const evidenceStatus: AgenticRagRunResult['evidenceStatus'] =
-      finalState.retrievalStatus === 'source_error'
-        ? 'source_error'
-        : finalState.retrievalSufficient
-          ? 'sufficient'
-          : finalState.subQuestions.some((item) => item.sufficient)
-            ? 'partial'
-            : 'insufficient';
+    const evidenceStatus = evidenceStatusForState(finalState);
     const result = {
       answer: finalState.answer,
       references: finalState.retrievedChunks,

@@ -45,6 +45,28 @@ export interface RetrievedChunk {
   contextRole?: 'hit' | 'neighbor' | 'section' | 'obsidian';
   /** 附件内的页码、标题或片段位置，用于回答引用展示。 */
   citationLabel?: string;
+  /** 可从已授权来源元数据解析出的稳定来源位置。 */
+  sourceUri?: string;
+}
+
+export function sourceUriFromMetadata(
+  sourceMetadata?: string | null,
+): string | undefined {
+  if (!sourceMetadata) return undefined;
+  try {
+    const metadata: unknown = JSON.parse(sourceMetadata);
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      return undefined;
+    }
+    const values = metadata as Record<string, unknown>;
+    for (const key of ['sourceUri', 'sourceUrl', 'originalUrl', 'filePath']) {
+      const value = values[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 export interface EffectiveTimeRange {
@@ -109,6 +131,7 @@ export interface RetrievalDiagnostics {
     keywordCandidates: number;
     vectorCandidates: number;
     descriptionCandidates?: number;
+    descriptionFilteredCandidates?: number;
     descriptionSourceChunks?: number;
     fusedCandidates: number;
     scopedCandidates: number;
@@ -120,6 +143,8 @@ export interface RetrievalDiagnostics {
   degradedChannels?: Array<'keyword' | 'vector'>;
   /** 本轮是否因高置信追问执行了补全问题检索。 */
   contextualQueryUsed?: boolean;
+  /** Final ranking operation for this retrieval result. */
+  rerank?: RetrievalRerankDiagnostics;
   /** Hybrid 计划检索无结果后是否执行了 BM25 兜底。 */
   retrievalFallback?: 'bm25';
   /** 统一执行计划中各查询的执行结果，便于定位单路降级。 */
@@ -149,6 +174,27 @@ export interface RetrievalCandidateSnapshot {
   score: number;
   rerankScore?: number;
   retrievalSource?: RetrievedChunk['retrievalSource'];
+  query?: string;
+  channel?: 'keyword' | 'vector' | 'hybrid' | 'supplemental';
+  rawRank?: number;
+  fusionRank?: number;
+  queryContributions?: RetrievalCandidateQueryContribution[];
+}
+
+export interface RetrievalCandidateQueryContribution {
+  query: string;
+  kind: 'original' | 'standalone' | 'sub_query';
+  weight: number;
+  channel: 'keyword' | 'vector' | 'hybrid' | 'supplemental';
+  rawRank: number;
+}
+
+export interface RetrievalRerankDiagnostics {
+  attempted: boolean;
+  applied: boolean;
+  candidateCount: number;
+  elapsedMs: number;
+  degraded: boolean;
 }
 
 /** Vector retrieval channel used for the current query. */

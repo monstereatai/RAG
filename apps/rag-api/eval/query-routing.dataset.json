@@ -161,7 +161,11 @@
     },
     "expected": {
       "sourcePolicy": "web_allowed",
-      "queries": ["今天上海天气怎么样"]
+      "queries": ["今天上海天气怎么样"],
+      "requiresDynamicPlanning": false,
+      "requiresAgenticPlan": false,
+      "autoRouteWithEvidence": "simple",
+      "autoRouteReasonCode": "evidence_complete"
     }
   },
   {
@@ -181,6 +185,10 @@
     "expected": {
       "taskType": "synthesis",
       "sourcePolicy": "local_only",
+      "requiresDynamicPlanning": false,
+      "requiresAgenticPlan": false,
+      "autoRouteWithEvidence": "simple",
+      "autoRouteReasonCode": "evidence_complete",
       "queries": [
         "React 是什么？1+1 等于多少？",
         "React 是什么",
@@ -205,6 +213,10 @@
     "expected": {
       "taskType": "comparison",
       "sourcePolicy": "direct_answer",
+      "requiresDynamicPlanning": false,
+      "requiresAgenticPlan": false,
+      "autoRouteWithEvidence": "simple",
+      "autoRouteReasonCode": "evidence_complete",
       "queries": [
         "Redis 和 Memcached 有什么区别",
         "Redis 的特点",
@@ -268,10 +280,42 @@
       "taskType": "synthesis",
       "subQueries": ["项目负责人和预算", "项目交付日期和风险等级"],
       "sourcePolicy": "local_only",
+      "requiresDynamicPlanning": false,
+      "requiresAgenticPlan": false,
+      "autoRouteWithEvidence": "simple",
+      "autoRouteReasonCode": "evidence_complete",
       "queries": [
         "根据附件列出项目负责人、预算、交付日期和风险等级，并标明出处",
         "项目负责人和预算",
         "项目交付日期和风险等级"
+      ]
+    }
+  },
+  {
+    "id": "dynamic-multi-hop",
+    "query": "先确认项目依赖方，再根据其结论查询影响范围",
+    "modelOutput": {
+      "action": "retrieve",
+      "domain": "internal",
+      "contextMode": "independent",
+      "standaloneQuery": "先确认项目依赖方，再根据其结论查询影响范围",
+      "subQueries": ["确认项目依赖方", "根据依赖方结论查询影响范围"],
+      "taskType": "synthesis",
+      "requiresDynamicPlanning": true,
+      "needsGraph": true,
+      "entities": [],
+      "filters": {}
+    },
+    "expected": {
+      "requiresDynamicPlanning": true,
+      "requiresAgenticPlan": true,
+      "autoRouteWithEvidence": "agentic",
+      "autoRouteReasonCode": "dynamic_dependency",
+      "sourcePolicy": "local_only",
+      "queries": [
+        "先确认项目依赖方，再根据其结论查询影响范围",
+        "确认项目依赖方",
+        "根据依赖方结论查询影响范围"
       ]
     }
   }

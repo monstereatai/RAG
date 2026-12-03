@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import type { AgenticRagStateType } from './agentic-rag.state';
 import type { ObsidianSearchHit } from '../../modules/obsidian/obsidian-knowledge.service';
 import type { PrefetchedFastPath } from '../contracts/rag-types';
@@ -9,6 +10,126 @@ import {
 } from './agentic-rag.service.test-utils';
 
 describe('AgenticRagService budget boundaries', () => {
+  it('reranks pending merged candidates even when Fast Path chunks are present', async () => {
+    const { service, dashScopeRerankService, toolPolicy, metricsService } =
+      createService();
+    Reflect.set(
+      dashScopeRerankService,
+      'isEnabled',
+      jest.fn().mockReturnValue(true),
+    );
+    Reflect.set(
+      toolPolicy,
+      'decide',
+      jest.fn().mockReturnValue({
+        allowed: true,
+        entry: { timeoutMs: 1_000 },
+      }),
+    );
+    const rerank = Reflect.get(dashScopeRerankService, 'rerank') as jest.Mock;
+    rerank.mockImplementation(
+      async (_query: string, chunks: ReturnType<typeof chunk>[]) =>
+        [...chunks].reverse().map((item, index) => ({
+          ...item,
+          totalScore: 1 - index * 0.1,
+        })),
+    );
+    const candidates = [chunk('a', 0.4), chunk('b', 0.8)];
+
+    const result = await service.rerankNode(
+      {
+        query: 'query',
+        retryCount: 0,
+        rankingState: 'pending',
+        retrievedChunks: candidates,
+      } as AgenticRagStateType,
+      {
+        configurable: {
+          thread_id: 'thread-1',
+          fastPathChunks: [chunk('prefetched', 0.9)],
+          retrieveOptions: {},
+        },
+      },
+    );
+
+    expect(rerank).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      reranked: true,
+      rankingState: 'applied',
+      retrievedChunks: [
+        expect.objectContaining({ id: 'b', totalScore: 0.8, rerankScore: 1 }),
+        expect.objectContaining({ id: 'a', totalScore: 0.4, rerankScore: 0.9 }),
+      ],
+    });
+    expect(metricsService.observeRerankCall).toHaveBeenCalledWith(
+      'agentic',
+      'success',
+      2,
+    );
+  });
+
+  it('does not call the provider when the candidate set is explicitly ranked', async () => {
+    const { service, dashScopeRerankService } = createService();
+    Reflect.set(
+      dashScopeRerankService,
+      'isEnabled',
+      jest.fn().mockReturnValue(true),
+    );
+
+    const result = await service.rerankNode(
+      {
+        query: 'query',
+        retryCount: 0,
+        rankingState: 'applied',
+        retrievedChunks: [chunk('a', 0.4), chunk('b', 0.8)],
+      } as AgenticRagStateType,
+      {
+        configurable: { fastPathChunks: [chunk('a', 0.4)] },
+      },
+    );
+
+    expect(dashScopeRerankService.rerank).not.toHaveBeenCalled();
+    expect(result).toEqual({ reranked: false });
+  });
+
+  it('marks a provider short circuit as degraded and preserves the original candidates', async () => {
+    const { service, dashScopeRerankService, toolPolicy, metricsService } =
+      createService();
+    Reflect.set(
+      dashScopeRerankService,
+      'isEnabled',
+      jest.fn().mockReturnValue(true),
+    );
+    Reflect.set(
+      toolPolicy,
+      'decide',
+      jest.fn().mockReturnValue({
+        allowed: true,
+        entry: { timeoutMs: 1_000 },
+      }),
+    );
+    const rerank = Reflect.get(dashScopeRerankService, 'rerank') as jest.Mock;
+    const candidates = [chunk('a', 0.4), chunk('b', 0.8)];
+    rerank.mockResolvedValueOnce(candidates);
+
+    const result = await service.rerankNode(
+      {
+        query: 'query',
+        retryCount: 0,
+        rankingState: 'pending',
+        retrievedChunks: candidates,
+      } as AgenticRagStateType,
+      { configurable: { thread_id: 'thread-1', retrieveOptions: {} } },
+    );
+
+    expect(result).toEqual({ reranked: false, rankingState: 'degraded' });
+    expect(metricsService.observeRerankCall).toHaveBeenCalledWith(
+      'agentic',
+      'degraded',
+      2,
+    );
+  });
+
   it('uses the Hybrid Fast Path as Auto direct-answer evidence instead of a second direct lookup', async () => {
     const { service, ragService } = createService();
     const prefetchedFastPath = {
@@ -433,7 +554,7 @@ describe('AgenticRagService budget boundaries', () => {
     ).toMatchObject({ webSearchCount: 2 });
   });
 
-  it('routes answer repair to generation and missing evidence to retrieval', () => {
+  it('routes answer repair to generation and blocks retrieval after final ranking', () => {
     const { service } = createService({ 'agentic.maxRetries': 3 });
     const state = { passed: false, retryCount: 1 } as AgenticRagStateType;
 
@@ -443,6 +564,15 @@ describe('AgenticRagService budget boundaries', () => {
     expect(
       service.reflectionRouter({ ...state, retryTarget: 'retrieval' }),
     ).toBe('retrieval');
+    for (const rankingState of ['applied', 'skipped', 'degraded'] as const) {
+      expect(
+        service.reflectionRouter({
+          ...state,
+          retryTarget: 'retrieval',
+          rankingState,
+        }),
+      ).toBe('generate');
+    }
     expect(
       service.reflectionRouter({
         ...state,
@@ -450,6 +580,44 @@ describe('AgenticRagService budget boundaries', () => {
         retryTarget: 'retrieval',
       }),
     ).toBe('end');
+  });
+
+  it('finishes bounded local supplementation before web fallback and final rerank', () => {
+    const { service } = createService();
+    const state = {
+      retrievalSufficient: false,
+      webSearchAttempted: false,
+      supplementalRetrievalAvailable: true,
+      retrievalReasonCode: 'missing_aspects',
+      retrievalStatus: 'hit',
+      subQuestions: [],
+    } as unknown as AgenticRagStateType;
+
+    expect(service.routeAfterSufficiency(state)).toBe('retrieval');
+    expect(
+      service.routeAfterSufficiency({
+        ...state,
+        supplementalRetrievalAvailable: false,
+      }),
+    ).toBe('webSearchFallback');
+    expect(
+      service.routeAfterSufficiency({ ...state, retrievalSufficient: true }),
+    ).toBe('rerank');
+    expect(
+      service.routeAfterSufficiency({ ...state, webSearchAttempted: true }),
+    ).toBe('rerank');
+    expect(
+      service.routeAfterSufficiency({
+        ...state,
+        retrievalReasonCode: 'version_conflict',
+      }),
+    ).toBe('rerank');
+    expect(
+      service.routeAfterSufficiency({
+        ...state,
+        retrievalStatus: 'restricted',
+      }),
+    ).toBe('rerank');
   });
 
   it('reuses Fast Path Bad Case candidates during query planning', async () => {
@@ -810,6 +978,167 @@ describe('Agentic retrieval fingerprint and source policy', () => {
     );
   });
 
+  it('runs one targeted query per supplemental round and stops at the six-query budget', async () => {
+    const { service, ragService } = createService();
+    const retrieve = serviceMock(ragService, 'retrieve');
+    retrieve.mockResolvedValue([]);
+    const initialPlan = {
+      ...singleQueryPlan,
+      queries: [
+        { text: '同一问题', kind: 'original' as const, weight: 1 },
+        { text: '计划查询一', kind: 'sub_query' as const, weight: 0.7 },
+        { text: '计划查询二', kind: 'sub_query' as const, weight: 0.7 },
+        { text: '计划查询三', kind: 'sub_query' as const, weight: 0.7 },
+      ],
+    };
+    const retrieveOptions = { executionPlan: initialPlan };
+    const priorFingerprints = retrievalFingerprintsForPlan(
+      '同一问题',
+      'user-1',
+      retrieveOptions,
+      initialPlan,
+    );
+    const state = {
+      query: '同一问题',
+      augmentedQueries: [],
+      subQuestions: [
+        {
+          id: 'gap-1',
+          question: '缺口一',
+          dependsOn: [],
+          status: 'needs_more',
+          evidenceIds: [],
+          retrievalAttempts: 0,
+          sufficient: false,
+          reason: '',
+        },
+        {
+          id: 'gap-2',
+          question: '缺口二',
+          dependsOn: [],
+          status: 'needs_more',
+          evidenceIds: [],
+          retrievalAttempts: 0,
+          sufficient: false,
+          reason: '',
+        },
+      ],
+      retrievedChunks: [],
+      retrievalFingerprints: priorFingerprints,
+      retrievalQueryCount: 4,
+      initialRetrievalQueryCount: 4,
+      supplementalRoundCount: 0,
+      retrievalStatus: 'hit',
+      retryCount: 1,
+      webSearchAttempted: false,
+      webSearchCount: 0,
+      artifacts: [],
+    } as unknown as AgenticRagStateType;
+    const config = {
+      configurable: { userId: 'user-1', retrieveOptions },
+    };
+
+    const first = await service.retrievalNode(state, config);
+    const second = await service.retrievalNode(
+      { ...state, ...first, retryCount: 2 },
+      config,
+    );
+    const third = await service.retrievalNode(
+      { ...state, ...first, ...second, retryCount: 3 },
+      config,
+    );
+
+    expect(retrieve).toHaveBeenCalledTimes(2);
+    expect(retrieve.mock.calls[0][1].executionPlan.queries).toEqual([
+      { text: '缺口一', kind: 'sub_query', weight: 1 },
+    ]);
+    expect(retrieve.mock.calls[1][1].executionPlan.queries).toEqual([
+      { text: '缺口二', kind: 'sub_query', weight: 1 },
+    ]);
+    expect(first).toMatchObject({
+      retrievalQueryCount: 5,
+      supplementalRoundCount: 1,
+      supplementalRetrievalAvailable: true,
+    });
+    expect(second).toMatchObject({
+      retrievalQueryCount: 6,
+      supplementalRoundCount: 2,
+      supplementalRetrievalAvailable: false,
+    });
+    expect(third).toMatchObject({
+      retrievalReasonCode: 'retrieval_budget_exhausted',
+      retrievalQueryCount: 6,
+      supplementalRoundCount: 2,
+      supplementalRetrievalAvailable: false,
+    });
+    const sufficiency = await service.sufficiencyNode(
+      { ...state, ...first, ...second, ...third },
+      config,
+    );
+    expect(sufficiency.retrievalReason).toContain('检索预算已耗尽');
+    expect(sufficiency.retrievalReason).toContain('缺口一');
+    expect(sufficiency.retrievalReason).toContain('缺口二');
+  });
+
+  it('does not retry conflicting evidence as a missing sub-question', async () => {
+    const { service, ragService, evidencePolicy } = createService();
+    const firstVersion = chunk('rule-v1', 0.9);
+    const secondVersion = chunk('rule-v2', 0.8);
+    const assessment = {
+      sufficient: false,
+      status: 'conflict',
+      reason: '规则版本存在未解决的生效期冲突：daily-cap',
+      reasonCode: 'version_conflict',
+      evaluatedQuery: '每日积分规则',
+      missingAspects: ['版本冲突：daily-cap'],
+      conflicts: ['daily-cap'],
+      coverage: [],
+    };
+    Reflect.set(
+      evidencePolicy,
+      'assessRetrievedChunks',
+      jest.fn().mockReturnValue(assessment),
+    );
+    const retrieve = serviceMock(ragService, 'retrieve');
+    const retrieveOptions = { executionPlan: singleQueryPlan };
+    const state = {
+      query: '每日积分规则',
+      augmentedQueries: [],
+      subQuestions: [
+        {
+          id: 'rule',
+          question: '每日积分规则',
+          dependsOn: [],
+          status: 'conflict',
+          evidenceIds: [firstVersion.id, secondVersion.id],
+          retrievalAttempts: 1,
+          sufficient: false,
+          reason: assessment.reason,
+        },
+      ],
+      retrievedChunks: [firstVersion, secondVersion],
+      retrievalFingerprints: ['already-attempted'],
+      retrievalQueryCount: 1,
+      initialRetrievalQueryCount: 1,
+      supplementalRoundCount: 0,
+      retrievalStatus: 'hit',
+      retryCount: 1,
+      webSearchAttempted: false,
+      webSearchCount: 0,
+      artifacts: [],
+    } as unknown as AgenticRagStateType;
+
+    const result = await service.retrievalNode(state, {
+      configurable: { userId: 'user-1', retrieveOptions },
+    });
+
+    expect(retrieve).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      retrievalReasonCode: 'version_conflict',
+      subQuestions: [expect.objectContaining({ status: 'conflict' })],
+    });
+  });
+
   it('does not reuse prefetched chunks across a user identity change', async () => {
     const { service, ragService } = createService();
     const retrieve = serviceMock(ragService, 'retrieve');
@@ -889,6 +1218,55 @@ describe('Agentic retrieval fingerprint and source policy', () => {
     expect(sufficiency.retrievalReason).toContain('证据源调用失败');
     expect(sufficiency.retrievalReason).not.toContain(
       'backend internal detail',
+    );
+  });
+
+  it('reports explicit access denial as restricted without exposing the source error', async () => {
+    const { service, ragService } = createService();
+    serviceMock(ragService, 'retrieve').mockRejectedValue(
+      new ForbiddenException('private access detail'),
+    );
+    const events: Array<{ type: string; data: Record<string, unknown> }> = [];
+    const state = {
+      query: '受限资料查询',
+      augmentedQueries: [],
+      subQuestions: [],
+      retrievedChunks: [],
+      retryCount: 0,
+      webSearchAttempted: false,
+      webSearchCount: 0,
+      artifacts: [],
+    } as unknown as AgenticRagStateType;
+    const retrieveOptions = { executionPlan: singleQueryPlan };
+    const config = {
+      configurable: {
+        userId: 'user-1',
+        retrieveOptions,
+        onEvent: (event: { type: string; data: Record<string, unknown> }) =>
+          events.push(event),
+      },
+    };
+    const result = await service.retrievalNode(state, config);
+    const sufficiency = await service.sufficiencyNode(
+      { ...state, ...result },
+      config,
+    );
+
+    expect(result).toMatchObject({
+      retrievalStatus: 'restricted',
+      retrievalReasonCode: 'access_restricted',
+    });
+    expect(sufficiency).toMatchObject({
+      retrievalSufficient: false,
+      retrievalReasonCode: 'access_restricted',
+    });
+    expect(sufficiency.retrievalReason).toContain('权限范围');
+    expect(sufficiency.retrievalReason).not.toContain('private access detail');
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'sufficiency',
+        data: expect.objectContaining({ evidenceStatus: 'restricted' }),
+      }),
     );
   });
 

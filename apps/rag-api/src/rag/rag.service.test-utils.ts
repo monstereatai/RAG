@@ -89,6 +89,7 @@ export function createService(overrides?: {
     observeRetrievalContext: jest.fn(),
     observeRetrievalStage: jest.fn(),
     observeRetrievalRecalled: jest.fn(),
+    observeRerankCall: jest.fn(),
   } as unknown as MetricsService;
   const obsidianAssessHitsMock = jest.fn().mockReturnValue({
     sufficient: false,

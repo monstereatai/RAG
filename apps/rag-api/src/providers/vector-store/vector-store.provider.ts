@@ -122,7 +122,11 @@ export class VectorStoreProvider implements IVectorStoreProvider, OnModuleInit {
 
   searchDescriptions(
     queryVector: number[],
-    options: { tenantId: string; topK: number },
+    options: {
+      tenantId: string;
+      topK: number;
+      allowedDocIds?: ReadonlySet<string>;
+    },
   ): Promise<RetrievalDescriptionVectorHit[]> {
     return this.provider.searchDescriptions(queryVector, options);
   }

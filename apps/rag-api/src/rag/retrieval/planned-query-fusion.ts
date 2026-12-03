@@ -1,3 +1,5 @@
+import type { RetrievalCandidateQueryContribution } from '../evidence/retrieval.types';
+
 export type PlannedFusionQueryKind = 'original' | 'standalone' | 'sub_query';
 
 export interface PlannedFusionQuery {
@@ -11,6 +13,19 @@ export interface PlannedFusionCandidate {
   totalScore: number;
   rerankScore?: number;
   sourceAuthorityWeight?: number;
+  retrievalSource?: string;
+}
+
+export interface PlannedFusionCandidateProvenance {
+  id: string;
+  fusionRank: number;
+  queryContributions: RetrievalCandidateQueryContribution[];
+}
+
+export interface PlannedFusionRawCandidateRank {
+  id: string;
+  channel: 'keyword' | 'vector';
+  rawRank: number;
 }
 
 export interface PlannedFusionRun<TCandidate extends PlannedFusionCandidate> {
@@ -36,6 +51,7 @@ export interface PlannedQueryFusionResult<
     error?: string;
   }>;
   failures: Array<{ kind: PlannedFusionQueryKind; message: string }>;
+  candidateProvenance: PlannedFusionCandidateProvenance[];
 }
 
 /**
@@ -50,8 +66,16 @@ export function fusePlannedQueryRuns<
   queryRuns: PromiseSettledResult<TRun>[];
   supplementalEvidence?: TCandidate[];
   rankScore: (rank: number) => number;
+  candidateRanks?: (run: TRun) => PlannedFusionRawCandidateRank[];
 }): PlannedQueryFusionResult<TCandidate, TRun> {
-  const fused = new Map<string, { chunk: TCandidate; score: number }>();
+  const fused = new Map<
+    string,
+    {
+      chunk: TCandidate;
+      score: number;
+      queryContributions: RetrievalCandidateQueryContribution[];
+    }
+  >();
   const plannedQueries: PlannedQueryFusionResult<
     TCandidate,
     TRun
@@ -98,30 +122,72 @@ export function fusePlannedQueryRuns<
       candidates: result.value.chunks.length,
     });
 
+    const rawRanksById = new Map<string, PlannedFusionRawCandidateRank[]>();
+    for (const candidateRank of input.candidateRanks?.(result.value) ?? []) {
+      const ranks = rawRanksById.get(candidateRank.id) ?? [];
+      ranks.push(candidateRank);
+      rawRanksById.set(candidateRank.id, ranks);
+    }
+
     result.value.chunks.forEach((chunk, rank) => {
       const contribution =
         input.rankScore(rank) *
         plannedQuery.weight *
         (chunk.sourceAuthorityWeight ?? 1);
+      const queryContributions: RetrievalCandidateQueryContribution[] = (
+        rawRanksById.get(chunk.id) ?? []
+      ).map(({ channel, rawRank }) => ({
+        query: plannedQuery.text,
+        kind: plannedQuery.kind,
+        weight: plannedQuery.weight,
+        channel,
+        rawRank,
+      }));
+      if (queryContributions.length === 0) {
+        queryContributions.push({
+          query: plannedQuery.text,
+          kind: plannedQuery.kind,
+          weight: plannedQuery.weight,
+          channel:
+            chunk.retrievalSource === 'web' ||
+            chunk.retrievalSource === 'obsidian' ||
+            chunk.retrievalSource === 'attachment' ||
+            chunk.retrievalSource === 'expansion'
+              ? 'supplemental'
+              : 'hybrid',
+          rawRank: rank + 1,
+        });
+      }
       const current = fused.get(chunk.id);
       if (!current) {
-        fused.set(chunk.id, { chunk, score: contribution });
+        fused.set(chunk.id, {
+          chunk,
+          score: contribution,
+          queryContributions,
+        });
         return;
       }
       current.score += contribution;
+      current.queryContributions.push(...queryContributions);
       if (chunk.totalScore > current.chunk.totalScore) {
         current.chunk = chunk;
       }
     });
   });
 
-  const chunks: TCandidate[] = [...fused.values()]
-    .map(({ chunk, score }) => ({
-      ...chunk,
-      totalScore: score,
-      rerankScore: undefined,
-    }))
-    .sort((left, right) => right.totalScore - left.totalScore);
+  const rankedFusion = [...fused.values()].sort(
+    (left, right) => right.score - left.score,
+  );
+  const chunks: TCandidate[] = rankedFusion.map(({ chunk, score }) => ({
+    ...chunk,
+    totalScore: score,
+    rerankScore: undefined,
+  }));
+  const candidateProvenance = rankedFusion.map((entry, index) => ({
+    id: entry.chunk.id,
+    fusionRank: index + 1,
+    queryContributions: entry.queryContributions,
+  }));
   for (const chunk of input.supplementalEvidence ?? []) {
     if (!chunks.some((item) => item.id === chunk.id)) {
       chunks.push(chunk);
@@ -142,5 +208,6 @@ export function fusePlannedQueryRuns<
     vectorSource,
     plannedQueries,
     failures,
+    candidateProvenance,
   };
 }

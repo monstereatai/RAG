@@ -73,24 +73,46 @@ function sourceCitationLabel(raw?: string | null): string | null {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (typeof value.filePath === 'string' && value.filePath.trim()) {
       const path = value.filePath.slice(0, 180);
-      const symbol = typeof value.symbol === 'string' ? value.symbol.slice(0, 120) : '';
-      const first = Number.isSafeInteger(value.startLine) ? Number(value.startLine) : null;
-      const last = Number.isSafeInteger(value.endLine) ? Number(value.endLine) : null;
+      const symbol =
+        typeof value.symbol === 'string' ? value.symbol.slice(0, 120) : '';
+      const first = Number.isSafeInteger(value.startLine)
+        ? Number(value.startLine)
+        : null;
+      const last = Number.isSafeInteger(value.endLine)
+        ? Number(value.endLine)
+        : null;
       const lines = first && last && last >= first ? `L${first}-L${last}` : '';
       return [path, symbol, lines].filter(Boolean).join(' / ');
     }
-    const filename = typeof value.filename === 'string' ? value.filename.slice(0, 100) : '';
-    const sheetName = typeof value.sheetName === 'string' ? value.sheetName.slice(0, 80) : '';
-    const row = Number.isSafeInteger(value.rowStart) && Number(value.rowStart) > 0
-      ? `第 ${value.rowStart} 行` : '';
-    const page = Number.isSafeInteger(value.pageNumber) && Number(value.pageNumber) > 0
-      ? `第 ${value.pageNumber} 页` : '';
-    const slide = Number.isSafeInteger(value.slideNumber) && Number(value.slideNumber) > 0
-      ? `第 ${value.slideNumber} 张` : '';
-    const time = typeof value.startSeconds === 'number' && Number.isFinite(value.startSeconds)
-      ? `${value.startSeconds.toFixed(1)}s` : '';
-    return [filename, sheetName, row, page, slide, time].filter(Boolean).join(' / ') || null;
-  } catch { return null; }
+    const filename =
+      typeof value.filename === 'string' ? value.filename.slice(0, 100) : '';
+    const sheetName =
+      typeof value.sheetName === 'string' ? value.sheetName.slice(0, 80) : '';
+    const row =
+      Number.isSafeInteger(value.rowStart) && Number(value.rowStart) > 0
+        ? `第 ${value.rowStart} 行`
+        : '';
+    const page =
+      Number.isSafeInteger(value.pageNumber) && Number(value.pageNumber) > 0
+        ? `第 ${value.pageNumber} 页`
+        : '';
+    const slide =
+      Number.isSafeInteger(value.slideNumber) && Number(value.slideNumber) > 0
+        ? `第 ${value.slideNumber} 张`
+        : '';
+    const time =
+      typeof value.startSeconds === 'number' &&
+      Number.isFinite(value.startSeconds)
+        ? `${value.startSeconds.toFixed(1)}s`
+        : '';
+    return (
+      [filename, sheetName, row, page, slide, time]
+        .filter(Boolean)
+        .join(' / ') || null
+    );
+  } catch {
+    return null;
+  }
 }
 
 export class ContextBuilder {
@@ -123,11 +145,17 @@ export class ContextBuilder {
       if (chunk.documentType === 'code' && chunk.sourceMetadata) {
         try {
           const meta: unknown = JSON.parse(chunk.sourceMetadata);
-          if (meta && typeof meta === 'object' && 'filePath' in meta &&
-              typeof (meta as { filePath: unknown }).filePath === 'string') {
+          if (
+            meta &&
+            typeof meta === 'object' &&
+            'filePath' in meta &&
+            typeof (meta as { filePath: unknown }).filePath === 'string'
+          ) {
             groupId += `::${(meta as { filePath: string }).filePath}`;
           }
-        } catch { /* malformed metadata never causes a crash */ }
+        } catch {
+          /* malformed metadata never causes a crash */
+        }
       }
       const count = perDocument.get(groupId) ?? 0;
       if (count >= profile.maxChunksPerDocument) {
@@ -210,7 +238,9 @@ export class ContextBuilder {
       selected.push({
         ...chunk,
         ...(expanded !== chunk.content ? { content: expanded } : {}),
-        ...(sourceLabel && !chunk.citationLabel ? { citationLabel: sourceLabel } : {}),
+        ...(sourceLabel && !chunk.citationLabel
+          ? { citationLabel: sourceLabel }
+          : {}),
       });
       usedCharacters += estimated;
     }
@@ -241,7 +271,7 @@ export class ContextBuilder {
 
 /**
  * MMR 的轻量实现：候选没有保留原始 embedding，因此用分词集合估计冗余度。
- * relevance 使用 RRF／Rerank 后的 totalScore，保留高相关片段并惩罚同质内容。
+ * relevance 优先使用归一化 Rerank 分，缺失时回退融合分；中文用字符 Bigram 估计冗余度。
  */
 function applyLexicalMmr(
   chunks: RetrievedChunk[],
@@ -250,23 +280,26 @@ function applyLexicalMmr(
 ): RetrievedChunk[] {
   if (chunks.length < 2) return chunks;
   const queryTerms = tokenizeForMmr(query);
+  const relevanceScores = normalizeRelevanceScores(chunks);
+  const termsByChunk = new Map(
+    chunks.map((chunk) => [chunk, tokenizeForMmr(chunk.content)]),
+  );
   const remaining = [...chunks];
   const selected: RetrievedChunk[] = [];
-  const maxScore = Math.max(...chunks.map((chunk) => chunk.totalScore), 0.0001);
 
   while (remaining.length > 0) {
     let bestIndex = 0;
     let bestValue = Number.NEGATIVE_INFINITY;
     remaining.forEach((candidate, index) => {
       const relevance =
-        0.5 * (candidate.totalScore / maxScore) +
-        0.5 * jaccard(tokenizeForMmr(candidate.content), queryTerms);
+        0.7 * (relevanceScores.get(candidate) ?? 0.5) +
+        0.3 * jaccard(termsByChunk.get(candidate) ?? new Set(), queryTerms);
       const redundancy = selected.length
         ? Math.max(
             ...selected.map((item) =>
               jaccard(
-                tokenizeForMmr(candidate.content),
-                tokenizeForMmr(item.content),
+                termsByChunk.get(candidate) ?? new Set(),
+                termsByChunk.get(item) ?? new Set(),
               ),
             ),
           )
@@ -282,14 +315,62 @@ function applyLexicalMmr(
   return selected;
 }
 
-function tokenizeForMmr(value: string): Set<string> {
-  return new Set(
-    value
-      .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
-      .flatMap((part) => (part.length > 1 ? [part] : [...part]))
-      .filter(Boolean),
+function normalizeRelevanceScores(
+  chunks: RetrievedChunk[],
+): Map<RetrievedChunk, number> {
+  const reranked = chunks.filter((chunk) => Number.isFinite(chunk.rerankScore));
+  const fallback = chunks.filter(
+    (chunk) => !Number.isFinite(chunk.rerankScore),
   );
+  const normalized = new Map<RetrievedChunk, number>();
+  const addNormalizedGroup = (
+    group: RetrievedChunk[],
+    score: (chunk: RetrievedChunk) => number,
+    min: number,
+    max: number,
+  ) => {
+    const values = [...new Set(group.map(score))].sort((a, b) => a - b);
+    group.forEach((chunk) => {
+      const index = values.indexOf(score(chunk));
+      const value = values.length < 2 ? 0.5 : index / (values.length - 1);
+      normalized.set(chunk, min + value * (max - min));
+    });
+  };
+
+  if (reranked.length > 0) {
+    addNormalizedGroup(reranked, (chunk) => chunk.rerankScore!, 0.5, 1);
+    addNormalizedGroup(fallback, (chunk) => chunk.totalScore, 0, 0.5);
+  } else {
+    addNormalizedGroup(chunks, (chunk) => chunk.totalScore, 0, 1);
+  }
+  return normalized;
+}
+
+export function tokenizeForMmr(value: string): Set<string> {
+  const normalized = value.normalize('NFKC').toLowerCase();
+  const tokens = new Set<string>();
+  const protectedPatterns =
+    /(?:\d{4}年\d{1,2}月(?:\d{1,2}日)?|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|v?\d+(?:\.\d+){1,3}(?:[-+][\p{L}\p{N}.-]+)?|\d+(?:\.\d+)?%)/giu;
+  for (const match of normalized.matchAll(protectedPatterns)) {
+    tokens.add(match[0]);
+  }
+
+  const parts = normalized.match(/[\p{Script=Han}]+|[\p{L}\p{N}]+/gu) ?? [];
+  for (const part of parts) {
+    if (/^\p{Script=Han}+$/u.test(part)) {
+      const characters = Array.from(part);
+      if (characters.length === 1) {
+        tokens.add(part);
+      } else {
+        for (let index = 0; index < characters.length - 1; index += 1) {
+          tokens.add(characters.slice(index, index + 2).join(''));
+        }
+      }
+    } else {
+      tokens.add(part);
+    }
+  }
+  return tokens;
 }
 
 function jaccard(left: Set<string>, right: Set<string>): number {

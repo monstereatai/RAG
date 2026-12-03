@@ -401,6 +401,13 @@ export const configuration = () => ({
       process.env.AGENTIC_REFLECTION_FAST_PATH_ENABLED !== 'false',
   },
 
+  retrieval: {
+    maxConcurrentCalls: parseInt(
+      process.env.RAG_MAX_CONCURRENT_RETRIEVAL_CALLS ?? '4',
+      10,
+    ),
+  },
+
   // Agent Run Center 预算门禁（估算成本超过阈值时标记为需审批）
   agentRun: {
     budgetUsd: parseFloat(process.env.AGENT_RUN_BUDGET_USD ?? '0.2'),

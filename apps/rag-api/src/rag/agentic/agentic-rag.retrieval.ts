@@ -1,9 +1,16 @@
+import { ForbiddenException } from '@nestjs/common';
 import type {
   RetrieveOptions,
   PrefetchedFastPath,
 } from '../contracts/rag-types';
 import type { RetrievedChunk } from '../evidence/retrieval.types';
 import type { RetrievalExecutionPlan } from '../contracts/retrieval-execution-plan';
+import {
+  RETRIEVAL_INITIAL_QUERY_LIMIT,
+  RETRIEVAL_SUPPLEMENTAL_QUERY_LIMIT,
+  RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT,
+  RETRIEVAL_TOTAL_QUERY_LIMIT,
+} from '../contracts/retrieval-execution-plan';
 import {
   createRetrievalFingerprint,
   retrievalFingerprintsForPlan,
@@ -18,6 +25,7 @@ import {
 import { RunnableConfig } from '@langchain/core/runnables';
 import { buildSubQuestions } from './agentic-rag-planning';
 import { AgenticRagPlanning } from './agentic-rag.planning';
+import { normalizePlannedQueries } from '../retrieval/query-normalizer';
 
 export class AgenticRagRetrieval extends AgenticRagPlanning {
   /** 复用已执行检索，并只为尚未尝试的缺口执行一次定向查询。 */
@@ -72,6 +80,21 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
       ...(state.retrievalFingerprints ?? []),
       ...(validFastPathReuse ? prefetchedFingerprints : []),
     ]);
+    const priorQueryCount = Math.min(
+      RETRIEVAL_TOTAL_QUERY_LIMIT,
+      Math.max(state.retrievalQueryCount ?? 0, priorFingerprints.size),
+    );
+    const initialQueryCount =
+      state.initialRetrievalQueryCount > 0
+        ? Math.min(
+            RETRIEVAL_INITIAL_QUERY_LIMIT,
+            state.initialRetrievalQueryCount,
+          )
+        : Math.min(RETRIEVAL_INITIAL_QUERY_LIMIT, priorQueryCount);
+    const supplementalRoundCount = Math.max(
+      state.supplementalRoundCount ?? 0,
+      Math.max(0, priorQueryCount - initialQueryCount),
+    );
     const attemptedQuestions = boundedSubQuestions.filter((item) =>
       priorFingerprints.has(
         createRetrievalFingerprint(
@@ -85,6 +108,7 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     const newQuestions = boundedSubQuestions.filter(
       (item) =>
         !item.sufficient &&
+        ['planned', 'retrieved', 'needs_more'].includes(item.status) &&
         !priorFingerprints.has(
           createRetrievalFingerprint(
             item.question,
@@ -111,24 +135,29 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     };
     const isInitialRetrieval =
       (state.retryCount ?? 0) === 0 && priorFingerprints.size === 0;
+    const initialCandidates = [
+      ...executionPlan.queries,
+      ...boundedSubQuestions.map((item) => toPlannedQuery(item.question)),
+    ];
     const targetQueries = isInitialRetrieval
-      ? Array.from(
-          new Map(
-            [
-              ...executionPlan.queries,
-              ...boundedSubQuestions.map((item) =>
-                toPlannedQuery(item.question),
-              ),
-            ].map((item) => [item.text, item]),
-          ).values(),
+      ? normalizePlannedQueries(
+          initialCandidates,
+          state.query,
+          RETRIEVAL_INITIAL_QUERY_LIMIT,
         )
-      : newQuestions.map((item) => toPlannedQuery(item.question));
+      : priorQueryCount < RETRIEVAL_TOTAL_QUERY_LIMIT &&
+          supplementalRoundCount < RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT
+        ? newQuestions
+            .slice(0, RETRIEVAL_SUPPLEMENTAL_QUERY_LIMIT)
+            .map((item) => toPlannedQuery(item.question))
+        : [];
     const targetExecutionPlan: RetrievalExecutionPlan = {
       ...executionPlan,
       queries: targetQueries,
     };
     let newChunks: RetrievedChunk[] = [];
     let retrievalFailure = false;
+    let retrievalRestricted = false;
     let latestRetrievalStatus: AgenticRagStateType['retrievalStatus'] =
       validFastPathReuse
         ? prefetchedBundle?.assessment.status === 'source_error'
@@ -169,20 +198,43 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
           userId,
         );
         latestRetrievalStatus = newChunks.length > 0 ? 'hit' : 'no_result';
-      } catch {
-        retrievalFailure = true;
-        latestRetrievalStatus = 'source_error';
-        this.logger.warn(
-          'Unified retrieval failed; evidence source status is source_error',
-        );
+      } catch (error) {
+        if (error instanceof ForbiddenException) {
+          retrievalRestricted = true;
+          latestRetrievalStatus = 'restricted';
+          this.logger.warn(
+            'Unified retrieval was blocked by access policy; evidence status is restricted',
+          );
+        } else {
+          retrievalFailure = true;
+          latestRetrievalStatus = 'source_error';
+          this.logger.warn(
+            'Unified retrieval failed; evidence source status is source_error',
+          );
+        }
       }
     }
+    const budgetExhausted =
+      targetQueries.length === 0 &&
+      boundedSubQuestions.some((item) => !item.sufficient) &&
+      (priorQueryCount >= RETRIEVAL_TOTAL_QUERY_LIMIT ||
+        supplementalRoundCount >= RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT);
     const duplicateRetrievalSkipped =
       targetQueries.length === 0 &&
       priorFingerprints.size > 0 &&
+      !budgetExhausted &&
       boundedSubQuestions.some((item) => !item.sufficient);
     const allFingerprints = Array.from(
       new Set([...priorFingerprints, ...executedFingerprints]),
+    );
+    const nextRetrievalQueryCount = Math.min(
+      RETRIEVAL_TOTAL_QUERY_LIMIT,
+      priorQueryCount + targetQueries.length,
+    );
+    const nextSupplementalRoundCount = Math.min(
+      RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT,
+      supplementalRoundCount +
+        (!isInitialRetrieval && targetQueries.length > 0 ? 1 : 0),
     );
 
     // 统一 Hybrid 候选、已审核纠正证据和 Obsidian 读取并发准备。
@@ -284,9 +336,21 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
               (gate.sufficient ? baselineChunks.map((chunk) => chunk.id) : [])),
           ]),
         ).filter((id) => baselineMap.has(id));
+        const status =
+          gate.status === 'conflict'
+            ? 'conflict'
+            : !gate.sufficient && baselineChunks.length === 0
+              ? latestRetrievalStatus === 'restricted'
+                ? 'restricted'
+                : latestRetrievalStatus === 'source_error'
+                  ? 'source_error'
+                  : 'needs_more'
+              : gate.sufficient
+                ? 'sufficient'
+                : 'needs_more';
         return {
           ...subQuestion,
-          status: gate.sufficient ? 'sufficient' : 'needs_more',
+          status,
           sufficient: gate.sufficient,
           reason: gate.reason,
           evidenceIds,
@@ -299,6 +363,29 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     const remainingSubQuestions = plannedSubQuestions
       .slice(boundedSubQuestions.length)
       .map((item) => ({ ...item, status: 'needs_more' as const }));
+    const attemptedFingerprints = new Set(allFingerprints);
+    const hasUnattemptedMissingQuestion = updatedSubQuestions.some(
+      (item) =>
+        !item.sufficient &&
+        ['planned', 'retrieved', 'needs_more'].includes(item.status) &&
+        !attemptedFingerprints.has(
+          createRetrievalFingerprint(
+            item.question,
+            userId,
+            retrieveOptions,
+            retrieveOptions.executionPlan,
+          ),
+        ),
+    );
+    const supplementalRetrievalAvailable =
+      !retrievalFailure &&
+      !retrievalRestricted &&
+      formalAssessment.status !== 'conflict' &&
+      latestRetrievalStatus !== 'source_error' &&
+      latestRetrievalStatus !== 'restricted' &&
+      nextRetrievalQueryCount < RETRIEVAL_TOTAL_QUERY_LIMIT &&
+      nextSupplementalRoundCount < RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT &&
+      hasUnattemptedMissingQuestion;
     const priorCoverage = (state.subQuestions ?? []).filter(
       (item) => item.sufficient,
     ).length;
@@ -309,21 +396,29 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     const newEvidenceCount = baselineChunks.filter(
       (chunk) => !priorIds.has(chunk.id),
     ).length;
-    const retrievalReasonCode = retrievalFailure
-      ? 'source_failure'
+    const retrievalReasonCode =
+      formalAssessment.status === 'conflict'
+        ? 'version_conflict'
+        : retrievalFailure
+          ? 'source_failure'
+          : retrievalRestricted
+            ? 'access_restricted'
+            : budgetExhausted
+              ? 'retrieval_budget_exhausted'
+              : duplicateRetrievalSkipped &&
+                  updatedSubQuestions.some((item) => !item.sufficient)
+                ? 'duplicate_retrieval_skipped'
+                : latestRetrievalStatus === 'no_result'
+                  ? 'no_evidence'
+                  : latestRetrievalStatus === 'hit' && newEvidenceCount === 0
+                    ? 'no_information_gain'
+                    : latestRetrievalStatus === 'hit'
+                      ? 'candidates_retrieved'
+                      : state.retrievalReasonCode;
+    const stoppedReason = budgetExhausted
+      ? 'supplemental_retrieval_budget_exhausted'
       : duplicateRetrievalSkipped &&
           updatedSubQuestions.some((item) => !item.sufficient)
-        ? 'duplicate_retrieval_skipped'
-        : latestRetrievalStatus === 'no_result'
-          ? 'no_evidence'
-          : latestRetrievalStatus === 'hit' && newEvidenceCount === 0
-            ? 'no_information_gain'
-            : latestRetrievalStatus === 'hit'
-              ? 'candidates_retrieved'
-              : state.retrievalReasonCode;
-    const stoppedReason =
-      duplicateRetrievalSkipped &&
-      updatedSubQuestions.some((item) => !item.sufficient)
         ? 'same_retrieval_fingerprint_without_new_evidence'
         : '';
 
@@ -368,6 +463,14 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
           0,
           ...updatedSubQuestions.map((item) => item.retrievalAttempts),
         ),
+        retrievalQueryCount: Math.min(
+          RETRIEVAL_TOTAL_QUERY_LIMIT,
+          nextRetrievalQueryCount,
+        ),
+        supplementalRoundCount: Math.min(
+          RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT,
+          nextSupplementalRoundCount,
+        ),
         retrievalFingerprint: executedFingerprints[0],
         newEvidenceCount,
         coverageDelta: currentCoverage - priorCoverage,
@@ -404,8 +507,27 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     }
     return {
       retrievedChunks: chunks,
+      rankingState:
+        newChunks.length > 0
+          ? 'pending'
+          : validFastPathReuse &&
+              prefetchedFastPath?.retrieval.rerankApplied === true
+            ? 'applied'
+            : (state.rankingState ?? 'pending'),
       subQuestions: [...updatedSubQuestions, ...remainingSubQuestions],
       retrievalFingerprints: allFingerprints,
+      retrievalQueryCount: Math.min(
+        RETRIEVAL_TOTAL_QUERY_LIMIT,
+        nextRetrievalQueryCount,
+      ),
+      initialRetrievalQueryCount: isInitialRetrieval
+        ? targetQueries.length
+        : initialQueryCount,
+      supplementalRoundCount: Math.min(
+        RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT,
+        nextSupplementalRoundCount,
+      ),
+      supplementalRetrievalAvailable,
       retrievalStatus: latestRetrievalStatus,
       retrievalReasonCode,
       artifacts: [...previousArtifacts, evidenceArtifact],
@@ -438,13 +560,7 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
     config?: RunnableConfig,
   ): Promise<Partial<AgenticRagStateType> & { reranked: boolean }> {
     const onEvent = config?.configurable?.onEvent as SseCallback | undefined;
-    const prefetchedChunks = (
-      (state.retryCount ?? 0) === 0
-        ? (config?.configurable?.fastPathChunks ?? [])
-        : []
-    ) as RetrievedChunk[];
-    // Auto 预取结果已经由检索层重排；本节点只负责未预取的 Agentic 候选。
-    if (prefetchedChunks.length > 0) {
+    if (state.rankingState === 'applied') {
       onEvent?.({
         type: 'rerank',
         data: {
@@ -452,6 +568,7 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
             this.rerankEnabled && this.dashScopeRerankService.isEnabled(),
           reranked: false,
           count: state.retrievedChunks.length,
+          rankingState: 'applied',
         },
       });
       return { reranked: false };
@@ -464,9 +581,10 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
             this.rerankEnabled && this.dashScopeRerankService.isEnabled(),
           reranked: false,
           count: state.retrievedChunks.length,
+          rankingState: 'skipped',
         },
       });
-      return { reranked: false };
+      return { reranked: false, rankingState: 'skipped' };
     }
 
     if (
@@ -483,11 +601,13 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
           enabled: false,
           reranked: false,
           count: state.retrievedChunks.length,
+          rankingState: 'skipped',
         },
       });
-      return { reranked: false };
+      return { reranked: false, rankingState: 'skipped' };
     }
 
+    const rerankStartedAt = process.hrtime.bigint();
     try {
       const chunks = await this.executeAgenticTool(
         'dashscope_rerank',
@@ -508,6 +628,32 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
           ),
         config,
       );
+      if (chunks === state.retrievedChunks || chunks.length === 0) {
+        const elapsedSeconds =
+          Number(process.hrtime.bigint() - rerankStartedAt) / 1e9;
+        this.metricsService.observeRerankCall(
+          'agentic',
+          'degraded',
+          state.retrievedChunks.length,
+        );
+        this.metricsService.observeRetrievalStage(
+          'rerank',
+          'error',
+          elapsedSeconds,
+        );
+        onEvent?.({
+          type: 'rerank',
+          data: {
+            enabled: true,
+            reranked: false,
+            count: state.retrievedChunks.length,
+            elapsedMs: elapsedSeconds * 1000,
+            degraded: true,
+            rankingState: 'degraded',
+          },
+        });
+        return { reranked: false, rankingState: 'degraded' };
+      }
       const originalScoreById = new Map(
         state.retrievedChunks.map((chunk) => [chunk.id, chunk.totalScore]),
       );
@@ -516,20 +662,52 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
         totalScore: originalScoreById.get(chunk.id) ?? chunk.totalScore,
         rerankScore: chunk.totalScore,
       }));
+      const elapsedSeconds =
+        Number(process.hrtime.bigint() - rerankStartedAt) / 1e9;
+      this.metricsService.observeRerankCall(
+        'agentic',
+        'success',
+        state.retrievedChunks.length,
+      );
+      this.metricsService.observeRetrievalStage(
+        'rerank',
+        'success',
+        elapsedSeconds,
+      );
+      this.metricsService.observeRetrievalRecalled(
+        'rerank',
+        'rerank',
+        rerankedChunks.length,
+      );
       onEvent?.({
         type: 'rerank',
         data: {
           enabled: true,
           reranked: true,
           count: chunks.length,
+          elapsedMs: elapsedSeconds * 1000,
+          rankingState: 'applied',
         },
       });
       return {
         retrievedChunks: rerankedChunks,
         reranked: true,
+        rankingState: 'applied',
       };
     } catch (error) {
       await this.rethrowIfAbortedOrCancelled(error, config);
+      const elapsedSeconds =
+        Number(process.hrtime.bigint() - rerankStartedAt) / 1e9;
+      this.metricsService.observeRerankCall(
+        'agentic',
+        'degraded',
+        state.retrievedChunks.length,
+      );
+      this.metricsService.observeRetrievalStage(
+        'rerank',
+        'error',
+        elapsedSeconds,
+      );
       this.logger.warn(`Rerank failed: ${(error as Error).message}`);
       onEvent?.({
         type: 'rerank',
@@ -538,9 +716,12 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
           reranked: false,
           count: state.retrievedChunks.length,
           error: (error as Error).message,
+          elapsedMs: elapsedSeconds * 1000,
+          degraded: true,
+          rankingState: 'degraded',
         },
       });
-      return { reranked: false };
+      return { reranked: false, rankingState: 'degraded' };
     }
   }
 }
