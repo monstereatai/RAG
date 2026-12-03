@@ -6,7 +6,10 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
+import { Public } from '../../common/decorators/public.decorator';
+import { ServiceTokenGuard } from '../../common/guards/service-token.guard';
 import { resolveEnterpriseAgentStatus } from './enterprise-agent-status';
 import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
 
@@ -14,7 +17,9 @@ import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
  * C04 — admin read/write over the in-memory EnterpriseAgentRegistry.
  * Persistence migration remains gated; this surface is honest about process-local state.
  */
+@Public()
 @Controller('rag/admin/enterprise-agents')
+@UseGuards(ServiceTokenGuard)
 export class EnterpriseAgentsAdminController {
   constructor(private readonly agents: EnterpriseAgentRegistry) {}
 

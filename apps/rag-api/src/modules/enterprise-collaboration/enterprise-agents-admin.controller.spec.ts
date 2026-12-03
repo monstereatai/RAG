@@ -1,9 +1,21 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { IS_PUBLIC_KEY } from '../../common/decorators/public.decorator';
+import { ServiceTokenGuard } from '../../common/guards/service-token.guard';
 import { EnterpriseAgentsAdminController } from './enterprise-agents-admin.controller';
 import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
 
 describe('EnterpriseAgentsAdminController (C04)', () => {
   const registry = new EnterpriseAgentRegistry();
   const controller = new EnterpriseAgentsAdminController(registry);
+
+  it('uses internal service authentication for the admin bridge', () => {
+    expect(
+      Reflect.getMetadata(IS_PUBLIC_KEY, EnterpriseAgentsAdminController),
+    ).toBe(true);
+    expect(
+      Reflect.getMetadata(GUARDS_METADATA, EnterpriseAgentsAdminController),
+    ).toContain(ServiceTokenGuard);
+  });
 
   it('lists seeded agents with published versions', () => {
     const result = controller.list('legacy');

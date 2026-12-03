@@ -50,6 +50,13 @@ export interface EnterpriseAgentListResponse {
   items: EnterpriseAgentListItem[];
 }
 
+interface RagClientResult<T> {
+  available: boolean;
+  status: number | null;
+  data: T | null;
+  error?: string;
+}
+
 function unwrapData<T>(payload: unknown): T {
   if (payload && typeof payload === 'object' && 'data' in payload) {
     return (payload as { data: T }).data;
@@ -62,7 +69,7 @@ export async function listEnterpriseAgents(params?: {
   enabledOnly?: boolean;
   tenantId?: string;
 }) {
-  const result = await authRequest<{ data: EnterpriseAgentListResponse }>(
+  const result = await authRequest<RagClientResult<unknown> | EnterpriseAgentListResponse>(
     '/api/admin/agent-ops/enterprise-agents',
     {
       params: {
@@ -72,6 +79,13 @@ export async function listEnterpriseAgents(params?: {
       },
     },
   );
+  if (result && typeof result === 'object' && 'available' in result) {
+    const response = result as RagClientResult<unknown>;
+    if (!response.available || response.data == null) {
+      throw new Error(response.error || `数字员工接口暂不可用（HTTP ${response.status ?? '未知'}）`);
+    }
+    return unwrapData<EnterpriseAgentListResponse>(response.data);
+  }
   return unwrapData<EnterpriseAgentListResponse>(result);
 }
 

@@ -11,10 +11,14 @@
             "id": "64bc0bddf4b09fb5",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
+              "type": "markdown",
+              "state": {
+                "file": "RAG_企业数字员工协作平台_全量优化实施清单_goal任务拆分版.md",
+                "mode": "source",
+                "source": false
+              },
               "icon": "lucide-file",
-              "title": "新标签页"
+              "title": "RAG_企业数字员工协作平台_全量优化实施清单_goal任务拆分版"
             }
           }
         ]
@@ -154,7 +158,7 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "ai-agent-interview-questions-tech-stack-jd_副本.md",
+                "file": "RAG_企业数字员工协作平台_全量优化实施清单_goal任务拆分版.md",
                 "followCursor": true,
                 "showSearch": false,
                 "searchQuery": ""
@@ -183,8 +187,12 @@
       "obsidian-excalidraw-plugin:新建绘图文件": false
     }
   },
-  "active": "5f8e80d77bbc57b6",
+  "active": "64bc0bddf4b09fb5",
   "lastOpenFiles": [
+    "Agent_动态编排架构方案_精简版.md",
+    "apps/rag-api/_tmp_68167_caf9184b1d835cda6bb66f88ce7985d6",
+    "apps/admin-web/src/pages/agent-ops/digital-employees/service.spec.ts",
+    "apps/admin-web/node_modules/umi_open_api/umi-plugins_openapi.json",
     "apps/rag-api/dist/modules/grpc/rag.proto",
     "apps/rag-api/dist/modules/grpc",
     "apps/rag-api/dist/modules",
@@ -192,10 +200,6 @@
     "apps/rag-api/dist/src/rag/retrieval/cosine.util.d.ts",
     "apps/rag-api/dist/src/rag/retrieval/cosine.util.js",
     "apps/rag-api/dist/src/rag/retrieval/cosine.util.js.map",
-    "apps/rag-api/dist/src/rag/prompts/query-similarity.d.ts",
-    "apps/rag-api/dist/src/rag/prompts/query-similarity.js",
-    "apps/rag-api/dist/src/rag/prompts/query-similarity.js.map",
-    "apps/rag-api/dist/src/rag/prompts/query-intent-router.d.ts",
     "Users/monster/Downloads/Agent 求职经验分享及面经（一） - 非我莫属 _ 非我莫属, Lv1 - LINUX DO.mhtml.md",
     "ai-agent-interview-questions-tech-stack-jd_副本.md",
     "docs/interview/功能步骤流程.md",

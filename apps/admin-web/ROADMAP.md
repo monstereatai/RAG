@@ -125,6 +125,7 @@
 
 ## 最近验证
 
+- 2026-12-01：修复数字员工列表接口认证和响应结构。RAG controller 使用 Admin 内部服务令牌保护；Admin Web 解包代理和 RAG 双层响应，并显示上游错误。RAG 定向 Jest 4/4、Admin Web Vitest 2/2、Biome lint、内部令牌直连 HTTP 200 和 `git diff --check` 通过。RAG ESLint 报 4 个未改行的既有 Prettier 错误；Admin Web tsc 报 4 个其他文件的既有类型错误，Ant Design lint 被 macOS arm64 native binding 签名问题阻断。
 - 2026-12-01：修复 QA 会话列表长标题窄列逐字换行；标题单行省略，时间保持单行。Chrome 浏览器确认 `/qa-ops` 显示正常，`git diff --check` 通过。
 - 2026-12-01：修复 QA 工作台首屏 React hook 异常（统一 `react` / `react-dom` 解析路径），并修复输入区操作行选择器、附件说明换行和重复字符计数。浏览器确认 `/qa-ops` 恢复渲染；QA 工作台定向 Vitest 22/22、Biome lint 与 `git diff --check` 通过。
 - 2026-12-01：顶栏“AI 对话”和“产研工作台”恢复独立入口，数字员工与平台运营继续留在产研工作台内部菜单。AdminShell 定向 Vitest 7/7、改动文件 Biome lint 通过；全量 tsc 报 4 个未改动文件类型错误，Ant Design lint 与 production build 被 macOS native binding code-signature 阻断。
