@@ -12,8 +12,10 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ChatService } from '../chat/chat.service';
+import type { ChatReference } from '../chat/chat.dto';
+import { AuthUserStore } from '../auth/auth-user.store';
 import {
   applyChannelApprovalDecision,
   type ChannelApprovalAction,
@@ -43,14 +45,42 @@ import {
   openDingTalkStreamConnection,
 } from './dingtalk-stream-session';
 import { writeImGroupAtLiveReceipt } from './im-live-receipt';
+import { CollaborationAccessService } from './collaboration-access.service';
 import { parseEntityCandidatesJson } from './project-entity-resolve';
 import {
   parseWeComAibotMsgCallback,
   parseWeComAibotTemplateCardEvent,
   subscribeWeComAibotOnce,
   WeComAibotLiveSession,
+  type WeComAibotCallbackBody,
   type WeComAibotSubscribeResult,
 } from './wecom-aibot-session';
+
+export function formatWeComRagReply(
+  answer: string,
+  references: ChatReference[],
+): string {
+  const sources = references
+    .filter((reference) => reference.retrievalSource !== 'web')
+    .slice(0, 5)
+    .map((reference) => {
+      const label = (reference.citationLabel || reference.docId).trim();
+      return `- ${label.slice(0, 100)}`;
+    });
+  const sourceSection = sources.length
+    ? `\n\n资料来源：\n${sources.join('\n')}`
+    : '';
+  if (!sourceSection) {
+    return '当前资料不足以支撑可靠结论。请补充具体版本、项目、时间范围或业务场景。';
+  }
+  const maxAnswerLength = 1800 - sourceSection.length;
+  const normalizedAnswer = answer.trim() || '知识库暂未返回答案。';
+  const boundedAnswer =
+    normalizedAnswer.length > maxAnswerLength
+      ? `${normalizedAnswer.slice(0, Math.max(0, maxAnswerLength - 1))}…`
+      : normalizedAnswer;
+  return `${boundedAnswer}${sourceSection}`;
+}
 
 export type ImBootstrapChannelStatus =
   | 'disabled'
@@ -81,7 +111,189 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly config: ConfigService,
     @Optional() private readonly chat?: ChatService,
+    @Optional() private readonly authUsers?: AuthUserStore,
+    @Optional()
+    private readonly collaborationAccess?: CollaborationAccessService,
   ) {}
+
+  async handleWeComAibotRagCallback(
+    reqId: string,
+    body: WeComAibotCallbackBody,
+  ): Promise<void> {
+    if (body.chattype !== 'group' || !body.chatid) return;
+    if (body.msgtype !== 'text') {
+      this.aibotSession?.respondText(reqId, '目前仅支持文字查询。');
+      return;
+    }
+
+    let message: ReturnType<typeof parseWeComAibotMsgCallback>;
+    try {
+      message = parseWeComAibotMsgCallback(
+        body,
+        this.config.get<string>('wecom.inboundTenantId') || 'legacy',
+      );
+    } catch {
+      this.aibotSession?.respondText(reqId, '请在群内 @我后发送要查询的问题。');
+      return;
+    }
+    const externalUserId = message.identity.externalUserId;
+    const messageId = message.identity.externalMessageId;
+    if (!externalUserId || !messageId) return;
+    try {
+      this.replay.assertOnce(`wecom_aibot:${body.aibotid ?? ''}:${messageId}`);
+    } catch {
+      return;
+    }
+
+    const query = message.text.replace(/^@[^\s]+\s*/u, '').trim();
+    if (!query) {
+      this.aibotSession?.respondText(reqId, '请补充要查询的问题。');
+      return;
+    }
+    const streamId = randomUUID();
+    let progressSent = false;
+    let respondSent = false;
+    let actor: {
+      userId: string;
+      tenantId: string;
+      departmentIds: string[];
+    } | null = null;
+    let outcome = 'progress_reply_failed';
+    try {
+      progressSent =
+        this.aibotSession?.respondStream(
+          reqId,
+          '正在查询知识库…',
+          streamId,
+          false,
+        ) ?? false;
+      if (!progressSent) return;
+
+      try {
+        outcome = 'authorization_failed';
+        actor = await this.resolveWeComRagActor(message.tenantId);
+        if (actor) {
+          await this.collaborationAccess!.requireTenantMember(
+            message.tenantId,
+            actor.userId,
+          );
+        }
+      } catch (error) {
+        const errorName = error instanceof Error ? error.name : 'unknown';
+        this.logger.warn(`WeCom RAG authorization failed error=${errorName}`);
+        outcome = 'authorization_failed';
+        respondSent =
+          this.aibotSession?.respondStream(
+            reqId,
+            '管理员账号权限暂时无法校验，请联系管理员。',
+            streamId,
+            true,
+          ) ?? false;
+        return;
+      }
+      if (!actor) {
+        outcome = 'admin_unavailable';
+        respondSent =
+          this.aibotSession?.respondStream(
+            reqId,
+            'RAG 管理员账号不可用或当前租户权限未开通，请联系管理员。',
+            streamId,
+            true,
+          ) ?? false;
+        return;
+      }
+      if (!this.chat) {
+        outcome = 'chat_unavailable';
+        respondSent =
+          this.aibotSession?.respondStream(
+            reqId,
+            '查询服务暂不可用，请稍后再试。',
+            streamId,
+            true,
+          ) ?? false;
+        return;
+      }
+      try {
+        const result = await this.chat.chat(
+          { query, mode: 'auto' },
+          actor.userId,
+          undefined,
+          {
+            tenantId: actor.tenantId,
+            departmentIds: actor.departmentIds,
+          },
+        );
+        const hasKnowledgeReference = result.references.some(
+          (reference) => reference.retrievalSource !== 'web',
+        );
+        respondSent =
+          this.aibotSession?.respondStream(
+            reqId,
+            formatWeComRagReply(result.answer, result.references),
+            streamId,
+            true,
+          ) ?? false;
+        outcome = hasKnowledgeReference ? 'answered' : 'insufficient_evidence';
+      } catch (error) {
+        const errorName = error instanceof Error ? error.name : 'unknown';
+        this.logger.warn(`WeCom RAG query failed error=${errorName}`);
+        outcome = 'query_failed';
+        respondSent =
+          this.aibotSession?.respondStream(
+            reqId,
+            '查询暂时失败，请稍后再试。',
+            streamId,
+            true,
+          ) ?? false;
+      }
+    } finally {
+      this.logger.log(
+        JSON.stringify({
+          event: 'wecom_rag_query_audit',
+          externalUserId,
+          messageId,
+          adminUserId: actor?.userId ?? null,
+          tenantId: message.tenantId,
+          outcome,
+          replySent: respondSent,
+        }),
+      );
+      this.archiveGroupAtReceipt({
+        channel: 'wecom',
+        transport: 'wecom_aibot_ws',
+        externalMessageId: messageId,
+        externalUserId,
+        externalGroupId: message.identity.externalGroupId,
+        respondSent,
+        taskId: `im-task:wecom:${messageId}`,
+        runId: `im-run:${messageId}`,
+        notes: `wecom_rag_query outcome=${outcome} adminUserId=${actor?.userId ?? 'unavailable'} respondSent=${respondSent}`,
+      });
+    }
+  }
+
+  private async resolveWeComRagActor(tenantId: string): Promise<{
+    userId: string;
+    tenantId: string;
+    departmentIds: string[];
+  } | null> {
+    if (!this.authUsers || !this.collaborationAccess) return null;
+    const adminUsername =
+      this.config.get<string>('wecom.ragAdminUsername')?.trim() || 'admin';
+    const user = await this.authUsers.findByUsername(adminUsername);
+    if (
+      !user ||
+      user.role !== 'admin' ||
+      (user.tenantId?.trim() || 'legacy') !== tenantId
+    ) {
+      return null;
+    }
+    return {
+      userId: user.id,
+      tenantId,
+      departmentIds: [...new Set(user.departmentIds ?? [])],
+    };
+  }
 
   /**
    * After first ack: fulfill planned RAG / ready system access for a follow-up reply.
@@ -435,126 +647,13 @@ export class ImInboundService implements OnModuleInit, OnModuleDestroy {
             );
           }
         },
-        onMessage: async ({ reqId, body }) => {
-          const tenantId =
-            this.config.get<string>('wecom.inboundTenantId') || 'default';
-          const configured = String(
-            this.config.get<string>('wecom.boundUserIds') || '',
-          )
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean);
-          const sender = body.from?.userid;
-          const boundExternalUserIds =
-            configured.length > 0 ? configured : sender ? [sender] : [];
-          const ingested = this.ingestWeComAibot({
-            body,
-            tenantId,
-            boundExternalUserIds,
-            source: 'wecom_aibot_ws',
-          });
-          if (!ingested.result.ok) {
-            this.logger.warn(
-              `WeCom aibot ingest rejected code=${ingested.result.code} ` +
-                `reason=${ingested.result.reason}`,
-            );
-            return;
-          }
-          const ackText =
-            ingested.dispatch?.ack.kind === 'wecom_text'
-              ? ingested.dispatch.ack.payload.text.content
-              : '已接收，处理中';
-          const replyPath = ingested.dispatch?.replyPath ?? 'passive';
-          let sent = false;
-          let cardSent = false;
-          if (replyPath === 'async_notify') {
-            // Long-task / passive window exceeded → aibot_send_msg
-            const chatid = body.chatid || body.from?.userid || '';
-            if (chatid) {
-              sent =
-                this.aibotSession?.sendMsg({
-                  chatid,
-                  chatType: body.chattype === 'group' ? 2 : 1,
-                  msgtype: 'markdown',
-                  markdown: { content: ackText },
-                }) ?? false;
-              if (
-                ingested.dispatch?.approvalCard.kind === 'wecom_template_card'
-              ) {
-                cardSent =
-                  this.aibotSession?.sendMsg({
-                    chatid,
-                    chatType: body.chattype === 'group' ? 2 : 1,
-                    msgtype: 'template_card',
-                    templateCard:
-                      ingested.dispatch.approvalCard.payload.template_card,
-                  }) ?? false;
-              }
-            }
-          } else {
-            sent = this.aibotSession?.respondText(reqId, ackText) ?? false;
-            if (
-              ingested.dispatch?.approvalCard.kind === 'wecom_template_card'
-            ) {
-              cardSent =
-                this.aibotSession?.respondTemplateCard(
-                  reqId,
-                  ingested.dispatch.approvalCard.payload.template_card,
-                ) ?? false;
-            }
-          }
-          this.logger.log(
-            `WeCom aibot dispatch taskId=${ingested.dispatch?.taskId ?? 'n/a'} ` +
-              `replyPath=${replyPath} respondSent=${sent} approvalCardSent=${cardSent} ` +
-              `businessIntake=${ingested.dispatch?.businessIntake?.resolveStatus ?? 'n/a'} ` +
-              `followUp=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}:${ingested.dispatch?.followUpAccess?.status ?? 'n/a'}`,
-          );
-          if (sent) {
-            const followText = await this.fulfillFollowUpAccess(
-              ingested.dispatch,
-              sender || 'im-inbound',
-            );
-            if (followText) {
-              const chatid = body.chatid || body.from?.userid || '';
-              const followSent = chatid
-                ? (this.aibotSession?.sendMsg({
-                    chatid,
-                    chatType: body.chattype === 'group' ? 2 : 1,
-                    msgtype: 'markdown',
-                    markdown: { content: followText },
-                  }) ?? false)
-                : false;
-              this.logger.log(
-                `WeCom follow-up access sent=${followSent} kind=${ingested.dispatch?.followUpAccess?.kind ?? 'n/a'}`,
-              );
-            }
-          }
-          // Overwrite ingest archive with final respondSent after live reply attempt.
-          if (ingested.result.ok && body.chattype === 'group' && body.chatid) {
-            const message =
-              'message' in ingested.result ? ingested.result.message : null;
-            const respondSent = Boolean(sent || cardSent);
-            this.archiveGroupAtReceipt({
-              channel: 'wecom',
-              transport: 'wecom_aibot_ws',
-              externalMessageId: String(body.msgid ?? ''),
-              externalUserId: String(body.from?.userid ?? ''),
-              externalGroupId:
-                body.chattype === 'group' ? body.chatid : undefined,
-              respondSent,
-              taskId: ingested.dispatch?.taskId,
-              runId: ingested.dispatch?.runId,
-              notes: message
-                ? `auto_live replyPath=${replyPath} intake=${ingested.dispatch?.businessIntake?.resolveStatus ?? 'n/a'} respondSent=${respondSent}`
-                : `auto_live replyPath=${replyPath} respondSent=${respondSent}`,
-            });
-          }
-        },
+        onMessage: ({ reqId, body }) =>
+          this.handleWeComAibotRagCallback(reqId, body),
         onEvent: ({ reqId, eventType, body }) => {
           if (eventType === 'enter_chat') {
             const welcome =
               this.config.get<string>('wecom.welcomeText') ||
-              '您好，我是数字员工。在群里 @我 即可发起查询/补录。';
+              '您好，我是 RAG 资料助手。在群里 @我 即可查询知识库资料。';
             const ok =
               this.aibotSession?.respondWelcome(reqId, welcome) ?? false;
             this.logger.log(`WeCom aibot enter_chat welcomeSent=${ok}`);

@@ -474,9 +474,8 @@ export const configuration = () => ({
     botWsUrl: process.env.WECOM_BOT_WS_URL ?? 'wss://openws.work.weixin.qq.com',
     // 长连接常驻：默认在有 Bot 凭证时启用；设 WECOM_AIBOT_AUTOSTART=0 关闭
     aibotAutostart: process.env.WECOM_AIBOT_AUTOSTART !== '0',
-    inboundTenantId: process.env.WECOM_INBOUND_TENANT_ID ?? 'default',
-    // 逗号分隔；空 = 放行回调发送者（仅 aibot 长连接路径，便于联调）
-    boundUserIds: process.env.WECOM_BOUND_USER_IDS ?? '',
+    inboundTenantId: process.env.WECOM_INBOUND_TENANT_ID ?? 'legacy',
+    ragAdminUsername: process.env.WECOM_RAG_ADMIN_USERNAME ?? 'admin',
   },
 
   // 店铺/竞品同步（H11）；仅接受 secret:// 引用

@@ -78,6 +78,32 @@ describe('wecom-aibot-session', () => {
     expect(parsed.body.stream.content).toBe('已接收，处理中');
   });
 
+  it('reuses one stream id for progress and final reply frames', () => {
+    const progress = JSON.parse(
+      buildAibotRespondStream({
+        reqId: 'req-2',
+        content: '正在查询资料…',
+        streamId: 'query-stream-1',
+        finish: false,
+      }),
+    ) as { body: { stream: { id: string; finish: boolean } } };
+    const final = JSON.parse(
+      buildAibotRespondStream({
+        reqId: 'req-2',
+        content: '查询完成',
+        streamId: 'query-stream-1',
+        finish: true,
+      }),
+    ) as { body: { stream: { id: string; finish: boolean } } };
+
+    expect(progress.body.stream).toMatchObject({
+      id: 'query-stream-1',
+      finish: false,
+    });
+    expect(final.body.stream.id).toBe(progress.body.stream.id);
+    expect(final.body.stream.finish).toBe(true);
+  });
+
   it('builds template_card respond / update / welcome frames', () => {
     const card = JSON.parse(
       buildAibotRespondTemplateCard({

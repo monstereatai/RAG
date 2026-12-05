@@ -393,8 +393,18 @@ export class WeComAibotLiveSession {
 
   /** Send stream text reply bound to the callback req_id. */
   respondText(reqId: string, content: string): boolean {
+    return this.respondStream(reqId, content, randomUUID(), true);
+  }
+
+  /** Send or update a stream text reply using its stable stream id. */
+  respondStream(
+    reqId: string,
+    content: string,
+    streamId: string,
+    finish: boolean,
+  ): boolean {
     return this.sendRaw(
-      buildAibotRespondStream({ reqId, content, finish: true }),
+      buildAibotRespondStream({ reqId, content, streamId, finish }),
     );
   }
 
