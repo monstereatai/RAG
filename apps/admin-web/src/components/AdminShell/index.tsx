@@ -354,6 +354,18 @@ export const qaNav: SideNavItem[] = [
 
 export const agentOpsNav: SideNavItem[] = [
   {
+    key: 'v2-chat',
+    label: 'V2 对话',
+    icon: <CommentOutlined />,
+    path: '/agent-ops/v2/chat',
+  },
+  {
+    key: 'v2',
+    label: 'Agent 编排 V2',
+    icon: <ExperimentOutlined />,
+    path: '/agent-ops/v2',
+  },
+  {
     key: 'workspace',
     label: '产研运工作流',
     icon: <BranchesOutlined />,

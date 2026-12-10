@@ -12,12 +12,44 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Raw, Repository } from 'typeorm';
 import { randomUUID } from 'node:crypto';
+import type { LlmUsage } from '../../providers/llm/llm-provider.interface';
 import { AgentRunEntity } from '../../providers/db/entities/agent-run.entity';
 import { AgentActionEntity } from '../../providers/db/entities/agent-action.entity';
 import { AgentRuntimeEventsService } from '../agent-runtime-events/agent-runtime-events.service';
 import { AgentGoalService } from './agent-goal.service';
 import { AgentRuntimeService } from '../agent-runtime/agent-runtime.service';
 import { RedisProvider } from '../../providers/redis/redis.provider';
+
+export interface V2ChildRunUsageSnapshot {
+  runId: string;
+  modelCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  tokens: number;
+  toolCalls: number;
+  steps: number;
+  delegations: number;
+}
+
+const V2_INTERNAL_RUN_FIELDS = [
+  'orchestrationParentRunId',
+  'modelCallCount',
+  'inputTokenCount',
+  'outputTokenCount',
+  'tokenCount',
+] as const;
+
+function toPublicAgentRun(run: AgentRunEntity): AgentRunEntity {
+  const result: Record<string, unknown> = { ...run };
+  for (const field of V2_INTERNAL_RUN_FIELDS) delete result[field];
+  // Preserve the established service return type for existing consumers;
+  // V2 storage fields are omitted from the serialized public object.
+  return result as unknown as AgentRunEntity;
+}
+
+function nonNegativeInteger(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
 
 @Injectable()
 export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
@@ -163,16 +195,20 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async start(input: {
-    threadId: string;
-    userId?: string;
-    tenantId?: string;
-    mode: AgentRunEntity['mode'];
-    maxSteps?: number;
-    maxToolCalls?: number;
-    maxDelegations?: number;
-    route?: string;
-  }, manager?: EntityManager) {
+  async start(
+    input: {
+      threadId: string;
+      userId?: string;
+      tenantId?: string;
+      orchestrationParentRunId?: string;
+      mode: AgentRunEntity['mode'];
+      maxSteps?: number;
+      maxToolCalls?: number;
+      maxDelegations?: number;
+      route?: string;
+    },
+    manager?: EntityManager,
+  ) {
     const repository = manager?.getRepository(AgentRunEntity) ?? this.runRepo;
     // cd：创建运行记录
     const run = await repository.save(
@@ -181,6 +217,7 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
         threadId: input.threadId,
         userId: input.userId ?? null,
         tenantId: input.tenantId ?? 'legacy',
+        orchestrationParentRunId: input.orchestrationParentRunId ?? null,
         mode: input.mode,
         route: input.route ?? null,
         maxSteps: input.maxSteps ?? 18,
@@ -188,6 +225,10 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
         maxDelegations: input.maxDelegations ?? 6,
         status: 'running',
         actionCount: 0,
+        modelCallCount: 0,
+        inputTokenCount: 0,
+        outputTokenCount: 0,
+        tokenCount: 0,
         toolCallCount: 0,
         delegationCount: 0,
         retryCount: 0,
@@ -198,6 +239,71 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     // cd：发布运行开始事件
     if (!manager) await this.ensureStartedEvent(run);
     return run;
+  }
+
+  async recordV2ChildModelUsage(
+    runId: string,
+    parentRunId: string,
+    usage: LlmUsage,
+  ): Promise<void> {
+    const inputTokens = nonNegativeInteger(usage.inputTokens);
+    const outputTokens = nonNegativeInteger(usage.outputTokens);
+    const tokens = nonNegativeInteger(
+      usage.totalTokens ?? inputTokens + outputTokens,
+    );
+    await this.runRepo.update(
+      {
+        id: runId,
+        orchestrationParentRunId: parentRunId,
+      },
+      {
+        modelCallCount: () => 'modelCallCount + 1',
+        inputTokenCount: () => `inputTokenCount + ${inputTokens}`,
+        outputTokenCount: () => `outputTokenCount + ${outputTokens}`,
+        tokenCount: () => `tokenCount + ${tokens}`,
+      },
+    );
+  }
+
+  async getV2ChildRunUsage(
+    runId: string,
+    parentRunId: string,
+    userId: string,
+    tenantId: string,
+  ): Promise<V2ChildRunUsageSnapshot | null> {
+    const run = await this.runRepo.findOne({
+      where: { id: runId, userId, tenantId },
+    });
+    if (!run || run.orchestrationParentRunId !== parentRunId) return null;
+    const metrics = await this.events.metrics(
+      run.threadId,
+      run.id,
+      run.tenantId?.trim() || 'legacy',
+    );
+    const toolCalls = Math.max(run.toolCallCount, metrics.toolCalls);
+    return {
+      runId: run.id,
+      modelCalls: run.modelCallCount,
+      inputTokens: run.inputTokenCount,
+      outputTokens: run.outputTokenCount,
+      tokens: run.tokenCount,
+      toolCalls,
+      steps: Math.max(run.actionCount, toolCalls) + run.modelCallCount,
+      delegations: run.delegationCount,
+    };
+  }
+
+  async getV2ChildRunStatus(
+    runId: string,
+    parentRunId: string,
+    userId: string,
+    tenantId: string,
+  ): Promise<AgentRunEntity['status'] | null> {
+    const run = await this.runRepo.findOne({
+      where: { id: runId, userId, tenantId },
+    });
+    if (!run || run.orchestrationParentRunId !== parentRunId) return null;
+    return run.status;
   }
 
   async ensureStartedEvent(run: AgentRunEntity): Promise<void> {
@@ -644,7 +750,7 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     });
     return Promise.all(
       runs.map(async (run) => ({
-        ...run,
+        ...toPublicAgentRun(run),
         goal: await this.goals.get(run.id, run.tenantId?.trim() || 'legacy'),
       })),
     );
@@ -698,6 +804,13 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     const deliveryReady = runs.filter(
       (run) => run.status === 'completed' && Boolean(run.resultSummary?.trim()),
     ).length;
+    const totalV2ChildTokens = runs.reduce((sum, run) => {
+      if (!run.orchestrationParentRunId) return sum;
+      return sum + Math.max(0, Number(run.tokenCount || 0));
+    }, 0);
+    const costRecordedRuns = runs.filter(
+      (run) => Number(run.costUsd || 0) > 0,
+    ).length;
     return {
       available: true,
       scanned: runs.length,
@@ -714,6 +827,8 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
         (sum, run) => sum + Number(run.costUsd || 0),
         0,
       ),
+      totalV2ChildTokens,
+      costRecordedRuns,
       totalToolCalls: runs.reduce((sum, run) => sum + run.toolCallCount, 0),
       totalRetries: runs.reduce((sum, run) => sum + run.retryCount, 0),
       budgetExceededRuns: runs.filter((run) => run.requiresApproval).length,
@@ -762,7 +877,7 @@ export class AgentRunsService implements OnModuleInit, OnModuleDestroy {
     });
     const events = await this.events.list(run.threadId, id, eventTenantId);
     return {
-      ...run,
+      ...toPublicAgentRun(run),
       actions,
       events,
       metrics: await this.events.metrics(run.threadId, id, eventTenantId),

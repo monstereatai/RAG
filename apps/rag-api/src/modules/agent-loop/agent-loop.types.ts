@@ -50,6 +50,10 @@ export interface AgentLoopInput<TState, TOutput> {
   threadId: string;
   runId?: string;
   taskId?: string;
+  /** Optional isolated storage namespace; omitted inputs retain the legacy key contract. */
+  checkpointNamespace?: string;
+  /** Optional runtime metadata added to child events without changing legacy event payloads. */
+  eventMetadata?: Record<string, unknown>;
   actor: string;
   initialState: TState;
   maxSteps: number;

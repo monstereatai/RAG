@@ -269,4 +269,93 @@ describe('AgentRunsService runtime controls', () => {
     );
     expect(redis.setRequiredOrThrow).toHaveBeenCalled();
   });
+
+  it('reports recorded V2 child tokens and counts runs with recorded costs', async () => {
+    const { service, repo, events } = createService();
+    repo.find.mockResolvedValue([
+      {
+        id: 'run-1',
+        threadId: 'thread-1',
+        tenantId: 'tenant-1',
+        orchestrationParentRunId: 'parent-1',
+        status: 'completed',
+        tokenCount: 1_250,
+        costUsd: 0,
+        toolCallCount: 1,
+        retryCount: 0,
+        requiresApproval: false,
+        resultSummary: 'done',
+      },
+      {
+        id: 'run-2',
+        threadId: 'thread-2',
+        tenantId: 'tenant-1',
+        orchestrationParentRunId: 'parent-2',
+        status: 'completed',
+        tokenCount: 750,
+        costUsd: 0.015,
+        toolCallCount: 2,
+        retryCount: 1,
+        requiresApproval: false,
+        resultSummary: 'done',
+      },
+      {
+        id: 'parent-1',
+        threadId: 'thread-1',
+        tenantId: 'tenant-1',
+        status: 'completed',
+        tokenCount: 99_999,
+        costUsd: 0,
+        toolCallCount: 0,
+        retryCount: 0,
+        requiresApproval: false,
+        resultSummary: 'done',
+      },
+    ] as never);
+    events.metrics.mockResolvedValue({
+      tasksCompleted: 0,
+      tasksFailed: 0,
+      toolResults: 0,
+      recoveredToolCalls: 0,
+      toolCalls: 0,
+      toolFailures: 0,
+    });
+
+    const summary = await service.summary();
+
+    expect(summary.totalV2ChildTokens).toBe(2_000);
+    expect(summary.totalCostUsd).toBe(0.015);
+    expect(summary.costRecordedRuns).toBe(1);
+  });
+
+  it('reports no recorded cost when all Agent Run costs are default zero', async () => {
+    const { service, repo, events } = createService();
+    repo.find.mockResolvedValue([
+      {
+        id: 'run-1',
+        threadId: 'thread-1',
+        tenantId: 'tenant-1',
+        status: 'completed',
+        tokenCount: 100,
+        costUsd: 0,
+        toolCallCount: 0,
+        retryCount: 0,
+        requiresApproval: false,
+        resultSummary: 'done',
+      },
+    ] as never);
+    events.metrics.mockResolvedValue({
+      tasksCompleted: 0,
+      tasksFailed: 0,
+      toolResults: 0,
+      recoveredToolCalls: 0,
+      toolCalls: 0,
+      toolFailures: 0,
+    });
+
+    const summary = await service.summary();
+
+    expect(summary.totalCostUsd).toBe(0);
+    expect(summary.costRecordedRuns).toBe(0);
+  });
 });

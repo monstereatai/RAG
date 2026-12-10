@@ -284,6 +284,9 @@ export class ProductionWorkflowControl {
         threadId: task.threadId,
         userId: state.userId,
         tenantId: state.tenantId,
+        ...(state.orchestrationParentRunId
+          ? { orchestrationParentRunId: state.orchestrationParentRunId }
+          : {}),
         taskId: task.id,
         role: task.role,
       });
@@ -441,6 +444,7 @@ export class ProductionWorkflowControl {
     dto: StartProductionWorkflowDto,
     userId: string,
     tenantId?: string,
+    orchestrationParentRunId?: string,
   ) {
     const { key, requestHash } = this.startRequestIdentity(dto, userId, tenantId);
     if (dto.requestId && this.context.domainEvents) {
@@ -478,6 +482,7 @@ export class ProductionWorkflowControl {
       userId,
       threadId,
       tenantId,
+      orchestrationParentRunId,
     );
     const job = {
       id: this.context.state.workflowJobId('start', threadId),
@@ -485,6 +490,7 @@ export class ProductionWorkflowControl {
       threadId,
       userId,
       tenantId,
+      ...(orchestrationParentRunId ? { orchestrationParentRunId } : {}),
       dto: { ...dto, threadId },
     };
     const transactional = Boolean(
@@ -721,6 +727,9 @@ export class ProductionWorkflowControl {
       threadId,
       userId,
       tenantId,
+      ...(current.orchestrationParentRunId
+        ? { orchestrationParentRunId: current.orchestrationParentRunId }
+        : {}),
       dto,
       approvalCheckpointIdentity:
         this.captureApprovalCheckpointIdentity(current),
@@ -1010,6 +1019,9 @@ export class ProductionWorkflowControl {
       threadId,
       userId,
       tenantId,
+      ...(current.orchestrationParentRunId
+        ? { orchestrationParentRunId: current.orchestrationParentRunId }
+        : {}),
       dto,
     });
     if (!queued && !this.context.workflowQueue?.isRequired?.()) {

@@ -190,6 +190,27 @@ export class RedisProvider implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async compareAndExpireRequired(
+    key: string,
+    expectedValue: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    if (!this.enabled) throw new Error('Redis is unavailable');
+    try {
+      const renewed = await this.client.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end",
+        1,
+        key,
+        expectedValue,
+        String(Math.max(1, Math.trunc(ttlSeconds))),
+      );
+      return Number(renewed) === 1;
+    } catch (err) {
+      this.enabled = false;
+      throw err;
+    }
+  }
+
   /** Transition a state only while its matching active lease is still held. */
   async compareAndTransitionWithLeaseRequired(
     stateKey: string,

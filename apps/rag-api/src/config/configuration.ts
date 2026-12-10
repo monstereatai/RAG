@@ -147,6 +147,75 @@ export const configuration = () => ({
     ),
   },
 
+  // Agent orchestration V2 is an explicit, independently gated API; the V1 Chat default is not routed here.
+  agentOrchestrationV2: {
+    enabled:
+      process.env.AGENT_ORCHESTRATION_V2_ENABLED === 'true' ||
+      (process.env.AGENT_ORCHESTRATION_V2_ENABLED !== 'false' &&
+        process.env.NODE_ENV !== 'production'),
+    allowedUsers: (process.env.AGENT_ORCHESTRATION_V2_ALLOWED_USERS ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+    allowedTenants: (process.env.AGENT_ORCHESTRATION_V2_ALLOWED_TENANTS ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean),
+    lockTtlSeconds: parseInt(
+      process.env.AGENT_ORCHESTRATION_V2_LOCK_TTL_SECONDS ?? '90',
+      10,
+    ),
+    estimatedCostPerModelCallUsd: parseFloat(
+      process.env.AGENT_ORCHESTRATION_V2_ESTIMATED_COST_PER_MODEL_CALL_USD ??
+        '0.02',
+    ),
+    budget: {
+      maxSteps: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_STEPS ?? '18',
+        10,
+      ),
+      maxModelCalls: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_MODEL_CALLS ?? '24',
+        10,
+      ),
+      maxToolCalls: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_TOOL_CALLS ?? '24',
+        10,
+      ),
+      maxDelegations: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_DELEGATIONS ?? '6',
+        10,
+      ),
+      maxRetries: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_RETRIES ?? '4',
+        10,
+      ),
+      maxReplans: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_REPLANS ?? '2',
+        10,
+      ),
+      maxTokens: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_TOKENS ?? '120000',
+        10,
+      ),
+      maxCost: parseFloat(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_COST_USD ?? '1',
+      ),
+      maxDurationMs: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_DURATION_MS ?? '900000',
+        10,
+      ),
+      maxParallelTasks: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_PARALLEL_TASKS ?? '4',
+        10,
+      ),
+      maxGraphNodes: parseInt(
+        process.env.AGENT_ORCHESTRATION_V2_MAX_GRAPH_NODES ?? '24',
+        10,
+      ),
+    },
+  },
+
   // Isolated project workspaces use the OpenSandbox 1.1 lifecycle/execd API.
   opensandbox: {
     domain: process.env.OPEN_SANDBOX_DOMAIN ?? '',

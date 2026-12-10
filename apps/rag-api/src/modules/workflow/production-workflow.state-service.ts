@@ -36,6 +36,7 @@ export class ProductionWorkflowStateService {
     userId: string,
     threadId: string,
     tenantId?: string,
+    orchestrationParentRunId?: string,
   ): Promise<ProductionWorkflowStateType> {
     if (dto.collaborationProjectId) {
       if (!tenantId?.trim() || !this.context.businessProjects)
@@ -72,6 +73,7 @@ export class ProductionWorkflowStateService {
       userId,
       tenantId: tenantId?.trim() || undefined,
       runId: '',
+      orchestrationParentRunId,
       pluginKeys: composition.pluginKeys,
       pluginTools: composition.toolNames,
       brief: dto.brief.trim(),
@@ -151,6 +153,7 @@ export class ProductionWorkflowStateService {
         threadId,
         userId: state.userId,
         tenantId: state.tenantId,
+        orchestrationParentRunId: state.orchestrationParentRunId,
         mode: 'agentic',
         maxSteps: state.maxSteps,
       }));
@@ -197,14 +200,18 @@ export class ProductionWorkflowStateService {
         state.threadId,
       );
     }
-    const run = await this.context.agentRuns.start({
-      threadId: state.threadId,
-      userId: state.userId,
-      tenantId: state.tenantId,
-      mode: 'agentic',
-      route: 'production_workflow',
-      maxSteps: state.maxSteps,
-    }, manager);
+    const run = await this.context.agentRuns.start(
+      {
+        threadId: state.threadId,
+        userId: state.userId,
+        tenantId: state.tenantId,
+        orchestrationParentRunId: state.orchestrationParentRunId,
+        mode: 'agentic',
+        route: 'production_workflow',
+        maxSteps: state.maxSteps,
+      },
+      manager,
+    );
     state.runId = run.id;
     await this.context.tasks.createPlan({
       threadId: state.threadId,
@@ -353,12 +360,42 @@ export class ProductionWorkflowStateService {
         }
         return acquired;
       })
-      .then((acquired) => {
+      .then(async (acquired) => {
         if (!acquired) {
           this.context.logger.warn(
             `production workflow ${threadId} is being advanced by another instance`,
           );
           return undefined;
+        }
+        let state = this.context.pendingStates.get(threadId);
+        if (!state) {
+          try {
+            state = await this.getState(threadId);
+          } catch {
+            state = undefined;
+          }
+        }
+        const agentRuns = this.context.agentRuns;
+        const parentRunId = state?.orchestrationParentRunId;
+        if (state && parentRunId) {
+          const childRunId = state.runId;
+          if (!childRunId || !agentRuns) {
+            throw new Error('V2 child usage tracking dependencies unavailable');
+          }
+          let usageWrites = Promise.resolve();
+          try {
+            return await this.context.llmProvider.runWithUsage((usage) => {
+              usageWrites = usageWrites.then(() =>
+                agentRuns.recordV2ChildModelUsage(
+                  childRunId,
+                  parentRunId,
+                  usage,
+                ),
+              );
+            }, task);
+          } finally {
+            await usageWrites;
+          }
         }
         return task();
       })

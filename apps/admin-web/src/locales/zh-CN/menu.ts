@@ -11,6 +11,8 @@ export default {
   'menu.search-ops': '搜索运营',
   'menu.qa-ops': '问答运营',
   'menu.agent-ops': 'Agent 运营',
+  'menu.agent-ops.agent-ops-v2': 'Agent 编排 V2',
+  'menu.agent-ops.agent-ops-v2-chat': 'V2 对话',
   'menu.agent-ops.agent-ops-run-center': '运行中心',
   'menu.agent-ops.agent-ops-schedules': '定时任务',
   'menu.agent-ops.agent-ops-collaboration': '协作编排',

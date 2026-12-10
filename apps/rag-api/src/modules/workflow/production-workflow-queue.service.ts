@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { type FollowupWorkflowDispatchInput, workerSettings } from './workflow-dispatch-contract';
 import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
+import { AgentRunsService } from '../agent-runs/agent-runs.service';
 import {
   LlmProvider,
   LlmRequestBudgetExceededError,
@@ -86,6 +87,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       taskId: string;
       taskAttempt: number;
       resume: boolean;
@@ -96,6 +98,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       dto: StartProductionWorkflowDto;
     }
   | {
@@ -104,6 +107,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       dto: ResumeProductionWorkflowDto;
     }
   | {
@@ -112,6 +116,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       dto: ReviseProductionWorkflowDto;
     }
   | {
@@ -120,6 +125,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       dto: FollowupWorkflowDispatchInput;
     }
   | {
@@ -128,6 +134,7 @@ export type ProductionWorkflowJob =
       threadId: string;
       userId: string;
       tenantId?: string;
+      orchestrationParentRunId?: string;
       taskId: string;
       role: string;
     };
@@ -159,6 +166,7 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
   constructor(
     @Optional() config?: ConfigService,
     @Optional() private readonly llmProvider?: LlmProvider,
+    @Optional() private readonly agentRuns?: AgentRunsService,
   ) {
     const nodeEnv =
       config?.get<string>('nodeEnv') ?? process.env.NODE_ENV ?? 'development';
@@ -209,20 +217,53 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
           attempt: job.attemptsMade + 1,
           finalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
         };
+        const orchestrationParentRunId =
+          job.data.orchestrationParentRunId?.trim();
+        let usageWrites = Promise.resolve();
         try {
-          const process = () =>
-            processor(
-              job.data as never,
-              attempt,
+          const process = () => processor(job.data, attempt);
+          const processWithRequestBudget = () =>
+            this.llmProvider
+              ? this.llmProvider.runWithRequestBudget(process)
+              : process();
+          if (orchestrationParentRunId) {
+            const agentRuns = this.agentRuns;
+            const llmProvider = this.llmProvider;
+            if (!agentRuns || !llmProvider) {
+              throw new Error(
+                'V2 child usage tracking dependencies unavailable',
+              );
+            }
+            const childRun = await agentRuns.findLatestByThread(
+              job.data.threadId,
+              job.data.tenantId,
             );
-          if (this.llmProvider) {
-            await this.llmProvider.runWithRequestBudget(process);
+            if (
+              !childRun ||
+              childRun.orchestrationParentRunId !== orchestrationParentRunId
+            ) {
+              throw new Error(
+                `V2 child run scope mismatch threadId=${job.data.threadId}`,
+              );
+            }
+            await llmProvider.runWithUsage((usage) => {
+              usageWrites = usageWrites.then(() =>
+                agentRuns.recordV2ChildModelUsage(
+                  childRun.id,
+                  orchestrationParentRunId,
+                  usage,
+                ),
+              );
+            }, processWithRequestBudget);
           } else {
-            await process();
+            await processWithRequestBudget();
           }
+          await usageWrites;
         } catch (error) {
           if (error instanceof LlmRequestBudgetExceededError) job.discard();
           throw error;
+        } finally {
+          await usageWrites;
         }
       },
       {

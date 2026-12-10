@@ -18,6 +18,9 @@ export class AgentRunEntity {
   @Column({ type: 'varchar', length: 64 }) threadId!: string;
   @Column({ type: 'varchar', length: 64, nullable: true, default: null })
   queryLogId!: string | null;
+  /** Non-null only for a child run created by Agent Orchestration V2. */
+  @Column({ type: 'varchar', length: 64, nullable: true, default: null })
+  orchestrationParentRunId!: string | null;
   @Column({ type: 'varchar', length: 64, nullable: true, default: null })
   userId!: string | null;
   @Column({ type: 'varchar', length: 32 })
@@ -33,6 +36,10 @@ export class AgentRunEntity {
   @Column({ type: 'varchar', length: 64, nullable: true, default: null })
   currentNode!: string | null;
   @Column({ type: 'int', default: 0 }) actionCount!: number;
+  @Column({ type: 'int', default: 0 }) modelCallCount!: number;
+  @Column({ type: 'int', default: 0 }) inputTokenCount!: number;
+  @Column({ type: 'int', default: 0 }) outputTokenCount!: number;
+  @Column({ type: 'int', default: 0 }) tokenCount!: number;
   @Column({ type: 'int', default: 0 }) retryCount!: number;
   @Column({ type: 'int', default: 18 }) maxSteps!: number;
   @Column({ type: 'int', default: 24 }) maxToolCalls!: number;

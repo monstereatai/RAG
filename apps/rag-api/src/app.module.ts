@@ -53,6 +53,7 @@ import { AgentCollaborationModule } from './modules/agent-collaboration/agent-co
 import { AgentTasksModule } from './modules/agent-tasks/agent-tasks.module';
 import { AgentRuntimeEventsModule } from './modules/agent-runtime-events/agent-runtime-events.module';
 import { AgentRuntimeModule } from './modules/agent-runtime/agent-runtime.module';
+import { AgentOrchestrationV2Module } from './modules/agent-orchestration-v2/agent-orchestration-v2.module';
 import { RuntimeAdaptersModule } from './modules/runtime-adapters/runtime-adapters.module';
 import { AgentCoreModule } from './modules/agent-core/agent-core.module';
 import { DomainEventsModule } from './modules/domain-events/domain-events.module';
@@ -126,6 +127,7 @@ import { LlmRequestBudgetInterceptor } from './common/interceptors/llm-request-b
     AgentTasksModule,
     AgentRuntimeEventsModule,
     AgentRuntimeModule,
+    AgentOrchestrationV2Module,
     RuntimeAdaptersModule,
     AgentCoreModule,
     DomainEventsModule,

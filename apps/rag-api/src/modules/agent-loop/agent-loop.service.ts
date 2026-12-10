@@ -57,10 +57,38 @@ export class AgentLoopService {
     );
   }
 
+  async resumeIfAvailable<TState, TOutput>(
+    input: AgentLoopInput<TState, TOutput>,
+  ): Promise<AgentLoopResult<TState, TOutput>> {
+    try {
+      return await this.resume(input);
+    } catch (error) {
+      if (
+        error instanceof AgentLoopResumeErrorClass &&
+        error.code === 'missing_checkpoint'
+      ) {
+        return this.run(input);
+      }
+      throw error;
+    }
+  }
+
   async assertCanResume<TState, TOutput>(
     input: AgentLoopInput<TState, TOutput>,
   ): Promise<void> {
     await this.readResumeCheckpoint(input);
+  }
+
+  async requestCancellation(input: {
+    threadId: string;
+    runId: string;
+    checkpointNamespace: string;
+  }): Promise<void> {
+    await this.redis.setRequiredOrThrow(
+      `${input.checkpointNamespace}:cancel:${input.threadId}:${input.runId}`,
+      'cancelled',
+      AgentLoopService.CANCEL_TTL_SECONDS,
+    );
   }
 
   private async readResumeCheckpoint<TState, TOutput>(
@@ -75,7 +103,13 @@ export class AgentLoopService {
     let raw: string | null;
     try {
       raw = await this.redis.get(
-        this.checkpointKey(input.threadId, input.actor, input.runId),
+        this.checkpointKey(
+          input.threadId,
+          input.actor,
+          input.runId,
+          input.checkpointNamespace,
+          input.taskId,
+        ),
       );
     } catch {
       throw new AgentLoopResumeErrorClass(
@@ -410,6 +444,8 @@ export class AgentLoopService {
           pluginKeys: action.pluginKeys,
           allowedToolNames: action.allowedToolNames,
           input: action.input,
+          taskId: input.taskId,
+          eventMetadata: input.eventMetadata,
           approvalPolicy: action.approvalPolicy,
           approvalGranted: action.approvalGranted,
           idempotencyKey: action.idempotencyKey,
@@ -454,7 +490,13 @@ export class AgentLoopService {
     const redisEnabled = this.redis.isEnabled();
     if (redisEnabled) {
       await this.redis.set(
-        this.checkpointKey(input.threadId, input.actor, input.runId),
+        this.checkpointKey(
+          input.threadId,
+          input.actor,
+          input.runId,
+          input.checkpointNamespace,
+          input.taskId,
+        ),
         snapshot,
         input.checkpointTtlSeconds ?? 86_400,
       );
@@ -479,13 +521,13 @@ export class AgentLoopService {
   private async isCancellationRequested<TState, TOutput>(
     input: Pick<
       AgentLoopInput<TState, TOutput>,
-      'threadId' | 'runId' | 'signal'
+      'threadId' | 'runId' | 'signal' | 'checkpointNamespace'
     >,
   ): Promise<boolean> {
     if (input.signal?.aborted) return true;
     const runId = input.runId ?? 'anonymous';
     const value = await this.redis.get(
-      `agent-loop:cancel:${input.threadId}:${runId}`,
+      `${input.checkpointNamespace ?? 'agent-loop'}:cancel:${input.threadId}:${runId}`,
     );
     return value === 'cancelled';
   }
@@ -528,7 +570,7 @@ export class AgentLoopService {
         taskId: input.taskId,
         eventType,
         actor: input.actor,
-        payload,
+        payload: this.addEventMetadata(payload, input.eventMetadata),
       });
     } catch (error) {
       this.logger.warn(

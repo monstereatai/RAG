@@ -74,11 +74,14 @@ export class CodingTaskService implements OnModuleInit {
     threadId: string;
     ownerUserId: string;
     tenantId?: string;
+    orchestrationParentRunId?: string;
     body: SubmitWorkspaceCodingTaskDto;
   }): Promise<{ taskId: string; runId: string; status: string }> {
     const threadId = input.threadId.trim();
     const ownerUserId = input.ownerUserId.trim();
     const tenantId = input.tenantId?.trim() || 'legacy';
+    const orchestrationParentRunId =
+      input.orchestrationParentRunId?.trim() || undefined;
     const artifactId = input.body.artifactId.trim();
     const instruction = input.body.instruction.trim();
     const requestId = input.body.requestId.trim().toLowerCase();
@@ -101,6 +104,7 @@ export class CodingTaskService implements OnModuleInit {
           artifactId,
           instruction,
           ...(parentTaskId ? [parentTaskId] : []),
+          ...(orchestrationParentRunId ? [orchestrationParentRunId] : []),
         ]),
       )
       .digest('hex');
@@ -166,6 +170,7 @@ export class CodingTaskService implements OnModuleInit {
             tenantId,
             mode: 'coding',
             route: 'workspace_agent',
+            orchestrationParentRunId,
             maxSteps: plan.task === 'verify' ? 6 : 10,
             maxToolCalls: plan.task === 'verify' ? 4 : 8,
           },
@@ -190,7 +195,10 @@ export class CodingTaskService implements OnModuleInit {
           },
           manager,
         );
-        const job = this.toJob(task, false);
+        const job = {
+          ...this.toJob(task, false),
+          ...(orchestrationParentRunId ? { orchestrationParentRunId } : {}),
+        };
         await this.domainEvents.emitInTransaction(manager, {
           tenantId,
           eventType: CODING_TASK_DISPATCH_EVENT,
@@ -695,7 +703,12 @@ export class CodingTaskService implements OnModuleInit {
         },
         manager,
       );
-      const job = this.toJob(nextTask, true);
+      const job = {
+        ...this.toJob(nextTask, true),
+        ...(run.orchestrationParentRunId
+          ? { orchestrationParentRunId: run.orchestrationParentRunId }
+          : {}),
+      };
       await this.domainEvents.emitInTransaction(manager, {
         tenantId,
         eventType: CODING_TASK_DISPATCH_EVENT,

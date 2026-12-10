@@ -147,6 +147,10 @@ export const ProductionWorkflowState = Annotation.Root({
     reducer: (_previous, next) => next,
     default: () => '',
   }),
+  orchestrationParentRunId: Annotation<string | undefined>({
+    reducer: (_previous, next) => next,
+    default: () => undefined,
+  }),
   pluginKeys: Annotation<string[]>({
     reducer: (_previous, next) => next,
     default: () => [],

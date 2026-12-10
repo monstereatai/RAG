@@ -590,6 +590,8 @@ export interface AgentRunSummary {
   successRate: number;
   failureRate: number;
   totalCostUsd: number;
+  totalV2ChildTokens?: number;
+  costRecordedRuns?: number;
   totalToolCalls: number;
   totalRetries: number;
   budgetExceededRuns: number;
@@ -601,6 +603,14 @@ export interface AgentRunSummary {
     taskAccuracy: number;
     deliveryReadyRate: number;
   };
+}
+
+export function formatAgentRunCost(
+  summary: Pick<AgentRunSummary, 'totalCostUsd' | 'costRecordedRuns'>,
+): string {
+  if (!summary.costRecordedRuns || summary.costRecordedRuns <= 0)
+    return '未记录';
+  return `$${summary.totalCostUsd.toFixed(4)}`;
 }
 
 export const getAgentRunSummary = (limit = 500) =>

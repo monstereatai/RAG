@@ -1,6 +1,14 @@
 import { ServiceUnavailableException } from "@nestjs/common";
 import { RagClientWorkflowBase } from './rag-client-workflows';
-import { PRODUCTION_WORKFLOW_READ_TIMEOUT_MS } from './rag-client.constants';
+import {
+  AGENT_RUNTIME_V2_START_TIMEOUT_MS,
+  PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+} from './rag-client.constants';
+
+export interface AgentRuntimeV2Actor {
+  userId: string;
+  tenantId?: string;
+}
 
 export abstract class RagClientOperationsBase extends RagClientWorkflowBase {
   listEnterpriseAgents(query: {
@@ -104,6 +112,100 @@ export abstract class RagClientOperationsBase extends RagClientWorkflowBase {
 
   createAgentRuntimePlan(body: unknown) {
     return this.postJson<Record<string, unknown>>('/agent-runtime/plans', body);
+  }
+
+  getAgentRuntimeV2Capabilities(actor: AgentRuntimeV2Actor) {
+    return this.request<Record<string, unknown>>(
+      '/rag/admin/agent-ops/v2/capabilities',
+      { method: 'GET', headers: this.agentRuntimeV2ActorHeaders(actor) },
+      true,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+    );
+  }
+
+  startAgentRuntimeV2Run(actor: AgentRuntimeV2Actor, body: unknown) {
+    return this.request<Record<string, unknown>>(
+      '/rag/admin/agent-ops/v2/runs',
+      {
+        method: 'POST',
+        headers: {
+          ...this.agentRuntimeV2ActorHeaders(actor),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      true,
+      AGENT_RUNTIME_V2_START_TIMEOUT_MS,
+    );
+  }
+
+  getAgentRuntimeV2Run(actor: AgentRuntimeV2Actor, runId: string) {
+    return this.request<Record<string, unknown>>(
+      `/rag/admin/agent-ops/v2/runs/${encodeURIComponent(runId)}`,
+      { method: 'GET', headers: this.agentRuntimeV2ActorHeaders(actor) },
+      true,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+    );
+  }
+
+  getAgentRuntimeV2Events(
+    actor: AgentRuntimeV2Actor,
+    runId: string,
+    query: { beforeSequence?: number; limit?: number } = {},
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/rag/admin/agent-ops/v2/runs/${encodeURIComponent(runId)}/events${this.toQueryString(query)}`,
+      { method: 'GET', headers: this.agentRuntimeV2ActorHeaders(actor) },
+      true,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+    );
+  }
+
+  resumeAgentRuntimeV2Run(
+    actor: AgentRuntimeV2Actor,
+    runId: string,
+    body: unknown,
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/rag/admin/agent-ops/v2/runs/${encodeURIComponent(runId)}/resume`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.agentRuntimeV2ActorHeaders(actor),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      true,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+    );
+  }
+
+  cancelAgentRuntimeV2Run(
+    actor: AgentRuntimeV2Actor,
+    runId: string,
+    body: unknown,
+  ) {
+    return this.request<Record<string, unknown>>(
+      `/rag/admin/agent-ops/v2/runs/${encodeURIComponent(runId)}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          ...this.agentRuntimeV2ActorHeaders(actor),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+      true,
+      PRODUCTION_WORKFLOW_READ_TIMEOUT_MS,
+    );
+  }
+
+  private agentRuntimeV2ActorHeaders(actor: AgentRuntimeV2Actor) {
+    return {
+      'x-admin-actor-id': this.mapAdminUserId(actor.userId) ?? actor.userId,
+      'x-admin-tenant-id': actor.tenantId?.trim() || 'legacy',
+    };
   }
 
   retryAgentRunRecord(id: string) {

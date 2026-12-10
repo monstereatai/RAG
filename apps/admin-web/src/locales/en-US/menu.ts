@@ -21,6 +21,8 @@ export default {
   'menu.qa-ops.qa-ops-model': 'Model Config',
   'menu.graph-ops': 'Graph Ops',
   'menu.agent-ops': 'Agent Ops',
+  'menu.agent-ops.agent-ops-v2': 'Agent Orchestration V2',
+  'menu.agent-ops.agent-ops-v2-chat': 'V2 Chat',
   'menu.agent-ops.agent-ops-run-center': 'Run Center',
   'menu.agent-ops.agent-ops-collaboration': 'Collaboration',
   'menu.agent-ops.agent-ops-bad-cases': 'Bad Case Review',

@@ -842,6 +842,81 @@ export class AgentOpsController {
   @RequirePermission('admin:qa-ops:write')
   createRuntimePlan(@Body() body: unknown) { return this.ragClient.createAgentRuntimePlan(body); }
 
+  @Get('v2/capabilities')
+  @ApiOperation({ summary: 'Agent Runtime V2 能力与预算' })
+  @RequirePermission('admin:qa-ops:read')
+  runtimeV2Capabilities(@Req() req: Request) {
+    return this.ragClient.getAgentRuntimeV2Capabilities({
+      userId: this.userId(req),
+      tenantId: this.tenantId(req),
+    });
+  }
+
+  @Post('v2/runs')
+  @ApiOperation({ summary: '显式启动 Agent Runtime V2 Run' })
+  @RequirePermission('admin:qa-ops:write')
+  startRuntimeV2Run(@Body() body: unknown, @Req() req: Request) {
+    return this.ragClient.startAgentRuntimeV2Run(
+      { userId: this.userId(req), tenantId: this.tenantId(req) },
+      body,
+    );
+  }
+
+  @Get('v2/runs/:runId')
+  @RequirePermission('admin:qa-ops:read')
+  runtimeV2Run(@Param('runId') runId: string, @Req() req: Request) {
+    return this.ragClient.getAgentRuntimeV2Run(
+      { userId: this.userId(req), tenantId: this.tenantId(req) },
+      runId,
+    );
+  }
+
+  @Get('v2/runs/:runId/events')
+  @RequirePermission('admin:qa-ops:read')
+  runtimeV2Events(
+    @Param('runId') runId: string,
+    @Query('beforeSequence') beforeSequence: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.getAgentRuntimeV2Events(
+      { userId: this.userId(req), tenantId: this.tenantId(req) },
+      runId,
+      {
+        beforeSequence: beforeSequence ? Number(beforeSequence) : undefined,
+        limit: limit ? Number(limit) : undefined,
+      },
+    );
+  }
+
+  @Post('v2/runs/:runId/resume')
+  @RequirePermission('admin:qa-ops:write')
+  resumeRuntimeV2Run(
+    @Param('runId') runId: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.resumeAgentRuntimeV2Run(
+      { userId: this.userId(req), tenantId: this.tenantId(req) },
+      runId,
+      body,
+    );
+  }
+
+  @Post('v2/runs/:runId/cancel')
+  @RequirePermission('admin:qa-ops:write')
+  cancelRuntimeV2Run(
+    @Param('runId') runId: string,
+    @Body() body: unknown,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.cancelAgentRuntimeV2Run(
+      { userId: this.userId(req), tenantId: this.tenantId(req) },
+      runId,
+      body,
+    );
+  }
+
   @Post('run-center/:id/retry')
   @RequirePermission('admin:qa-ops:write')
   retryRunRecord(@Param('id') id: string) { return this.ragClient.retryAgentRunRecord(id); }

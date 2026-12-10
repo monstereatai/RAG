@@ -121,6 +121,16 @@ export default [
         component: './agent-ops/digital-employees',
       },
       {
+        path: '/agent-ops/v2/chat',
+        name: 'agent-ops-v2-chat',
+        component: './agent-ops/v2/chat',
+      },
+      {
+        path: '/agent-ops/v2',
+        name: 'agent-ops-v2',
+        component: './agent-ops/v2',
+      },
+      {
         path: '/agent-ops/run-center',
         name: 'agent-ops-run-center',
         component: './agent-ops',
