@@ -13,7 +13,8 @@ export abstract class RagClientSearchBase extends RagClientGraphBase {
     } = {},
   ) {
     return this.getJson<Record<string, unknown>[]>(
-      `/rag/admin/documents/search${this.toQueryString({ q: query, limit, ...filters })}`
+      `/rag/admin/documents/search${this.toQueryString({ q: query, limit, ...filters })}`,
+      LIST_READ_TIMEOUT_MS,
     );
   }
 
