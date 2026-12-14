@@ -447,6 +447,7 @@ export class DocumentService implements OnModuleInit, OnModuleDestroy {
     tenantId?: string,
     roles: string[] = [],
     trustedAdminPrincipal = false,
+    purpose?: 'retrieval',
   ): Promise<Set<string>> {
     return this.permissionService.getAllowedDocIds(
       userId,
@@ -454,6 +455,8 @@ export class DocumentService implements OnModuleInit, OnModuleDestroy {
       [],
       tenantId,
       trustedAdminPrincipal,
+      undefined,
+      purpose,
     );
   }
 

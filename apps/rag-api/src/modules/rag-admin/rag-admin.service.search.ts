@@ -45,11 +45,20 @@ export class RagAdminSearchWorkflow {
 
   async searchDocuments(
     query: string,
+    principal: { userId: string; tenantId: string },
     limit = 20,
     filters: DocumentSearchFilters = {},
   ) {
     const normalized = query.trim();
     if (!normalized) return [];
+    const allowed = await this.getActiveAllowedDocIds(
+      principal.userId,
+      principal.tenantId,
+      undefined,
+      true,
+      'retrieval',
+    );
+    if (!allowed.size) return [];
     // 文档全文检索走 kh_document 独立索引（docId/filename/title/summary 口径，与 admin 前端契约一致）
     const documentResults =
       await this.context.elasticsearchProvider.searchDocuments(
@@ -62,11 +71,13 @@ export class RagAdminSearchWorkflow {
           documentType: filters.documentType,
           role: filters.role,
         },
+        allowed,
       );
-    if (documentResults.length > 0) return documentResults;
+    const visible = documentResults.filter((hit) => allowed.has(hit.docId));
+    if (visible.length > 0) return visible;
 
     // 存量文档可能只有 rag_chunks 索引（例如全文索引尚未补建），回退到分块 BM25，避免管理后台出现“索引有数据但查不到”。
-    const chunkResults = await this.context.elasticsearchProvider.search(
+    const hits = await this.context.elasticsearchProvider.search(
       normalized,
       Math.min(Math.max(limit, 1), 50),
       undefined,
@@ -76,7 +87,9 @@ export class RagAdminSearchWorkflow {
         documentType: filters.documentType,
         role: filters.role,
       },
+      allowed,
     );
+    const chunkResults = hits.filter((hit) => allowed.has(hit.docId));
     if (chunkResults.length === 0) return [];
 
     const docIds = [
@@ -150,7 +163,7 @@ export class RagAdminSearchWorkflow {
       };
     }
     try {
-      const allowedDocIds = await this.getActiveAllowedImageDocIds(
+      const allowedDocIds = await this.getActiveAllowedDocIds(
         userId,
         tenantId,
         role,
@@ -230,7 +243,7 @@ export class RagAdminSearchWorkflow {
       };
     }
     try {
-      const allowedDocIds = await this.getActiveAllowedImageDocIds(
+      const allowedDocIds = await this.getActiveAllowedDocIds(
         userId,
         tenantId,
         role,
@@ -290,7 +303,7 @@ export class RagAdminSearchWorkflow {
       throw new ServiceUnavailableException('image storage is unavailable');
     }
 
-    const activeDocuments = await this.getActiveAllowedImageDocuments(
+    const activeDocuments = await this.getActiveAllowedDocuments(
       userId,
       params.tenantId,
       params.role,
@@ -317,29 +330,32 @@ export class RagAdminSearchWorkflow {
     };
   }
 
-  public async getActiveAllowedImageDocIds(
+  public async getActiveAllowedDocIds(
     userId: string,
     tenantId?: string,
     role?: string,
     trustedAdminPrincipal = false,
+    purpose?: 'retrieval',
   ): Promise<Set<string>> {
     return new Set(
       (
-        await this.getActiveAllowedImageDocuments(
+        await this.getActiveAllowedDocuments(
           userId,
           tenantId,
           role,
           trustedAdminPrincipal,
+          purpose,
         )
       ).keys(),
     );
   }
 
-  public async getActiveAllowedImageDocuments(
+  public async getActiveAllowedDocuments(
     userId: string,
     tenantId?: string,
     role?: string,
     trustedAdminPrincipal = false,
+    purpose?: 'retrieval',
   ): Promise<Map<string, DocumentMetaEntity>> {
     const allowedDocIds =
       await this.context.documentService.getAllowedDocIdsForUser(
@@ -347,6 +363,7 @@ export class RagAdminSearchWorkflow {
         tenantId,
         role?.trim() ? [role.trim()] : [],
         trustedAdminPrincipal,
+        ...(purpose ? [purpose] : []),
       );
     const ids = [...allowedDocIds];
     const documents: DocumentMetaEntity[] = [];

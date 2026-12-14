@@ -130,6 +130,7 @@ export class DocumentPermissionService {
     requestedTenantId?: string,
     trustedAdminPrincipal = false,
     requestedProjectId?: string,
+    purpose?: 'retrieval',
   ): Promise<Set<string>> {
     const configuredAdminTenantId = process.env.RAG_ADMIN_TENANT_ID?.trim();
     if (
@@ -139,11 +140,6 @@ export class DocumentPermissionService {
         requestedTenantId?.trim() !== configuredAdminTenantId)
     ) {
       throw new ForbiddenException('trusted Admin principal is invalid');
-    }
-    if (trustedAdminPrincipal) {
-      // The service-token bridge supplies the already-authorized Admin role,
-      // while the mapped identity still receives only explicit user ACLs and
-      // documents it owns.
     }
     const principal = trustedAdminPrincipal
       ? { role: 'admin', tenantId: configuredAdminTenantId }
@@ -183,6 +179,12 @@ export class DocumentPermissionService {
         requestedProjectId,
       );
     }
+    // 共享范围只用于无项目限定的检索，不写入通用 ACL 缓存。
+    const resolveIds = (ids: string[]) =>
+      purpose === 'retrieval' && requestedProjectId === undefined &&
+      tenantId && principalTenantId === tenantId
+        ? this.resolveTenantSearchIds(tenantId, ids)
+        : new Set(ids);
     const iamRoles = tenantId
       ? ((await this.iamService?.listRoleNames(userId, tenantId)) ?? [])
       : [];
@@ -205,7 +207,7 @@ export class DocumentPermissionService {
         ? await this.redisProvider.get(cacheKey)
         : null;
     if (cached) {
-      return new Set(JSON.parse(cached) as string[]);
+      return resolveIds(JSON.parse(cached) as string[]);
     }
 
     const permissions = await this.permissionRepo.find({
@@ -254,7 +256,37 @@ export class DocumentPermissionService {
       JSON.stringify(tenantScopedIds),
       300,
     );
-    return new Set(tenantScopedIds);
+    return resolveIds(tenantScopedIds);
+  }
+
+  private async resolveTenantSearchIds(
+    tenantId: string,
+    allowedIds: string[],
+  ): Promise<Set<string>> {
+    // grantOwner 只创建上传者 read。空 ACL、额外授权和知识库绑定均不自动共享。
+    const rows: { docId: string }[] = await this.documentMetaRepo.query(
+      `SELECT d."docId" FROM documents_meta d
+       WHERE d."tenantId" = $1
+         AND d."reviewStatus" = 'approved' AND d."lifecycleStatus" = 'effective'
+         AND (d."effectiveAt" IS NULL OR d."effectiveAt" <= CURRENT_TIMESTAMP)
+         AND (d."expiredAt" IS NULL OR d."expiredAt" > CURRENT_TIMESTAMP)
+         AND (d."docId" = ANY($2::varchar[]) OR (
+           d."projectId" IS NULL AND d."roleScope" IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM knowledge_base_documents k WHERE k."docId" = d."docId"
+           )
+           AND EXISTS (
+             SELECT 1 FROM document_permissions p WHERE p."docId" = d."docId"
+             GROUP BY p."docId"
+             HAVING COUNT(*) = 1 AND BOOL_AND(
+               p."subjectType" = 'user' AND p."subjectId" = d."userId"
+               AND p.action = 'read' AND (p."tenantId" IS NULL OR p."tenantId" = $1)
+             )
+           )
+         ))`,
+      [tenantId, allowedIds],
+    );
+    return new Set(rows.map((row) => row.docId));
   }
 
   async canRead(

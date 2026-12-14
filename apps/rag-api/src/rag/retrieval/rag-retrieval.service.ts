@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { entityEvidence, explicitQueryEntities } from './query-entities';
 import { EmbeddingProvider } from '../../providers/embedding/embedding.provider';
 import { ElasticsearchProvider } from '../../providers/elasticsearch/elasticsearch.provider';
 import { VectorStoreProvider } from '../../providers/vector-store/vector-store.provider';
@@ -158,7 +159,9 @@ export class RagRetrievalService {
     const plannedOriginal = executionPlan.queries.find(
       (item) => item.kind === 'original',
     )?.text;
-    const originalRawQuery = plannedOriginal?.trim() || fallbackQuery;
+    // 补查计划仅执行新查询，原问题继续用于重排，不重复消耗检索预算。
+    const originalRawQuery =
+      plannedOriginal?.trim() || (executionPlan.queries.length ? '' : fallbackQuery);
     const plannedQueries = normalizePlannedQueries(
       executionPlan.queries,
       originalRawQuery,
@@ -266,6 +269,8 @@ export class RagRetrievalService {
       }
     }
 
+    const entities = explicitQueryEntities(originalQuery, options);
+    merged = entityEvidence(merged, entities);
     const rerankStartedAt = process.hrtime.bigint();
     const rerankOutcome =
       !options.skipRerank && merged.length > 0
@@ -309,6 +314,7 @@ export class RagRetrievalService {
           options.tenantId,
           options.trustedAdminPrincipal,
           scope?.projectId,
+          ...(scope?.projectId ? [] : ['retrieval' as const]),
         )
       : null;
     const authorizedContext = this.authoritativeChunks
@@ -332,7 +338,7 @@ export class RagRetrievalService {
         )
       : rerankOutcome.chunks;
     const built = this.contextBuilder.build(
-      finalCandidates,
+      entityEvidence(finalCandidates, entities),
       profile,
       originalQuery,
     );
@@ -507,6 +513,7 @@ export class RagRetrievalService {
           options.tenantId,
           options.trustedAdminPrincipal,
           scope?.projectId,
+          ...(scope?.projectId ? [] : ['retrieval' as const]),
         )
       : null;
     const kbDocs = options.knowledgeBaseDocIds;
@@ -1026,6 +1033,7 @@ export class RagRetrievalService {
           tenantId,
           trustedAdminPrincipal,
           scope?.projectId,
+          ...(scope?.projectId ? [] : ['retrieval' as const]),
         )
       : null;
     const candidateDepth = allowedDocIds

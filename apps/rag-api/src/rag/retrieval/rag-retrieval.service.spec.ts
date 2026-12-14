@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { createService } from '../rag.service.test-utils';
+import { createFallbackQueryPlan } from '../planning/query-plan';
 import type {
   RetrievalDiagnostics,
   RetrievedChunk,
@@ -49,6 +50,43 @@ const missingProjectContexts: Array<{
 ];
 
 describe('RagRetrievalService project scope authorization', () => {
+  it.each([
+    ['请查内部文档，青岚做了什么', '青岚', '青岚编写了设计文档'],
+    ['查询 AX7 的发布流程', 'AX7', 'ＡＸ７ 的发布流程'],
+  ])('排除只命中泛词的高分片段：%s', async (query, entity, content) => {
+    const { retrievalService } = createService();
+    const retrieve = jest
+      .spyOn(retrievalService, 'retrieveDetailed')
+      .mockResolvedValue({
+        chunks: [
+          {
+            ...chunk('wrong'),
+            content: '内部文档与 AX70 的发布流程',
+            totalScore: 1,
+          },
+          { ...chunk('right'), content },
+        ],
+        diagnostics,
+        profile: retrievalProfileForTaskType('lookup'),
+        vectorSource: 'none',
+      });
+    const options = {
+      rankingQuery: query,
+      skipRerank: true,
+      trustedAdminPrincipal: true,
+      queryPlan: {
+        ...createFallbackQueryPlan(query),
+        entities: [entity, '推测的名字'],
+      },
+    };
+    const result = await retrievalService.retrieveByPlan(
+      plan([{ text: entity, kind: 'sub_query', weight: 1 }]),
+      options,
+    );
+    expect(retrieve).toHaveBeenCalledTimes(1);
+    expect(result.chunks.map((item) => item.id)).toEqual(['right']);
+  });
+
   it.each(missingProjectContexts)(
     'rejects project retrieval with missing $name before recall',
     async ({ tenantId, userId }) => {

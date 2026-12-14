@@ -1,4 +1,5 @@
 import React from 'react';
+import { restoreLegacyFilenameEncoding } from '../documents/documents-format';
 import { AssistantMarkdown } from '@/components/AssistantMarkdown';
 import type { EventTraceItem } from './qa-ops-types';
 import type { ReferenceChunk } from './service';
@@ -134,8 +135,8 @@ export const isConversationAttachmentReference = (item: ReferenceChunk) =>
   item.retrievalSource === 'attachment';
 
 export const referenceLabel = (item: ReferenceChunk) => {
-  if (item.citationLabel?.trim()) return item.citationLabel.trim();
-  if (!/^https?:\/\//i.test(item.docId)) return item.docId || item.id;
+  if (item.citationLabel?.trim()) return restoreLegacyFilenameEncoding(item.citationLabel.trim());
+  if (!/^https?:\/\//i.test(item.docId)) return restoreLegacyFilenameEncoding(item.docId || item.id);
   try {
     return new URL(item.docId).hostname.replace(/^www\./, '');
   } catch {

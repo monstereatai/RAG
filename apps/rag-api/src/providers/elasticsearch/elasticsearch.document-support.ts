@@ -147,6 +147,7 @@ export abstract class ElasticsearchDocumentSupport {
     topK = 20,
     userId?: string,
     scope: ElasticsearchSearchScope = {},
+    allowedDocIds?: ReadonlySet<string>,
   ): Promise<
     Array<{
       docId: string;
@@ -160,11 +161,12 @@ export abstract class ElasticsearchDocumentSupport {
       sourceAuthority?: string;
     }>
   > {
-    if (!this.enabled || !query.trim()) return [];
+    if (!this.enabled || !query.trim() || allowedDocIds?.size === 0) return [];
     try {
       const filter: estypes.QueryDslQueryContainer[] = userId
         ? [{ term: { userId } }]
         : [];
+      if (allowedDocIds) filter.push({ terms: { docId: [...allowedDocIds] } });
       for (const [field, value] of Object.entries({
         projectId: scope.projectId,
         activityId: scope.activityId,

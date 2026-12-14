@@ -277,3 +277,45 @@ describe('DocumentPermissionService ACL replacement', () => {
     );
   });
 });
+
+describe('tenant retrieval scope', () => {
+  function setup(tenantId: string | null) {
+    const query = jest.fn().mockResolvedValue([{ docId: 'shared' }]);
+    const cache = {
+      get: jest.fn().mockResolvedValue('["direct"]'),
+      set: jest.fn(),
+    };
+    const service = new DocumentPermissionService(
+      {} as never,
+      { query } as never,
+      { findOne: async () => ({ role: 'user', tenantId }) } as never,
+      cache as never,
+    );
+    return { service, query, cache };
+  }
+
+  it('rechecks ordinary user search without expanding cached read permissions', async () => {
+    const { service, query, cache } = setup('a');
+    const search = () =>
+      service.getAllowedDocIds('u', [], [], 'a', false, undefined, 'retrieval');
+    await expect(search()).resolves.toEqual(new Set(['shared']));
+    expect(query).toHaveBeenCalledWith(expect.any(String), ['a', ['direct']]);
+    await expect(service.getAllowedDocIds('u')).resolves.toEqual(new Set(['direct']));
+    expect(cache.set).not.toHaveBeenCalled();
+    query.mockRejectedValueOnce(new Error('database unavailable'));
+    await expect(search()).rejects.toThrow('database unavailable');
+  });
+
+  it('does not derive tenant membership from a caller-supplied tenant or role', async () => {
+    const { service, query } = setup(null);
+    await expect(
+      service.getAllowedDocIds('u', ['admin'], [], 'a', false, undefined, 'retrieval'),
+    ).resolves.toEqual(new Set(['direct']));
+    expect(query).not.toHaveBeenCalled();
+    const other = setup('b');
+    await expect(
+      other.service.getAllowedDocIds('u', [], [], 'a', false, undefined, 'retrieval'),
+    ).rejects.toThrow('tenant scope');
+    expect(other.query).not.toHaveBeenCalled();
+  });
+});

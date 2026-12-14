@@ -54,6 +54,7 @@ export class AgenticRagResume extends AgenticRagEvidence {
           tenantId,
           retrieveOptions?.trustedAdminPrincipal,
           effectiveScope?.projectId,
+          ...(effectiveScope?.projectId ? [] : ['retrieval' as const]),
         );
         retrievedChunks = retrievedChunks.filter(
           (chunk) =>

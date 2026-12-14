@@ -11,9 +11,10 @@ export abstract class RagClientSearchBase extends RagClientGraphBase {
       documentType?: string;
       role?: string;
     } = {},
+    userId?: string,
   ) {
     return this.getJson<Record<string, unknown>[]>(
-      `/rag/admin/documents/search${this.toQueryString({ q: query, limit, ...filters })}`,
+      `/rag/admin/documents/search${this.toQueryString({ q: query, limit, ...filters, userId: this.mapAdminUserId(userId) })}`,
       LIST_READ_TIMEOUT_MS,
     );
   }

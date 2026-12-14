@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import { createFallbackQueryPlan } from '../planning/query-plan';
 import type { AgenticRagStateType } from './agentic-rag.state';
 import type { ObsidianSearchHit } from '../../modules/obsidian/obsidian-knowledge.service';
 import type { PrefetchedFastPath } from '../contracts/rag-types';
@@ -838,6 +839,47 @@ describe('Agentic retrieval fingerprint and source policy', () => {
     scopeRestricted: false,
     reasonCode: 'internal_evidence_required' as const,
   };
+
+  it('补查原问题中的实体一次，并沿用租户与项目范围', async () => {
+    const { service, ragService } = createService();
+    const retrieve = serviceMock(ragService, 'retrieve').mockResolvedValue([]);
+    const query = '核对晨星的记录';
+    const retrieveOptions = {
+      trustedAdminPrincipal: true,
+      tenantId: 'tenant-a',
+      scope: { projectId: 'p' },
+      queryPlan: { ...createFallbackQueryPlan(query), entities: ['晨星'] },
+      executionPlan: {
+        ...singleQueryPlan,
+        queries: [{ text: query, kind: 'original' as const, weight: 1 }],
+      },
+    };
+    const config = { configurable: { userId: 'u', retrieveOptions } };
+    const state = {
+      query,
+      augmentedQueries: [],
+      retrievedChunks: [],
+      retryCount: 0,
+      subQuestions: [],
+      artifacts: [],
+      retrievalFingerprints: [],
+    } as unknown as AgenticRagStateType;
+    const first = await service.retrievalNode(state, config);
+    const second = await service.retrievalNode(
+      { ...state, ...first, retryCount: 1 },
+      config,
+    );
+    await service.retrievalNode(
+      { ...state, ...first, ...second, retryCount: 2 },
+      config,
+    );
+    expect(retrieve).toHaveBeenCalledTimes(2);
+    expect(retrieve.mock.calls[1][1]).toMatchObject({
+      tenantId: 'tenant-a',
+      scope: { projectId: 'p' },
+      executionPlan: { queries: [{ text: '晨星' }] },
+    });
+  });
 
   it('does not repeat an empty retrieval on retry without a new query or strategy', async () => {
     const { service, ragService } = createService();

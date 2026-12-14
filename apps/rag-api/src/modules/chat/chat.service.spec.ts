@@ -1,4 +1,5 @@
 import { ChatService } from './chat.service';
+import { RetrievalPolicyService } from '../../rag/planning/retrieval-policy.service';
 import { ChatContextBuilder } from './chat-context-builder';
 import { ChatLifecycleService } from './chat-lifecycle.service';
 import { ChatRunObservabilityService } from './chat-run-observability.service';
@@ -173,6 +174,50 @@ function createService(overrides: Deps = {}) {
 }
 
 describe('ChatService', () => {
+  it.each([
+    ['public', 'independent', {}, 'direct_answer'],
+    ['realtime', 'independent', {}, 'web_allowed'],
+    ['internal', 'independent', {}, 'local_only'],
+    ['public', 'follow_up', {}, 'local_only'],
+    ['public', 'independent', { knowledgeBaseKey: 'kb' }, 'local_only'],
+    ['public', 'independent', { scope: { projectId: 'p' } }, 'local_only'],
+  ] as const)(
+    '后台租户路由 %s %s %j -> %s',
+    async (domain, contextMode, fields, expected) => {
+      const run = jest.fn().mockResolvedValue({
+        answer: '4',
+        references: [],
+        route: 'simple',
+        confidence: 1,
+        retryCount: 0,
+        retrievalSufficient: true,
+      });
+      const service = createService({
+        planner: {
+          plan: jest.fn().mockResolvedValue({
+            ...basePlan,
+            action: 'direct',
+            domain,
+            contextMode,
+          }),
+        },
+        policy: new RetrievalPolicyService(),
+        agentic: { run },
+      });
+      await service.chat(
+        { query: '2+2等于多少', mode: 'auto', ...fields },
+        'user-1',
+        undefined,
+        { tenantId: 'tenant-a', trustedAdminPrincipal: true },
+      );
+      expect(run.mock.calls[0][8]).toMatchObject({
+        tenantId: 'tenant-a',
+        sourcePolicy: expected,
+        knowledgeOnly: expected === 'local_only',
+      });
+    },
+  );
+
   it('marks tenant requests restricted so auxiliary evidence sources fail closed', async () => {
     type RetrievalOptions = {
       tenantId?: string;

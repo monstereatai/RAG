@@ -123,6 +123,12 @@
   overscroll-behavior: contain;
 }
 
+// 聊天面板没有侧栏的 panelFrame，由消息列表独立滚动。
+.chatPanel > .panelContent {
+  height: 100%;
+  overflow: hidden;
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;
@@ -248,8 +254,54 @@
   display: block;
 }
 
-.narrow .narrowSwitcher {
-  flex: none;
+.headerContent :global(.chat-head) {
+  padding: 0;
+  border: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.headerContent :global(.chat-head) h2 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.narrow .body {
+  flex-direction: column;
+}
+
+.narrow .header {
+  gap: 4px;
+  padding: 4px;
+}
+
+.narrow :global(.chat-input) {
+  margin: 0 6px 6px;
+}
+
+.narrow :global(.chat-input-actions) {
+  gap: 4px;
+}
+
+.narrow :global(.chat-body) {
+  padding: 10px 8px;
+}
+
+@media (max-width: 600px) {
+  .workbench.narrow {
+    height: calc(100dvh - 184px);
+  }
+
+  .narrow :global(.chat-head) :global(.ant-space) {
+    flex-wrap: wrap;
+    gap: 2px !important;
+  }
+
+  .narrow :global(.chat-head) button {
+    padding-inline: 4px;
+  }
 }
 
 .narrow .splitter {

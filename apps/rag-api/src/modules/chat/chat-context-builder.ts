@@ -181,6 +181,16 @@ export class ChatContextBuilder {
       req.scope?.role,
       req.scope?.documentType,
     ].some((value) => Boolean(value?.trim()));
+    // 后台用户始终带租户。仅独立公共问题和实时问题可按规划选择非本地来源。
+    const allowAdminPublicRoute =
+      executionOptions?.trustedAdminPrincipal === true &&
+      !executionOptions.forceAgentic &&
+      (queryPlan.contextMode === 'independent' ||
+        queryPlan.contextMode === 'verification') &&
+      ((queryPlan.domain === 'public' &&
+        queryPlan.action === 'direct' &&
+        !queryPlan.requiresDynamicPlanning) ||
+        queryPlan.domain === 'realtime');
     const executionPlan = this.retrievalPolicy.build(
       req.query,
       queryPlan,
@@ -188,7 +198,7 @@ export class ChatContextBuilder {
       profileOverrides,
       {
         forceLocal: Boolean(
-          executionOptions?.tenantId?.trim() ||
+          (executionOptions?.tenantId?.trim() && !allowAdminPublicRoute) ||
           req.knowledgeBaseKey?.trim() ||
           hasExplicitRetrievalScope,
         ),

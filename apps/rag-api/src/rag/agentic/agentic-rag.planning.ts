@@ -82,15 +82,16 @@ export class AgenticRagPlanning extends AgenticRagBase {
     const prefetchedFastPath = config?.configurable?.prefetchedFastPath as
       | PrefetchedFastPath
       | undefined;
-    const badCaseMatchesPromise = retrieveOptions.executionPlan?.scopeRestricted
-      ? Promise.resolve([] as BadCaseMatch[])
-      : prefetchedFastPath?.badCaseMatches
-        ? Promise.resolve(prefetchedFastPath.badCaseMatches)
-        : this.withTimeout(
-            this.badCaseFlywheel.retrieveMatches(state.query, 2, userId),
-            2_000,
-            'Bad case candidate retrieval',
-          ).catch(() => [] as BadCaseMatch[]);
+    const badCaseMatchesPromise =
+      retrieveOptions.executionPlan?.scopeRestricted || retrieveOptions.tenantId
+        ? Promise.resolve([] as BadCaseMatch[])
+        : prefetchedFastPath?.badCaseMatches
+          ? Promise.resolve(prefetchedFastPath.badCaseMatches)
+          : this.withTimeout(
+              this.badCaseFlywheel.retrieveMatches(state.query, 2, userId),
+              2_000,
+              'Bad case candidate retrieval',
+            ).catch(() => [] as BadCaseMatch[]);
     const queryPlan =
       retrieveOptions.queryPlan ?? createFallbackQueryPlan(state.query);
     const plannedQueries = retrieveOptions.executionPlan?.queries.map(

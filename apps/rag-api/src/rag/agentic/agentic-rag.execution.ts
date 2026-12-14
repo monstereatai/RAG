@@ -309,13 +309,11 @@ export class AgenticRagExecution extends AgenticRagResume {
       };
     }
     if (
-      // Auto 的职责是先用 Fast Path 判断是否已有本地证据，再在两个引擎间路由。
-      // 这里提前直答会绕过本地证据，导致同一个问题在 Auto 下被模型误判为公共知识；
-      // Simple 才允许在明确 direct_answer 边界内跳过检索。
+      // 后台公共知识对比可有多个固定子问题，仍按原问题直答。
       (mode === 'simple' || mode === 'auto') &&
       queryPlan.action === 'direct' &&
       !queryPlan.requiresDynamicPlanning &&
-      !multiIntent &&
+      (!multiIntent || retrieveOptions.trustedAdminPrincipal === true) &&
       !supplementalEvidencePresent &&
       !scopeRestricted &&
       queryPlan.domain === 'public' &&

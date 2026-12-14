@@ -26,6 +26,7 @@ import { RunnableConfig } from '@langchain/core/runnables';
 import { buildSubQuestions } from './agentic-rag-planning';
 import { AgenticRagPlanning } from './agentic-rag.planning';
 import { normalizePlannedQueries } from '../retrieval/query-normalizer';
+import { explicitQueryEntities, matchesEntity } from '../retrieval/query-entities';
 
 export class AgenticRagRetrieval extends AgenticRagPlanning {
   /** 复用已执行检索，并只为尚未尝试的缺口执行一次定向查询。 */
@@ -139,6 +140,25 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
       ...executionPlan.queries,
       ...boundedSubQuestions.map((item) => toPlannedQuery(item.question)),
     ];
+    const knownChunks = [
+      ...(state.retrievedChunks ?? []),
+      ...(reusableFastPath?.retrieval?.chunks ?? []),
+    ];
+    const entities = explicitQueryEntities(state.query, retrieveOptions);
+    const nextEntity = (chunks: RetrievedChunk[], attempted: Set<string>) =>
+      entities.find(
+        (name) =>
+          !chunks.some((chunk) => matchesEntity(chunk, name)) &&
+          !attempted.has(
+            createRetrievalFingerprint(
+              name,
+              userId,
+              retrieveOptions,
+              executionPlan,
+            ),
+          ),
+      );
+    const missingEntity = nextEntity(knownChunks, priorFingerprints);
     const targetQueries = isInitialRetrieval
       ? normalizePlannedQueries(
           initialCandidates,
@@ -147,9 +167,10 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
         )
       : priorQueryCount < RETRIEVAL_TOTAL_QUERY_LIMIT &&
           supplementalRoundCount < RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT
-        ? newQuestions
-            .slice(0, RETRIEVAL_SUPPLEMENTAL_QUERY_LIMIT)
-            .map((item) => toPlannedQuery(item.question))
+        ? [
+            ...(missingEntity ? [toPlannedQuery(missingEntity)] : []),
+            ...newQuestions.map((item) => toPlannedQuery(item.question)),
+          ].slice(0, RETRIEVAL_SUPPLEMENTAL_QUERY_LIMIT)
         : [];
     const targetExecutionPlan: RetrievalExecutionPlan = {
       ...executionPlan,
@@ -385,7 +406,8 @@ export class AgenticRagRetrieval extends AgenticRagPlanning {
       latestRetrievalStatus !== 'restricted' &&
       nextRetrievalQueryCount < RETRIEVAL_TOTAL_QUERY_LIMIT &&
       nextSupplementalRoundCount < RETRIEVAL_SUPPLEMENTAL_ROUND_LIMIT &&
-      hasUnattemptedMissingQuestion;
+      (hasUnattemptedMissingQuestion ||
+        Boolean(nextEntity(baselineChunks, attemptedFingerprints)));
     const priorCoverage = (state.subQuestions ?? []).filter(
       (item) => item.sufficient,
     ).length;

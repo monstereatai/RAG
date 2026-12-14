@@ -301,10 +301,11 @@ export class RagAdminService implements OnModuleInit {
 
   async searchDocuments(
     query: string,
+    principal: { userId: string; tenantId: string },
     limit = 20,
     filters: DocumentSearchFilters = {},
   ) {
-    return this.searchWorkflow.searchDocuments(query, limit, filters);
+    return this.searchWorkflow.searchDocuments(query, principal, limit, filters);
   }
 
   /** 文档搜索筛选面板 facets（documentTypes / roles），ES 未启用时返回空数组 */
@@ -366,13 +367,13 @@ export class RagAdminService implements OnModuleInit {
     return this.searchWorkflow.getImageAsset(params);
   }
 
-  private async getActiveAllowedImageDocIds(
+  private async getActiveAllowedDocIds(
     userId: string,
     tenantId?: string,
     role?: string,
     trustedAdminPrincipal = false,
   ): Promise<Set<string>> {
-    return this.searchWorkflow.getActiveAllowedImageDocIds(
+    return this.searchWorkflow.getActiveAllowedDocIds(
       userId,
       tenantId,
       role,
@@ -380,13 +381,13 @@ export class RagAdminService implements OnModuleInit {
     );
   }
 
-  private async getActiveAllowedImageDocuments(
+  private async getActiveAllowedDocuments(
     userId: string,
     tenantId?: string,
     role?: string,
     trustedAdminPrincipal = false,
   ): Promise<Map<string, DocumentMetaEntity>> {
-    return this.searchWorkflow.getActiveAllowedImageDocuments(
+    return this.searchWorkflow.getActiveAllowedDocuments(
       userId,
       tenantId,
       role,

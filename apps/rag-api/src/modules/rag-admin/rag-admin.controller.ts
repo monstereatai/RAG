@@ -235,9 +235,11 @@ export class RagAdminController {
     @Query('updatedRange') updatedRange?: string,
     @Query('documentType') documentType?: string,
     @Query('role') role?: string,
+    @Query('userId') userId?: string,
   ) {
     return this.ragAdminService.searchDocuments(
       query ?? '',
+      this.requireAdminPrincipal(userId),
       Number(limit) || 20,
       {
         fileType: fileType || undefined,

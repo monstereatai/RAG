@@ -93,13 +93,14 @@ export class SearchOpsController {
     @Query('updatedRange') updatedRange?: string,
     @Query('documentType') documentType?: string,
     @Query('role') role?: string,
+    @Req() req?: { user?: { userId?: string; sub?: string } },
   ) {
     const result = await this.ragClient.searchDocuments(query, Number(limit) || 20, {
       fileType: fileType || undefined,
       updatedRange: updatedRange || undefined,
       documentType: documentType || undefined,
       role: role || undefined,
-    });
+    }, req?.user?.userId ?? req?.user?.sub);
     return this.asArray(this.requireAvailable(result));
   }
 

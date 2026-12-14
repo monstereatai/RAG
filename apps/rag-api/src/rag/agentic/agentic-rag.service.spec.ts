@@ -1,4 +1,5 @@
 import type { RagService } from '../rag.service';
+import { RetrievalPolicyService } from '../planning/retrieval-policy.service';
 import type { RetrieveOptions } from '../contracts/rag-types';
 import { createFallbackQueryPlan } from '../planning/query-plan';
 import {
@@ -14,6 +15,42 @@ import {
 } from './agentic-rag-planning';
 
 describe('AgenticRagService budget boundaries', () => {
+  it('后台独立公共对比问题可直接回答多个固定子问题', async () => {
+    const { service, ragService, llmProvider } = createService();
+    const query = 'OKR 和绩效奖金有什么关系？';
+    const queryPlan = {
+      ...createFallbackQueryPlan(query),
+      action: 'direct' as const,
+      domain: 'public' as const,
+      taskType: 'comparison' as const,
+      subQueries: ['OKR 的定义', '奖金的定义'],
+    };
+    const answer = 'OKR 用于目标管理，是否关联奖金取决于具体制度。';
+    Object.assign(llmProvider, {
+      getActiveProviderName: () => 'qwen',
+      getRoutePolicy: () => ({ maxTokens: 4096 }),
+      invoke: jest.fn().mockResolvedValue(answer),
+    });
+    const result = await service.run(
+      query,
+      'auto',
+      undefined,
+      [],
+      'thread-1',
+      'user-1',
+      [],
+      false,
+      {
+        tenantId: 'tenant-a',
+        trustedAdminPrincipal: true,
+        queryPlan,
+        executionPlan: new RetrievalPolicyService().build(query, queryPlan),
+      },
+    );
+    expect(result).toMatchObject({ answer, route: 'simple', references: [] });
+    expect(ragService.assessFastPath).not.toHaveBeenCalled();
+  });
+
   it('routes Auto from the structured plan and evidence sufficiency', () => {
     const { service } = createService();
     const resolveAutoRoute = (
