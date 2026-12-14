@@ -1,16 +1,16 @@
 {
   "id": "wecom_group_at_live",
   "channel": "wecom",
-  "status": "blocked",
-  "transport": "http_fixture",
-  "recordedAt": "2026-12-01T05:38:59.440Z",
-  "externalMessageId": "http-aibot-1",
-  "externalUserId": "u1",
-  "externalGroupId": "g1",
+  "transport": "wecom_aibot_ws",
+  "status": "passed",
+  "recordedAt": "2026-12-05T09:04:11.935Z",
+  "externalMessageId": "abd7c09b3c8472fb149fdfa6c2574f69",
+  "externalUserId": "ChenDa",
+  "externalGroupId": "wr6I24SAAAZo8QsxqBfJJlwArFzX-SvQ",
   "textPresent": true,
-  "observedAt": "2026-12-01T05:38:59.440Z",
-  "respondSent": false,
-  "taskId": "im-task:wecom:http-aibot-1",
-  "runId": "im-run:http-aibot-1",
-  "notes": "HTTP fixture ingest is not live WebSocket evidence; respondSent=false"
+  "observedAt": "2026-12-05T09:04:11.935Z",
+  "respondSent": true,
+  "taskId": "im-task:wecom:abd7c09b3c8472fb149fdfa6c2574f69",
+  "runId": "im-run:abd7c09b3c8472fb149fdfa6c2574f69",
+  "notes": "wecom_rag_query outcome=answered adminUserId=1 respondSent=true"
 }

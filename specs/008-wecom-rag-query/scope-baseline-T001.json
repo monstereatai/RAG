@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "base_commit": "42abd3b19077ecb0bbf8309c954852a835bda70b",
+  "initial_snapshots": {
+    "\"RAG_V2_\\346\\243\\200\\347\\264\\242\\351\\223\\276\\350\\267\\257\\344\\274\\230\\345\\214\\226\\345\\256\\236\\346\\226\\275\\346\\226\\271\\346\\241\\210.md\"": {
+      "kind": "missing"
+    },
+    ".obsidian/workspace.json": {
+      "kind": "file",
+      "sha256": "2b67885c984c856c606b1a62cb3363d195af8fdaf4488f06e463cad903296b84"
+    }
+  },
+  "internal_patterns": [
+    "specs/008-wecom-rag-query/**",
+    "specs/008-wecom-rag-query/scope-baseline-T001.json",
+    ".obsidian/workspace.json"
+  ]
+}

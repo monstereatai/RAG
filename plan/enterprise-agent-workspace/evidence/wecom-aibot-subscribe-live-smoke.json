@@ -1,6 +1,6 @@
 {
   "id": "wecom_aibot_subscribe_live_smoke",
-  "startedAt": "2026-11-30T15:11:35.149Z",
+  "startedAt": "2026-12-05T07:09:08.458Z",
   "botIdPresent": true,
   "botIdPrefix": "aibGk1",
   "botIdLen": 35,
@@ -11,8 +11,8 @@
     "help": "https://open.work.weixin.qq.com/help2/pc/cat?doc_id=21661",
     "developer": "https://developer.work.weixin.qq.com/document/path/101463"
   },
-  "finishedAt": "2026-11-30T15:11:35.383Z",
-  "durationMs": 229,
+  "finishedAt": "2026-12-05T07:09:08.953Z",
+  "durationMs": 490,
   "errcode": 0,
   "errmsg": "ok",
   "status": "passed"

@@ -1,0 +1,24 @@
+{
+  "base_commit": "42abd3b19077ecb0bbf8309c954852a835bda70b",
+  "baseline": "/Users/monster/Documents/GitHub/code/RAG/specs/008-wecom-rag-query/scope-baseline-T001.json",
+  "new_files": [
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.spec.ts",
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.ts"
+  ],
+  "modified_preexisting_files": [],
+  "touched_files": [
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.spec.ts",
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.ts"
+  ],
+  "allow_patterns": [
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.ts",
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.spec.ts"
+  ],
+  "internal_patterns": [
+    "specs/008-wecom-rag-query/**",
+    "specs/008-wecom-rag-query/scope-baseline-T001.json",
+    ".obsidian/workspace.json"
+  ],
+  "outside_scope": [],
+  "passed": true
+}

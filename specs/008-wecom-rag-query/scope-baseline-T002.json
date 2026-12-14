@@ -1,0 +1,23 @@
+{
+  "schema_version": 2,
+  "base_commit": "42abd3b19077ecb0bbf8309c954852a835bda70b",
+  "initial_snapshots": {
+    "\"RAG_V2_\\346\\243\\200\\347\\264\\242\\351\\223\\276\\350\\267\\257\\344\\274\\230\\345\\214\\226\\345\\256\\236\\346\\226\\275\\346\\226\\271\\346\\241\\210.md\"": {
+      "kind": "missing"
+    },
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.spec.ts": {
+      "kind": "file",
+      "sha256": "8bbc4aaf826673af94314b097a3d868628aacc78af9a2ce8f71dbd0f513b6aef"
+    },
+    "apps/rag-api/src/modules/enterprise-collaboration/wecom-aibot-session.ts": {
+      "kind": "file",
+      "sha256": "101bc261ebc5b382ccbb8d527fe8342f740b371e79aa11349ca1393b1efa1eb1"
+    }
+  },
+  "internal_patterns": [
+    "specs/008-wecom-rag-query/**",
+    ".obsidian/workspace.json",
+    "specs/008-wecom-rag-query/scope-baseline-T002.json",
+    "ROADMAP.md"
+  ]
+}
