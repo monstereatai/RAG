@@ -57,6 +57,15 @@ export class ApiTokenService {
     dto: CreateApiTokenDto,
     user: JwtPayload,
   ): Promise<CreateApiTokenResponse> {
+    let tenantId = user.tenantId;
+    if (user.authType === 'service' && user.userId === 'admin-backend') {
+      tenantId = this.configService.get<string>('RAG_ADMIN_TENANT_ID')?.trim();
+      if (!tenantId) {
+        throw new ServiceUnavailableException(
+          'RAG_ADMIN_TENANT_ID must be configured',
+        );
+      }
+    }
     const token = `rag_pat_${randomBytes(32).toString('base64url')}`;
     const now = new Date().toISOString();
     const record: ApiTokenRecord = {
@@ -72,7 +81,7 @@ export class ApiTokenService {
         userId: user.userId,
         username: user.username,
         role: user.role,
-        tenantId: user.tenantId,
+        tenantId,
       },
       createdAt: now,
       expiresAt: dto.expiresAt,
