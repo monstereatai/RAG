@@ -182,6 +182,20 @@ export class RagService
     );
   }
 
+  matchesScope(
+    chunk: Partial<RetrievedChunk>,
+    scope?: RetrievalScope,
+  ): boolean {
+    return this.retrievalService.matchesScope(chunk, scope);
+  }
+
+  isLifecycleVisible(
+    chunk: Partial<RetrievedChunk>,
+    scope?: RetrievalScope,
+  ): boolean {
+    return this.retrievalService.isLifecycleVisible(chunk, scope);
+  }
+
   retrieveReviewedEvidence(
     query: string,
     limit = 2,

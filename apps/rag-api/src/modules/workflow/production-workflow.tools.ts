@@ -162,7 +162,11 @@ export class ProductionWorkflowTools {
                   this.withTimeout(
                     this.rag.retrieveDetailed(
                       query,
-                      { scope: { role }, signal },
+                      {
+                        tenantId: context.tenantId,
+                        scope: { projectId: context.projectId, role },
+                        signal,
+                      },
                       context.userId,
                     ),
                     policy.timeoutMs,

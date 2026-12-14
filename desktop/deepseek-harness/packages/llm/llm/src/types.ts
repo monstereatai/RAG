@@ -317,6 +317,11 @@ export interface LlmModelDiscoveryRequest {
   apiKey?: string
 }
 
+/** Result of an explicit, fixed-prompt provider connection check. */
+export type LlmConnectionTestResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: string }
+
 /** Provider-side discovery request with operation-local cancellation attached. */
 export interface LlmModelDiscoveryOperation extends LlmModelDiscoveryRequest {
   /** Caller cancellation; implementations must settle promptly after it aborts. */
@@ -329,6 +334,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'llm/model-discovery-rejected': {
       readonly settingsNs: string
       readonly baseURL?: string
+    }
+    /** A fixed-prompt model connection check rejected an invalid route. */
+    'llm/model-test-rejected': {
+      readonly provider?: string
+      readonly model?: string
     }
   }
 }

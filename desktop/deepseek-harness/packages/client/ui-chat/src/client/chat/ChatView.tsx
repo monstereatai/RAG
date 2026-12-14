@@ -1,7 +1,7 @@
 // An enclosing `[data-conversation-scroll]` owns scrolling when present;
 // otherwise this view owns it. Each row subscribes to one stable node key.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   NodeKey, RenderEntry,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -62,6 +62,7 @@ export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
   sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu,
   loadOlder, loadThrough, loadImage, inspectCall, chatScroll, forkAt,
+  searchTarget,
   usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
 }: ChatViewSlotProps) {
   const { getTriggerProps } = useContextMenu()
@@ -104,6 +105,10 @@ export function ChatView({
     labels: {
       open: t('image.open'), loading: t('image.loading'), failed: t('image.failed'),
       dialog: t('image.dialog'), close: t('image.close'),
+      download: t('image.download'),
+      controls: t('image.zoom.controls'), menu: t('image.zoom.menu'),
+      out: t('image.zoom.out'), into: t('image.zoom.into'),
+      value: (percent: number) => t('image.zoom.value', { percent }),
     },
   }), [cwd, t, fileDrag, sessionId])
   const running = useSession(s => s.running)
@@ -209,6 +214,12 @@ export function ChatView({
     loadedTurns: turnNavigationItems,
     transcriptView,
   })
+  const searchTargetSeq = searchTarget?.seq
+  const searchTargetRequestId = searchTarget?.requestId
+  useLayoutEffect(() => {
+    if (openState !== 'open' || searchTargetSeq === undefined) return
+    scroll.navigateToSeq(searchTargetSeq)
+  }, [openState, searchTargetRequestId, searchTargetSeq, scroll.navigateToSeq])
   const interactionSurfaceRef = useRef<HTMLDivElement>(null)
   const interactionIds = useInteractionIds(ids => ids)
   const textInteraction = useTextInteraction(scroll.columnRef, interactionSurfaceRef, dispatchInteraction, interactionIds)
@@ -226,6 +237,7 @@ export function ChatView({
         />
       )}
       <div className={css.root} data-chat-following-tail={scroll.followingTail ? '' : undefined}>
+        {scroll.searchTargetMissing && <div className={css.hint} role="status">{t('chat.searchTargetMissing')}</div>}
         <div ref={scroll.listRef} className={css.scroll}>
           <div ref={scroll.columnRef} className={css.column} data-chat-flow=""
             data-chat-motion={deferCompletedTurns && scroll.initialized

@@ -9,30 +9,65 @@
 .stage {
   position: absolute;
   inset: var(--dsh-frame-chrome-top, 0px) 0 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 40px;
+  z-index: 1;
+  overflow: hidden;
 }
 
 /* Shared dimming mask below the preview and its controls. */
 .mask {
   position: absolute;
-  inset: 0;
+  inset: var(--dsh-frame-chrome-top, 0px) 0 0;
+  z-index: 0;
   background: var(--dsw-alias-bg-mask-1);
   backdrop-filter: var(--dsw-mask-blur);
 }
 
+.imageViewport {
+  /* The viewport sits on the elevated full-screen preview stage. */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  position: absolute;
+  inset: 64px 40px 76px;
+  display: flex;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .image {
   position: relative;
+  flex: none;
+  margin: auto;
   max-width: min(100%, 1600px);
   max-height: 100%;
   object-fit: contain;
+  transform: scale(var(--image-zoom, 1));
+  transform-origin: center;
+  transition: transform 120ms ease;
   border-radius: var(--dsw-radius-lg);
-  background: var(--dsw-specific-input-major);
   border: 0;
   box-shadow: var(--dsw-elevation-prominent);
 }
+
+.download {
+  position: absolute;
+  top: 20px;
+  right: 64px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2-darkmode-thin);
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-specific-input-major);
+  font: inherit;
+  text-decoration: none;
+}
+
+.download:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
 
 .close {
   position: absolute;
@@ -52,3 +87,11 @@
 }
 
 .close:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .image { transition-duration: 0.01ms; }
+}
+
+@media (max-width: 600px) {
+  .imageViewport { inset-inline: 16px; }
+}

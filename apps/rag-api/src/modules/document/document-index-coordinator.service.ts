@@ -90,8 +90,17 @@ export class DocumentIndexCoordinator implements OnModuleInit, OnModuleDestroy {
     vectors: number[][];
     document: IndexedDocument;
   }): Promise<void> {
-    this.ragService.removeDocChunks(params.document.docId, params.userId);
-    this.ragService.indexChunks(params.chunks, params.userId);
+    let bm25IndexError: Error | undefined;
+    try {
+      this.ragService.removeDocChunks(params.document.docId, params.userId);
+      this.ragService.indexChunks(params.chunks, params.userId);
+    } catch (error) {
+      // Elasticsearch is an independent required index group. Preserve the
+      // BM25 failure, but still wait for the ES writes before the caller rolls
+      // back PostgreSQL metadata and schedules index compensation.
+      bm25IndexError =
+        error instanceof Error ? error : new Error(String(error));
+    }
     await this.elasticsearchProvider.deleteByDocId(
       params.document.docId,
       params.userId,
@@ -107,6 +116,7 @@ export class DocumentIndexCoordinator implements OnModuleInit, OnModuleDestroy {
     const failedIndex = indexResults.find(
       (result): result is PromiseRejectedResult => result.status === 'rejected',
     );
+    if (bm25IndexError) throw bm25IndexError;
     if (failedIndex) throw failedIndex.reason;
   }
 

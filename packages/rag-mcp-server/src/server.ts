@@ -79,10 +79,12 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
       inputSchema: {
         query: z.string().min(1).describe('Search query.'),
         limit: z.number().int().positive().max(20).optional().describe('Maximum chunks to return.'),
+        knowledgeBaseId: z.string().trim().min(1).max(64).optional().describe('Restrict results to this knowledge base within projectId.'),
+        projectId: z.string().min(1).max(64).optional().describe('Enterprise project ID. The API verifies project membership and limits retrieval to this project.'),
       },
     },
-    async ({ query, limit }) =>
-      runTool(async () => normalizeSearchResult(await client.search(query, limit ?? config.defaultLimit))),
+    async ({ query, limit, projectId, knowledgeBaseId }, extra) =>
+      runTool(async () => normalizeSearchResult(await client.search(query, limit ?? config.defaultLimit, await client.workspaceProject(extra._meta?.['workbuddy/workspaceId'], projectId), knowledgeBaseId))),
   );
 
   server.registerTool(
@@ -97,9 +99,10 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
         includeRoadmap: z.boolean().optional(),
         matchSkill: z.boolean().optional(),
         skillLimit: z.number().int().positive().max(10).optional(),
+        projectId: z.string().min(1).max(64).optional().describe('Enterprise project ID. The API verifies project membership and limits retrieval to this project.'),
       },
     },
-    async ({ task, limit, includeRoadmap, matchSkill, skillLimit }) =>
+    async ({ task, limit, includeRoadmap, matchSkill, skillLimit, projectId }, extra) =>
       runTool(async () =>
         client.contextPackage({
           task,
@@ -107,6 +110,7 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
           includeRoadmap,
           matchSkill,
           skillLimit,
+          projectId: await client.workspaceProject(extra._meta?.['workbuddy/workspaceId'], projectId),
         }),
       ),
   );
@@ -121,10 +125,11 @@ export async function createServer(options: CreateServerOptions = {}): Promise<M
         query: z.string().min(1),
         mode: chatModeSchema.default('auto'),
         threadId: z.string().optional(),
+        projectId: z.string().min(1).max(64).optional().describe('Enterprise project ID. The API verifies active project membership and limits retrieval to this project.'),
       },
     },
-    async ({ query, mode, threadId }) =>
-      runTool(async () => compactAskResult(await client.ask({ query, mode, threadId }))),
+    async ({ query, mode, threadId, projectId }, extra) =>
+      runTool(async () => compactAskResult(await client.ask({ query, mode, threadId, projectId: await client.workspaceProject(extra._meta?.['workbuddy/workspaceId'], projectId) }))),
   );
 
   server.registerTool(

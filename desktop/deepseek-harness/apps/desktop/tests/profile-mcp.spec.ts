@@ -27,7 +27,15 @@ it('retains one shared resource consumer in the Desktop Web profile', () => {
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-mcp-client')).toEqual([])
     expect(rows.find(row => row.id === 'mcp-connectors')).toMatchObject({
       name: '@deepseek-ai/dsh-api-mcp-connectors-controller',
-      config: { connectors: [] },
+      config: {
+        connectors: [{
+          id: 'rag-knowledge',
+          name: 'RAG Knowledge',
+          url: 'http://127.0.0.1:3104/mcp',
+          requiresBearer: true,
+          enabled: true,
+        }],
+      },
     })
     expect(rows.find(row => row.id === 'ui-mcp-connectors')?.name)
       .toBe('@deepseek-ai/dsh-client-ui-mcp-connectors')

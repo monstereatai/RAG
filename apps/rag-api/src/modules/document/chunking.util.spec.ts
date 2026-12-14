@@ -1,6 +1,24 @@
 import { countTextTokens, MarkdownChunker } from './chunking.util';
 
 describe('MarkdownChunker', () => {
+  it('counts and splits tokens without fetching encoding data', async () => {
+    const fetchSpy = jest
+      .spyOn(global, 'fetch')
+      .mockRejectedValue(new Error('network access is disabled'));
+
+    try {
+      const text = 'Offline token counting works with 中文 and English text.';
+      await expect(countTextTokens(text)).resolves.toBeGreaterThan(0);
+
+      const chunks = await new MarkdownChunker(8, 0, false).split(text);
+
+      expect(chunks.length).toBeGreaterThan(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('splits long markdown text into multiple chunks', async () => {
     const chunker = new MarkdownChunker(40, 5);
     const text = [

@@ -3,6 +3,8 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   CodingTaskRequest,
   CodingTaskReviewRequest,
+  CollaborationMessageStreamFrame,
+  CollaborationMessageMentionInput,
   JsonValue,
   ProductionArtifactTarget,
   StartProductionWorkflowRequest,
@@ -12,7 +14,7 @@ import { AgentOpsApiClient } from './agent-ops-api-client.ts'
 
 /** Host-only API bridge. The Admin API token stays in the Harness Host process. */
 export class AgentOpsRemoteService extends TypertRemoteService {
-  static inject = ['credentials', 'typert']
+  static inject = ['credentials', 'typert', 'profileContext']
 
   private readonly client: AgentOpsApiClient
   private readonly collaborationClient: AgentOpsApiClient
@@ -20,13 +22,18 @@ export class AgentOpsRemoteService extends TypertRemoteService {
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'ragAgentOps')
-    this.client = new AgentOpsApiClient(ctx, config)
+    const profile = ctx.get('profileContext') as { name?: string; packageManager?: unknown } | undefined
+    const developmentAutoLogin = process.env.DSH_DESKTOP_DEV_MODE === '1'
+      && profile?.name === 'desktop'
+    this.client = new AgentOpsApiClient(ctx, config, fetch, 'admin', developmentAutoLogin)
     this.collaborationClient = new AgentOpsApiClient(ctx, {
       ...config,
       apiBaseUrl: config.collaborationApiBaseUrl ?? 'http://localhost:3000/api/v1',
       accessTokenRef: 'WORKBUDDY_RAG_ACCESS_TOKEN',
       refreshTokenRef: 'WORKBUDDY_RAG_REFRESH_TOKEN',
-    }, fetch, 'rag')
+      developmentUsernameRef: 'WORKBUDDY_RAG_DEV_USERNAME',
+      developmentPasswordRef: 'WORKBUDDY_RAG_DEV_PASSWORD',
+    }, fetch, 'rag', developmentAutoLogin)
     this.workflowStartTimeoutMs = config.workflowStartTimeoutMs
   }
 
@@ -75,6 +82,38 @@ export class AgentOpsRemoteService extends TypertRemoteService {
     return this.collaborationClient.get<JsonValue>(`collaboration/${path}?${query}`, signal)
   }
 
+  @Remote('collaborationSearchResources')
+  collaborationSearchResources(section: 'groups' | 'projects', query: string, signal: AbortSignal): Promise<JsonValue> {
+    const path = section === 'groups' ? 'groups' : 'projects'
+    const search = new URLSearchParams({ q: query, limit: '20' })
+    return this.collaborationClient.get<JsonValue>(`collaboration/${path}?${search}`, signal)
+  }
+
+  @Remote('collaborationSearchMessages')
+  collaborationSearchMessages(query: string, signal: AbortSignal): Promise<JsonValue> {
+    const search = new URLSearchParams({ q: query, limit: '10' })
+    return this.collaborationClient.get<JsonValue>(`collaboration/search/messages?${search}`, signal)
+  }
+
+  @Remote('collaborationSearchTasks')
+  collaborationSearchTasks(query: string, cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const search = new URLSearchParams({ q: query, limit: '10' })
+    if (cursor) search.set('cursor', cursor)
+    return this.collaborationClient.get<JsonValue>(`collaboration/search/tasks?${search}`, signal)
+  }
+
+  @Remote('collaborationWorkflowList')
+  collaborationWorkflowList(signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.get<JsonValue>('workflows/production', signal)
+  }
+
+  @Remote('collaborationWorkflowApprovals')
+  collaborationWorkflowApprovals(cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const query = new URLSearchParams({ limit: '30' })
+    if (cursor) query.set('cursor', cursor)
+    return this.collaborationClient.get<JsonValue>(`workflows/production/approvals?${query}`, signal)
+  }
+
   @Remote('collaborationCreate')
   collaborationCreate(section: 'groups' | 'projects', name: string, type: string, signal: AbortSignal): Promise<JsonValue> {
     const path = section === 'groups' ? 'groups' : 'projects'
@@ -96,7 +135,14 @@ export class AgentOpsRemoteService extends TypertRemoteService {
   }
 
   @Remote('collaborationMessageProject')
-  collaborationMessageProject(groupId: string, messageId: string, projectId: string | null, name: string, type: string, signal: AbortSignal): Promise<JsonValue> {
+  collaborationMessageProject(
+    groupId: string,
+    messageId: string,
+    projectId: string | null,
+    name: string,
+    type: string,
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
     const path = `collaboration/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/projects`
     return projectId
       ? this.collaborationClient.put<JsonValue>(`${path}/${encodeURIComponent(projectId)}`, {}, signal)
@@ -108,10 +154,76 @@ export class AgentOpsRemoteService extends TypertRemoteService {
     return this.collaborationClient.get<JsonValue>(`collaboration/projects?${new URLSearchParams({ q: query })}`, signal)
   }
 
+  @Remote('collaborationWorkspaceLinks')
+  collaborationWorkspaceLinks(
+    cursor: string | null,
+    projectId: string | null,
+    signal?: AbortSignal,
+  ): Promise<JsonValue> {
+    const query = new URLSearchParams({ limit: '100' })
+    if (cursor) query.set('cursor', cursor)
+    if (projectId) query.set('projectId', projectId)
+    return this.collaborationClient.get<JsonValue>(`collaboration/projects/workspace-links?${query}`, signal)
+  }
+
+  @Remote('collaborationLinkWorkspace')
+  collaborationLinkWorkspace(projectId: string, workspaceId: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.put<JsonValue>(
+      `collaboration/projects/${encodeURIComponent(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`,
+      {},
+      signal,
+    )
+  }
+
+  @Remote('collaborationUnlinkWorkspace')
+  collaborationUnlinkWorkspace(workspaceId: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.delete<JsonValue>(
+      `collaboration/projects/workspace-links/${encodeURIComponent(workspaceId)}`,
+      signal,
+    )
+  }
+
   @Remote('collaborationMessages')
   collaborationMessages(groupId: string, after: string, signal: AbortSignal): Promise<JsonValue> {
     const query = new URLSearchParams({ after })
     return this.collaborationClient.get<JsonValue>(`collaboration/groups/${encodeURIComponent(groupId)}/messages?${query}`, signal)
+  }
+
+  @Remote('collaborationMessagePrefs')
+  collaborationMessagePrefs(groupId: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.get<JsonValue>(
+      `collaboration/groups/${encodeURIComponent(groupId)}/message-prefs`, signal,
+    )
+  }
+
+  @Remote('collaborationPatchMessagePrefs')
+  collaborationPatchMessagePrefs(
+    groupId: string,
+    patch: { pinMessageId?: string; unpinMessageId?: string; muted?: boolean; unreadCursor?: string | null },
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
+    return this.collaborationClient.patch<JsonValue>(
+      `collaboration/groups/${encodeURIComponent(groupId)}/message-prefs`, patch, signal,
+    )
+  }
+
+  @Remote({ name: 'collaborationMessageStream', mode: 'stream' })
+  async *collaborationMessageStream(
+    groupId: string,
+    after: string,
+    signal: AbortSignal,
+  ): AsyncIterable<CollaborationMessageStreamFrame> {
+    const path = `collaboration/groups/${encodeURIComponent(groupId)}/messages/stream`
+    for await (const event of this.collaborationClient.streamSse(path, { after }, signal)) {
+      if (event.type === 'open') {
+        yield { type: 'open' }
+      } else if (event.type === 'closed') {
+        yield { type: 'closed' }
+        return
+      } else if (event.type === 'messages') {
+        yield { type: 'messages', page: JSON.parse(event.data) as JsonValue }
+      }
+    }
   }
 
   @Remote('collaborationMessage')
@@ -120,14 +232,47 @@ export class AgentOpsRemoteService extends TypertRemoteService {
     return this.collaborationClient.get<JsonValue>(path, signal)
   }
 
+  @Remote('collaborationAgentResults')
+  collaborationAgentResults(groupId: string, messageId: string, signal: AbortSignal): Promise<JsonValue> {
+    const path = `collaboration/groups/${encodeURIComponent(groupId)}/messages/${encodeURIComponent(messageId)}/agents`
+    return this.collaborationClient.get<JsonValue>(path, signal)
+  }
+
+  @Remote('collaborationNotifications')
+  collaborationNotifications(cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const query = new URLSearchParams({ limit: '12', ...(cursor ? { cursor } : {}) })
+    return this.collaborationClient.get<JsonValue>(`collaboration/notifications?${query}`, signal)
+  }
+
+  @Remote('collaborationReadNotification')
+  collaborationReadNotification(id: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.patch<JsonValue>(`collaboration/notifications/${encodeURIComponent(id)}/read`, {}, signal)
+  }
+
+  @Remote('collaborationAttachment')
+  collaborationAttachment(groupId: string, operation: 'start' | 'status' | 'part' | 'complete' | 'download',
+    id: string | null, index: number | null, body: JsonValue, signal: AbortSignal): Promise<JsonValue> {
+    const root = `collaboration/groups/${encodeURIComponent(groupId)}`
+    if (operation === 'start') return this.collaborationClient.post<JsonValue>(`${root}/uploads`, body, signal)
+    if (!id || !/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid attachment ID')
+    if (operation === 'download') return this.collaborationClient.download(`${root}/attachments/${id}`, signal)
+    const path = `${root}/uploads/${id}`
+    if (operation === 'status') return this.collaborationClient.get<JsonValue>(path, signal)
+    if (operation === 'complete') return this.collaborationClient.post<JsonValue>(`${path}/complete`, {}, signal, 120_000)
+    if (index !== null && Number.isSafeInteger(index) && index >= 0) {
+      return this.collaborationClient.put<JsonValue>(`${path}/parts/${index}`, body, signal)
+    }
+    throw new Error('Invalid attachment operation')
+  }
+
   @Remote('collaborationSend')
   collaborationSend(
     groupId: string, content: string, idempotencyKey: string,
-    mentions: { userId: string; start: number; end: number }[], replyToMessageId: string | null,
-    projectId: string | null, signal: AbortSignal,
+    mentions: CollaborationMessageMentionInput[], replyToMessageId: string | null,
+    projectId: string | null, attachmentRefs: string[], signal: AbortSignal,
   ): Promise<JsonValue> {
     return this.collaborationClient.post<JsonValue>(`collaboration/groups/${encodeURIComponent(groupId)}/messages`, {
-      content, idempotencyKey, mentions, replyToMessageId: replyToMessageId ?? undefined, projectId: projectId ?? undefined,
+      content, idempotencyKey, mentions, attachmentRefs, replyToMessageId: replyToMessageId ?? undefined, projectId: projectId ?? undefined,
     }, signal)
   }
 
@@ -141,6 +286,45 @@ export class AgentOpsRemoteService extends TypertRemoteService {
   collaborationDirectory(query: string, signal: AbortSignal): Promise<JsonValue> {
     const search = new URLSearchParams({ q: query, limit: '25' })
     return this.collaborationClient.get<JsonValue>(`collaboration/directory?${search}`, signal)
+  }
+
+  @Remote('collaborationKnowledgeSearch')
+  collaborationKnowledgeSearch(projectId: string, query: string, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.post<JsonValue>('rag/search', { query, projectId, limit: 8 }, signal)
+  }
+
+  @Remote('collaborationProjectDocuments')
+  collaborationProjectDocuments(projectId: string, cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const search = new URLSearchParams({ limit: '30' })
+    if (cursor) search.set('cursor', cursor)
+    return this.collaborationClient.get<JsonValue>(
+      `collaboration/projects/${encodeURIComponent(projectId)}/documents?${search}`,
+      signal,
+    )
+  }
+
+  @Remote('collaborationKnowledgeSearchProjects')
+  collaborationKnowledgeSearchProjects(query: string, cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.post<JsonValue>('rag/search/projects', {
+      query,
+      ...(cursor ? { cursor } : {}),
+    }, signal)
+  }
+
+  @Remote('collaborationDocument')
+  collaborationDocument(projectId: string, docId: string, cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const path = `collaboration/projects/${encodeURIComponent(projectId)}/documents/${encodeURIComponent(docId)}/preview`
+    const query = cursor === null ? '' : `?cursor=${encodeURIComponent(cursor)}`
+    return this.collaborationClient.get<JsonValue>(`${path}${query}`, signal)
+  }
+
+  @Remote('collaborationAgentFavorite')
+  collaborationAgentFavorite(agentId: string, favorite: boolean, signal: AbortSignal): Promise<JsonValue> {
+    return this.collaborationClient.patch<JsonValue>(
+      `collaboration/directory/agents/${encodeURIComponent(agentId)}/favorite`,
+      { favorite },
+      signal,
+    )
   }
 
   @Remote('collaborationSetMember')
@@ -237,6 +421,24 @@ export class AgentOpsRemoteService extends TypertRemoteService {
     if (cursor) search.set('cursor', cursor)
     return this.collaborationClient.get<JsonValue>(
       `collaboration/projects/${encodeURIComponent(projectId)}/workflows/${encodeURIComponent(threadId)}/outputs/${kind}?${search}`, signal,
+    )
+  }
+
+  @Remote('collaborationArtifactCenter')
+  collaborationArtifactCenter(cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const search = new URLSearchParams()
+    if (cursor) search.set('cursor', cursor)
+    return this.collaborationClient.get<JsonValue>(
+      `collaboration/projects/artifacts?${search}`, signal,
+    )
+  }
+
+  @Remote('collaborationSearchArtifacts')
+  collaborationSearchArtifacts(query: string, cursor: string | null, signal: AbortSignal): Promise<JsonValue> {
+    const search = new URLSearchParams({ q: query, limit: '10' })
+    if (cursor) search.set('cursor', cursor)
+    return this.collaborationClient.get<JsonValue>(
+      `collaboration/projects/artifacts?${search}`, signal,
     )
   }
 
@@ -592,8 +794,18 @@ export class AgentOpsRemoteService extends TypertRemoteService {
   }
 
   @Remote('tasks')
-  tasks(threadId: string | undefined, signal: AbortSignal): Promise<JsonValue> {
-    const query = threadId ? `?threadId=${encodeURIComponent(threadId)}` : ''
+  tasks(
+    threadId: string | undefined,
+    cursor: string | undefined,
+    searchTerm: string | undefined,
+    signal: AbortSignal,
+  ): Promise<JsonValue> {
+    const params = new URLSearchParams()
+    if (threadId) params.set('threadId', threadId)
+    if (cursor) params.set('cursor', cursor)
+    if (searchTerm) params.set('q', searchTerm)
+    const search = params.toString()
+    const query = search.length > 0 ? `?${search}` : ''
     return this.client.get<JsonValue>(`admin/agent-ops/tasks${query}`, signal)
   }
 

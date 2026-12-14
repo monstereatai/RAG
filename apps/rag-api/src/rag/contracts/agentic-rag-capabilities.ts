@@ -30,6 +30,11 @@ export interface AgenticRetrievalCapability {
     options?: RetrieveOptions,
     userId?: string,
   ): Promise<RetrievedChunk[]>;
+  matchesScope(chunk: Partial<RetrievedChunk>, scope?: RetrievalScope): boolean;
+  isLifecycleVisible(
+    chunk: Partial<RetrievedChunk>,
+    scope?: RetrievalScope,
+  ): boolean;
 }
 
 export interface AgenticFastPathResult {

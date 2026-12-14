@@ -152,7 +152,7 @@ export function MessageImage({ image, load, variant, labels, fileDrag, getTrigge
           : <DraggableImage fileDrag={fileDrag} src={src} alt={label} name={preview?.name ?? attachment?.name ?? 'image'}
             style={fit === undefined ? undefined : { objectPosition: fit.objectPosition }} />}
       </button>
-      {open && src !== null && <ImageLightbox src={src} alt={label} labels={labels.lightbox} onClose={close}
+      {open && src !== null && <ImageLightbox src={src} alt={label} downloadName={preview?.name ?? attachment?.name ?? 'image'} labels={labels.lightbox} onClose={close}
         contextMenuProps={contextMenuProps} />}
     </>
   )

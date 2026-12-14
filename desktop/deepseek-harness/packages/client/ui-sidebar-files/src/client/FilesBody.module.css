@@ -62,6 +62,36 @@
   touch-action: none;
 }
 
+/* Search stays visible while the result or directory list scrolls. */
+.search {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+}
+
+.search input,
+.search select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  background: var(--dsw-alias-bg-base);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+}
+
+.search input:focus-visible,
+.search select:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
 /* A row narrower than FileNavigator `FILL_BELOW`. */
 .fill {
   position: absolute;

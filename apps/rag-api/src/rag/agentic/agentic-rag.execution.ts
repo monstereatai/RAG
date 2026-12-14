@@ -21,6 +21,10 @@ import {
 } from './agentic-rag-planning';
 import { AgenticRagResume } from './agentic-rag.resume';
 import type { AgenticRagRunResult } from './agentic-rag.types';
+import {
+  resolveRetrievalScope,
+  resolveRetrievalTenantId,
+} from '../retrieval/scope-policy';
 
 function hasInterruptingTasks(snapshot: unknown): boolean {
   if (!snapshot || typeof snapshot !== 'object') return false;
@@ -179,13 +183,18 @@ export class AgenticRagExecution extends AgenticRagResume {
       retrieveOptions.executionPlan ??
       this.resolveExecutionPlan(query, retrieveOptions);
     const requestedSourcePolicy = retrieveOptions.sourcePolicy;
+    retrieveOptions.tenantId = resolveRetrievalTenantId(retrieveOptions);
     const supplementalEvidencePresent = Boolean(
       retrieveOptions.supplementalEvidence?.length,
     );
+    const effectiveScope = resolveRetrievalScope(
+      retrieveOptions,
+      executionPlan.scope,
+    );
+    retrieveOptions.scope = effectiveScope;
     const scopeRestricted =
       executionPlan.scopeRestricted === true ||
-      hasExplicitScopeFilter(executionPlan.scope) ||
-      hasExplicitScopeFilter(retrieveOptions.scope) ||
+      hasExplicitScopeFilter(effectiveScope) ||
       supplementalEvidencePresent;
     const queryRequiresLocalEvidence =
       queryPlan.domain === 'internal' ||
@@ -198,7 +207,6 @@ export class AgenticRagExecution extends AgenticRagResume {
     const effectiveSourcePolicy = mustUseLocalEvidence
       ? 'local_only'
       : executionPlan.sourcePolicy;
-    const effectiveScope = executionPlan.scope ?? retrieveOptions.scope;
     executionPlan = {
       ...executionPlan,
       sourcePolicy: effectiveSourcePolicy,

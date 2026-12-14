@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { RagMcpError } from '../src/errors.js';
 import { buildProductionWorkflowHandoff, RagApiClient } from '../src/rag-api-client.js';
 
 test('RagApiClient unwraps standard response envelope', async () => {
@@ -34,6 +35,81 @@ test('RagApiClient unwraps standard response envelope', async () => {
   assert.equal(result.retrievalReason, '候选片段未通过检索质量门禁');
 });
 
+test('RagApiClient forwards an optional enterprise project scope', async () => {
+  const bodies: unknown[] = [];
+  const client = new RagApiClient({
+    baseUrl: 'http://rag.test/api/v1',
+    token: 'test-token',
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), 'http://rag.test/api/v1/rag/search');
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({ data: { query: '项目规则', chunks: [] } }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  await client.search('项目规则', 4, 'project-1');
+  await client.search('知识库规则', 4, 'project-1', 'kb-1');
+  await client.search('租户规则', 5);
+
+  assert.deepEqual(bodies, [
+    { query: '项目规则', limit: 4, projectId: 'project-1' },
+    { query: '知识库规则', limit: 4, projectId: 'project-1', knowledgeBaseId: 'kb-1' },
+    { query: '租户规则', limit: 5 },
+  ]);
+});
+
+test('RagApiClient forwards project scope in context packages', async () => {
+  const client = new RagApiClient({
+    baseUrl: 'http://rag.test/api/v1',
+    token: 'test-token',
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), 'http://rag.test/api/v1/rag/context');
+      assert.equal(
+        init?.body,
+        JSON.stringify({ task: '项目任务', limit: 3, projectId: 'project-1' }),
+      );
+      return new Response(JSON.stringify({ code: 0, data: { task: '项目任务' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  const result = await client.contextPackage({
+    task: '项目任务',
+    limit: 3,
+    projectId: 'project-1',
+  });
+  assert.equal(result.task, '项目任务');
+});
+
+test('RagApiClient forwards project scope to Chat as a retrieval scope', async () => {
+  const bodies: unknown[] = [];
+  const client = new RagApiClient({
+    baseUrl: 'http://rag.test/api/v1',
+    token: 'test-token',
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), 'http://rag.test/api/v1/chat');
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ data: { answer: '项目答案' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  await client.ask({ query: '项目问题', mode: 'auto', projectId: 'project-1' });
+  await client.ask({ query: '通用问题', mode: 'auto' });
+
+  assert.deepEqual(bodies, [
+    { query: '项目问题', mode: 'auto', scope: { projectId: 'project-1' } },
+    { query: '通用问题', mode: 'auto' },
+  ]);
+});
+
 test('RagApiClient falls back to debug chunks when formal search is missing', async () => {
   let called = 0;
   const client = new RagApiClient({
@@ -58,6 +134,28 @@ test('RagApiClient falls back to debug chunks when formal search is missing', as
   const result = await client.search('NestJS', 2);
   assert.equal(result.query, 'NestJS');
   assert.equal(called, 2);
+});
+
+test('RagApiClient does not drop project scope when formal search is missing', async () => {
+  let called = 0;
+  const client = new RagApiClient({
+    baseUrl: 'http://rag.test/api/v1',
+    token: 'test-token',
+    fetchImpl: async (url) => {
+      called += 1;
+      assert.equal(String(url), 'http://rag.test/api/v1/rag/search');
+      return new Response(JSON.stringify({ message: 'not found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  await assert.rejects(
+    () => client.search('项目知识', 2, 'project-1'),
+    (error: unknown) => error instanceof RagMcpError && error.code === 'not_found',
+  );
+  assert.equal(called, 1);
 });
 
 test('RagApiClient calls Supervisor multi-agent pipeline endpoint', async () => {

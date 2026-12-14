@@ -49,6 +49,154 @@ describe('AgentTasksService retry execution handoff', () => {
     );
   });
 
+  it('returns a bounded newest-first page with a timestamp cursor', async () => {
+    const rows = Array.from({ length: 101 }, (_, index) => ({
+      id: `task-${String(index).padStart(3, '0')}`,
+      threadId: 'thread-1',
+      createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 100 - index)),
+    }));
+    const repository = { find: jest.fn().mockResolvedValue(rows) };
+    const service = new AgentTasksService(repository as never, {} as never);
+
+    const page = await service.listForThreads(['thread-1']);
+    expect(page.items).toEqual(rows.slice(0, 100));
+    expect(page.hasMore).toBe(true);
+    expect(JSON.parse(Buffer.from(page.nextCursor!, 'base64url').toString('utf8'))).toEqual({
+      createdAt: rows[99]!.createdAt.toISOString(),
+    });
+
+    const [options] = repository.find.mock.calls[0] as [{
+      where: { threadId: { _type?: string; _value?: unknown } }
+      order: { createdAt: string; id: string }
+      take: number
+    }];
+    expect(options.where.threadId._type).toBe('in');
+    expect(options.where.threadId._value).toEqual(['thread-1']);
+    expect(options.order).toEqual({ createdAt: 'DESC', id: 'DESC' });
+    expect(options.take).toBe(101);
+  });
+
+  it('does not issue an unscoped task query for an empty workflow list', async () => {
+    const repository = { find: jest.fn() };
+    const service = new AgentTasksService(repository as never, {} as never);
+
+    await expect(service.listForThreads([])).resolves.toEqual({
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+    });
+    expect(repository.find).not.toHaveBeenCalled();
+  });
+
+  it('uses the cursor timestamp as an exclusive continuation boundary', async () => {
+    const repository = { find: jest.fn().mockResolvedValue([{ id: 'older', createdAt: new Date('2026-01-01T00:00:00.000Z') }]) };
+    const service = new AgentTasksService(repository as never, {} as never);
+    const cursor = Buffer.from(JSON.stringify({
+      createdAt: '2026-01-01T00:00:01.000Z',
+    })).toString('base64url');
+
+    await service.listForThreads(['thread-1'], cursor, 25);
+
+    const [options] = repository.find.mock.calls[0] as [{
+      where: {
+        threadId: { _type?: string; _value?: unknown };
+        createdAt: { _type?: string; _value?: unknown };
+      };
+      take: number;
+    }];
+    expect(options.take).toBe(26);
+    expect(options.where.threadId._type).toBe('in');
+    expect(options.where.createdAt).toMatchObject({
+      _type: 'lessThan',
+      _value: new Date('2026-01-01T00:00:01.000Z'),
+    });
+  });
+
+  it('searches only the supplied workflow scope and escapes SQL LIKE wildcards', async () => {
+    const repository = { find: jest.fn().mockResolvedValue([]) };
+    const service = new AgentTasksService(repository as never, {} as never);
+
+    await service.listForThreads(['owned-thread'], undefined, 25, 'risk_review%');
+
+    const [options] = repository.find.mock.calls[0] as [{
+      where: Array<Record<string, unknown>>;
+      take: number;
+    }];
+    expect(options.take).toBe(26);
+    expect(options.where).toHaveLength(3);
+    for (const clause of options.where) {
+      expect(clause.threadId).toMatchObject({ _type: 'in', _value: ['owned-thread'] });
+      expect(clause.title ?? clause.description ?? clause.resultSummary).toMatchObject({
+        _type: 'ilike',
+        _value: '%risk\\_review\\%%',
+      });
+    }
+  });
+
+  it('rejects oversized task search queries before issuing a database query', async () => {
+    const repository = { find: jest.fn() };
+    const service = new AgentTasksService(repository as never, {} as never);
+
+    await expect(service.listForThreads(['owned-thread'], undefined, 25, 'x'.repeat(121)))
+      .rejects.toThrow('Task search query must be at most 120 characters');
+    expect(repository.find).not.toHaveBeenCalled();
+  });
+
+  it('loads a complete millisecond bucket when database timestamps exceed JS precision', async () => {
+    const createdAt = new Date('2026-01-01T00:00:01.123Z');
+    const bucketRows = Array.from({ length: 103 }, (_, index) => ({
+      id: `same-ms-${String(102 - index).padStart(3, '0')}`,
+      threadId: 'thread-1',
+      createdAt,
+    }));
+    const firstPageRows = bucketRows.slice(0, 101);
+    const olderRow = { id: 'older-ms', threadId: 'thread-1', createdAt: new Date('2026-01-01T00:00:01.122Z') };
+    const repository = {
+      find: jest.fn()
+        .mockResolvedValueOnce(firstPageRows)
+        .mockResolvedValueOnce(bucketRows)
+        .mockResolvedValueOnce([olderRow]),
+    };
+    const service = new AgentTasksService(repository as never, {} as never);
+
+    const page = await service.listForThreads(['thread-1']);
+
+    expect(page.items).toHaveLength(103);
+    expect(page.items.map((item) => item.id)).toEqual(bucketRows.map((item) => item.id));
+    expect(page.hasMore).toBe(true);
+    expect(JSON.parse(Buffer.from(page.nextCursor!, 'base64url').toString('utf8'))).toEqual({
+      createdAt: createdAt.toISOString(),
+    });
+    expect(repository.find).toHaveBeenCalledTimes(3);
+    expect(repository.find.mock.calls[1]?.[0]).toMatchObject({
+      where: {
+        threadId: { _type: 'in', _value: ['thread-1'] },
+      },
+    });
+    const bucketTimestamp = (repository.find.mock.calls[1]?.[0] as {
+      where: { createdAt: { _type?: string; _value?: unknown[] } };
+    }).where.createdAt;
+    expect(bucketTimestamp._type).toBe('and');
+    expect(bucketTimestamp._value).toEqual([
+      expect.objectContaining({ _type: 'moreThanOrEqual', _value: createdAt }),
+      expect.objectContaining({ _type: 'lessThan', _value: new Date(createdAt.getTime() + 1) }),
+    ]);
+    expect(repository.find.mock.calls[2]?.[0]).toMatchObject({
+      where: {
+        threadId: { _type: 'in', _value: ['thread-1'] },
+        createdAt: { _type: 'lessThan', _value: createdAt },
+      },
+      take: 1,
+    });
+  });
+
+  it('rejects malformed cursors and out-of-range page sizes', async () => {
+    const service = new AgentTasksService({ find: jest.fn() } as never, {} as never);
+
+    await expect(service.listForThreads(['thread-1'], 'bad cursor')).rejects.toThrow('Invalid task cursor');
+    await expect(service.listForThreads(['thread-1'], undefined, 101)).rejects.toThrow('Invalid task page size');
+  });
+
   it('routes coding tasks away from the legacy retry handler', async () => {
     const task = {
       id: 'task-1',

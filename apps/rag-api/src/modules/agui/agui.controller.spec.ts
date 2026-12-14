@@ -76,11 +76,30 @@ describe('AguiController admin attachment access', () => {
     expect(attachments.list).not.toHaveBeenCalled();
   });
 
-  it('requires tenant context on admin attachment routes', async () => {
-    await expect(
-      controller.listAdminAttachments('owner-1', threadId),
-    ).rejects.toThrow('tenantId is required');
-    expect(conversations.assertAccessible).not.toHaveBeenCalled();
-    expect(attachments.list).not.toHaveBeenCalled();
+  it('uses the configured admin tenant when attachment routes omit tenantId', async () => {
+    const originalTenantId = process.env.RAG_ADMIN_TENANT_ID;
+    process.env.RAG_ADMIN_TENANT_ID = 'tenant-admin';
+
+    try {
+      await controller.listAdminAttachments('owner-1', threadId);
+      expect(conversations.assertAccessible).toHaveBeenCalledWith(
+        threadId,
+        'owner-1',
+        'tenant-admin',
+      );
+
+      conversations.assertAccessible.mockClear();
+      delete process.env.RAG_ADMIN_TENANT_ID;
+      await expect(
+        controller.listAdminAttachments('owner-1', threadId),
+      ).rejects.toThrow('tenantId is required');
+      expect(conversations.assertAccessible).not.toHaveBeenCalled();
+    } finally {
+      if (originalTenantId === undefined) {
+        delete process.env.RAG_ADMIN_TENANT_ID;
+      } else {
+        process.env.RAG_ADMIN_TENANT_ID = originalTenantId;
+      }
+    }
   });
 });

@@ -49,7 +49,7 @@ export class QaOpsController {
       file,
       this.getUserId(req),
       threadId,
-      this.requireTenantId(req),
+      this.getTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -65,7 +65,7 @@ export class QaOpsController {
     const result = await this.ragClient.listQaConversationAttachments(
       this.getUserId(req),
       threadId,
-      this.requireTenantId(req),
+      this.getTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapList(result.data), available: result.available };
@@ -81,7 +81,7 @@ export class QaOpsController {
     const result = await this.ragClient.deleteQaConversationAttachments(
       this.getUserId(req),
       threadId,
-      this.requireTenantId(req),
+      this.getTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -99,7 +99,7 @@ export class QaOpsController {
       attachmentId,
       this.getUserId(req),
       threadId,
-      this.requireTenantId(req),
+      this.getTenantId(req),
     );
     this.requireAvailable(result);
     return { data: this.unwrapObject(result.data), available: result.available };
@@ -505,12 +505,11 @@ export class QaOpsController {
     return String(id).trim();
   }
 
-  private requireTenantId(req: Request) {
+  private getTenantId(req: Request): string | undefined {
     const tenantId = (req as Request & { user?: { tenantId?: string } }).user?.tenantId;
-    if (typeof tenantId !== "string" || !tenantId.trim()) {
-      throw new UnauthorizedException("authenticated tenant is required");
-    }
-    return tenantId.trim();
+    return typeof tenantId === "string" && tenantId.trim()
+      ? tenantId.trim()
+      : undefined;
   }
 
   private requireAvailable(result: { available: boolean; status: number | null; error?: string }) {

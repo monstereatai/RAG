@@ -12,11 +12,13 @@ import type { CSSProperties, ReactNode } from 'react'
 import clsx from 'clsx'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TreeEntry } from './FileTree.tsx'
+import { classifyFileType } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { WorkspaceFileSearchHit } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import type { FilesInjected } from './face.ts'
-import { DEFAULT_NAVIGATOR_WIDTH, PUSH_FROM, locateFile, navigatorGeometry, relativeFileOf, type createFilesStore } from './store.ts'
-import { parentOf, treeRootOf, workspaceDirectories, workspaceEntries } from './workspace-tree.ts'
+import { DEFAULT_NAVIGATOR_WIDTH, PUSH_FROM, childPath, locateFile, navigatorGeometry, relativeFileOf, type createFilesStore } from './store.ts'
+import { failureLine, parentOf, treeRootOf, workspaceDirectories, workspaceEntries } from './workspace-tree.ts'
 import { FILL_BELOW } from './navigator-layout.ts'
 import css from './FilesBody.module.css'
 
@@ -45,6 +47,34 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** One keyboard resize step. */
 const RESIZE_STEP = 20
+const SEARCH_DEBOUNCE_MS = 200
+type FileTypeFilter = 'all' | 'code' | 'documents' | 'images' | 'spreadsheets' | 'pdf'
+type SearchState = { readonly query: string; readonly status: 'loading' | 'ready' | 'error'; readonly items: readonly WorkspaceFileSearchHit[]; readonly truncated: boolean; readonly error?: string }
+const NON_CODE_TYPES = new Set(['excel', 'image', 'markdown', 'other', 'pdf', 'ppt', 'video', 'word'])
+
+/** File categories exposed by the Workspace filter. */
+function matchesTypeFilter(name: string, filter: FileTypeFilter): boolean {
+  if (filter === 'all') return true
+  const type = classifyFileType(name)
+  if (filter === 'images') return type === 'image'
+  if (filter === 'spreadsheets') return type === 'excel'
+  if (filter === 'pdf') return type === 'pdf'
+  if (filter === 'documents') return type === 'word' || type === 'markdown' || type === 'ppt'
+  return !NON_CODE_TYPES.has(type)
+}
+
+/** Expand each ancestor so a flat search result page remains readable in the shared tree. */
+function expandedForSearch(root: string, entries: readonly TreeEntry[]): string[] {
+  const expanded = new Set([root])
+  for (const entry of entries) {
+    let parent = entry.path.slice(0, entry.path.lastIndexOf('/'))
+    while (parent !== root && parent !== '') {
+      expanded.add(parent)
+      parent = parent.slice(0, parent.lastIndexOf('/'))
+    }
+  }
+  return [...expanded]
+}
 
 /**
  * How a preview's navigator shares its row with the body: beside it, taking
@@ -69,7 +99,7 @@ function navigatorMode(rowWidth: number | undefined): NavigatorMode {
  * @returns the navigator, or nothing while hidden or without a workspace.
  */
 export function FileNavigator({
-  useTabInfo, page, onOpen, sessionId, useSessions, useStore, actions, useRowWidth, useCanOpen,
+  useTabInfo, page, onOpen, sessionId, useSessions, useStore, actions, search, useRowWidth, useCanOpen,
   attach, placeBeside, hold, toggle, scrolled, bodyDrawn, currentDrawn, navigatorDrawn, t, renderFactorySlot, useContextMenu,
 }: FactoryComponentPropsOf<'sidebar.files.navigator'>): ReactNode {
   const { tab, panel } = useTabInfo()
@@ -85,6 +115,10 @@ export function FileNavigator({
   const tree = state?.tree?.root === cwd ? state?.tree : undefined
   const [dragging, setDragging] = useState(false)
   const drag = useRef<{ readonly x: number; readonly width: number } | undefined>(undefined)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [typeFilter, setTypeFilter] = useState<FileTypeFilter>('all')
+  const normalizedQuery = searchQuery.trim()
+  const [searchState, setSearchState] = useState<SearchState | undefined>(undefined)
   // Stable, so each element registers once per drawing rather than on every render.
   const navigatorRef = useCallback(
     (element: HTMLElement | null) => { navigatorDrawn(paneId, element, !page) },
@@ -116,6 +150,27 @@ export function FileNavigator({
       : workspaceDirectories({ root, levels, expanded }, t),
     [root, levels, expanded, t],
   )
+  useEffect(() => {
+    if (!open || normalizedQuery === '') {
+      setSearchState(undefined)
+      return
+    }
+    const controller = new AbortController()
+    setSearchState({ query: normalizedQuery, status: 'loading', items: [], truncated: false })
+    const timer = window.setTimeout(() => {
+      search(normalizedQuery, controller.signal).then((result) => {
+        if (controller.signal.aborted) return
+        if (result.ok) setSearchState({ query: normalizedQuery, status: 'ready', items: result.value.items, truncated: result.value.truncated })
+        else setSearchState({ query: normalizedQuery, status: 'error', items: [], truncated: false, error: failureLine(t, result.error) })
+      }).catch((failure: unknown) => {
+        if (!controller.signal.aborted) setSearchState({ query: normalizedQuery, status: 'error', items: [], truncated: false, error: String(failure) })
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, normalizedQuery, search, t])
   // Kept between renders, so the tree redraws only when what it shows changes,
   // not on every measure of the row or render of the host.
   const view = useMemo(() => {
@@ -131,6 +186,19 @@ export function FileNavigator({
         : { kind, value: { sessionId, path: entry.path, paneId } }),
     }
   }, [tree, paneId, sessionId, toggle, canOpen, onOpen, getTriggerProps])
+
+  const currentSearch = searchState?.query === normalizedQuery ? searchState : undefined
+  const filteredSearchEntries = useMemo(() => currentSearch?.status !== 'ready' || tree === undefined
+    ? []
+    : currentSearch.items.filter(item => matchesTypeFilter(item.name, typeFilter)).map(item => ({
+      path: item.path.split('/').filter(Boolean).reduce(childPath, tree.root),
+      name: item.name,
+      meta: { kind: 'file' as const, ...(item.size === undefined ? {} : { size: item.size }) },
+    })), [currentSearch, tree, typeFilter])
+  const searchExpanded = useMemo(
+    () => tree === undefined ? [] : expandedForSearch(treeRootOf(tree.root), filteredSearchEntries),
+    [tree, filteredSearchEntries],
+  )
 
   if (cwd === undefined || !open) return null
   const geometry = navigatorGeometry(rowWidth, state?.width ?? DEFAULT_NAVIGATOR_WIDTH)
@@ -148,6 +216,19 @@ export function FileNavigator({
       data-files-state="tree"
       data-files-root={cwd}
     >
+      <form className={css.search} role="search" onSubmit={(event) => { event.preventDefault() }}>
+        <input type="search" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={searchQuery}
+          onChange={(event) => { setSearchQuery(event.currentTarget.value) }} />
+        <select aria-label={t('search.filter')} value={typeFilter}
+          onChange={(event) => { setTypeFilter(event.currentTarget.value as FileTypeFilter) }}>
+          <option value="all">{t('search.filter.all')}</option>
+          <option value="code">{t('search.filter.code')}</option>
+          <option value="documents">{t('search.filter.documents')}</option>
+          <option value="images">{t('search.filter.images')}</option>
+          <option value="spreadsheets">{t('search.filter.spreadsheets')}</option>
+          <option value="pdf">{t('search.filter.pdf')}</option>
+        </select>
+      </form>
       {shown !== undefined && shown !== 'fill' && (
         <div
           className={css.separator}
@@ -198,9 +279,26 @@ export function FileNavigator({
         data-files-body
         onScroll={(event) => { scrolled(paneId, event.currentTarget.scrollTop) }}
       >
-        {view === undefined || entries === undefined || directories === undefined
-          ? <p className={css.note} data-files-row="loading">{t('loading')}</p>
-          : renderFactorySlot('sidebar.files.tree', { ...view, entries, directories, current: location?.current, currentRef })}
+        {normalizedQuery !== '' ? currentSearch?.status === 'error'
+          ? <p className={css.note} role="alert" data-files-search-state="error">{currentSearch.error}</p>
+          : currentSearch?.status !== 'ready'
+            ? <p className={css.note} role="status" data-files-search-state="loading">{t('search.loading')}</p>
+            : filteredSearchEntries.length === 0
+              ? <p className={css.note} data-files-search-state="empty">{t('search.empty')}</p>
+              : view === undefined || tree === undefined
+                ? <p className={css.note} data-files-row="loading">{t('loading')}</p>
+                : <>
+                  {renderFactorySlot('sidebar.files.tree', {
+                    ...view,
+                    root: treeRootOf(tree.root), entries: filteredSearchEntries, expanded: searchExpanded,
+                    directories: currentSearch.truncated ? { [treeRootOf(tree.root)]: { truncated: true } } : {},
+                    current: location?.current, currentRef,
+                  })}
+                  {currentSearch.truncated && <p className={css.note} role="status" data-files-search-state="truncated">{t('search.truncated')}</p>}
+                </>
+          : view === undefined || entries === undefined || directories === undefined
+            ? <p className={css.note} data-files-row="loading">{t('loading')}</p>
+            : renderFactorySlot('sidebar.files.tree', { ...view, entries, directories, current: location?.current, currentRef })}
       </div>
     </aside>
   )

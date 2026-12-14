@@ -108,6 +108,7 @@ export type ProductionWorkflowJob =
       userId: string;
       tenantId?: string;
       orchestrationParentRunId?: string;
+      approvalActorUserId?: string;
       dto: ResumeProductionWorkflowDto;
     }
   | {

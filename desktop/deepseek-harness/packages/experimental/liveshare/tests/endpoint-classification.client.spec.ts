@@ -24,6 +24,10 @@ describe('viewer endpoint classification', () => {
     })
   })
 
+  it('keeps model inference connection tests owner-only', () => {
+    expect(VIEWER_ENDPOINT_CLASSES['llm/testConnection']).toBe('owner-only')
+  })
+
   it('reports the endpoint a classification is missing', () => {
     const incomplete = Object.fromEntries(
       Object.entries(VIEWER_ENDPOINT_CLASSES).filter(([endpoint]) => endpoint !== 'session/prompt'),

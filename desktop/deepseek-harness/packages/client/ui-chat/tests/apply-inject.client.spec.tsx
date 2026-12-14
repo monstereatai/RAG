@@ -85,6 +85,7 @@ async function bench(initialSettings?: ChatSettings, withBrowserRegistry = true,
   runtime.remote.provideNamespaces({ session: { openWorkspacePath } })
   const openSession = vi.fn<(id: SessionId) => void>()
   runtime.ctx.provide('uiWorkspace', {
+    takePendingSearchTarget: vi.fn(() => undefined),
     openWorkspace: vi.fn(async (_workspaceId: WorkspaceId, beforeOpen: (id: SessionId) => void) => {
       beforeOpen(ROOT)
       openSession(ROOT)

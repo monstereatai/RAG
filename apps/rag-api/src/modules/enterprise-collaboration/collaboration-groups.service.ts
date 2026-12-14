@@ -1,4 +1,10 @@
 import {
+  EmployeeNotifications,
+  EnterpriseAgentDispatches,
+  GroupAttachments,
+} from '../../providers/db/entities/enterprise-workspace.entity';
+import type { EnterpriseAgentVersionConfig } from './enterprise-agent.types';
+import {
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -6,7 +12,15 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { DataSource, EntityManager, QueryFailedError } from 'typeorm';
+import {
+  Brackets,
+  DataSource,
+  EntityManager,
+  QueryFailedError,
+  IsNull,
+  MoreThan,
+  Or,
+} from 'typeorm';
 import {
   BusinessProjectLinks,
   BusinessProjectMembers,
@@ -17,7 +31,10 @@ import {
   type CollaborationGroup,
   type CollaborationGroupMessage,
 } from '../../providers/db/entities/enterprise-collaboration.entity';
-import { DomainEventsService } from '../domain-events/domain-events.service';
+import {
+  DomainEventsService,
+  GROUP_AGENT_EVENT,
+} from '../domain-events/domain-events.service';
 import {
   CollaborationAccessService,
   type CollaborationActor,
@@ -121,6 +138,69 @@ export class CollaborationGroupsService {
     };
   }
 
+  /** Count unread messages for one visible group page, excluding project messages the actor cannot read. */
+  async unreadCounts(
+    actor: CollaborationActor,
+    cursors: Array<{ groupId: string; after?: string }>,
+  ): Promise<Record<string, number>> {
+    if (cursors.length === 0) return {};
+    const valid = cursors.map(({ groupId, after }, index) => {
+      let cursor = '0';
+      if (typeof after === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(after)) {
+        const value = BigInt(after);
+        if (value <= 9_223_372_036_854_775_807n) cursor = after;
+      }
+      return { groupId, cursor, index };
+    });
+    const query = this.db
+      .getRepository(CollaborationGroupMessages)
+      .createQueryBuilder('message')
+      .innerJoin(
+        CollaborationGroupMembers.options.name,
+        'groupMember',
+        'groupMember.tenantId = message.tenantId AND groupMember.groupId = message.groupId AND groupMember.memberType = :groupMemberType AND groupMember.memberId = :userId AND groupMember.status = :memberStatus',
+        {
+          groupMemberType: 'human',
+          userId: actor.userId,
+          memberStatus: 'active',
+        },
+      )
+      .leftJoin(
+        BusinessProjectLinks.options.name,
+        'scope',
+        'scope.tenantId = message.tenantId AND scope.resourceType = :resourceType AND scope.resourceId = message.id',
+        { resourceType: 'group_message' },
+      )
+      .leftJoin(
+        BusinessProjectMembers.options.name,
+        'viewer',
+        'viewer.tenantId = scope.tenantId AND viewer.projectId = scope.projectId AND viewer.userId = :projectViewerId AND viewer.status = :projectMemberStatus',
+        { projectViewerId: actor.userId, projectMemberStatus: 'active' },
+      )
+      .where('message.tenantId = :tenantId', { tenantId: actor.tenantId })
+      .andWhere('(scope.id IS NULL OR viewer.id IS NOT NULL)')
+      .andWhere(
+        new Brackets((where) => {
+          for (const { groupId, cursor, index } of valid) {
+            where.orWhere(
+              `(message.groupId = :groupId${index} AND message.sequence > :cursor${index})`,
+              { [`groupId${index}`]: groupId, [`cursor${index}`]: cursor },
+            );
+          }
+        }),
+      )
+      .select('message.groupId', 'groupId')
+      .addSelect('COUNT(message.id)', 'count')
+      .groupBy('message.groupId');
+    const rows = await query.getRawMany<{
+      groupId: string;
+      count: string | number;
+    }>();
+    return Object.fromEntries(
+      rows.map(({ groupId, count }) => [groupId, Number(count)]),
+    );
+  }
+
   async detail(actor: CollaborationActor, groupId: string) {
     return (await this.authorize(this.db.manager, actor, groupId)).group;
   }
@@ -213,7 +293,7 @@ export class CollaborationGroupsService {
       if (memberType === 'human') {
         await this.access.requireTenantMember(actor.tenantId, memberId);
       } else {
-        this.agents.assertAgentCallable({
+        await this.agents.assertAgentCallable({
           tenantId: actor.tenantId,
           userId: actor.userId,
           agentId: memberId,
@@ -275,6 +355,96 @@ export class CollaborationGroupsService {
     };
   }
 
+  async searchMessages(
+    actor: CollaborationActor,
+    query: string,
+    limit: number,
+  ) {
+    const escapedQuery = query.toLowerCase().replace(/[!%_]/g, '!$&');
+    const rows = await this.db
+      .getRepository(CollaborationGroupMessages)
+      .createQueryBuilder('message')
+      .innerJoin(
+        CollaborationGroups.options.name,
+        'visibleGroup',
+        'visibleGroup.id = message.groupId AND visibleGroup.tenantId = message.tenantId AND visibleGroup.status = :activeGroup',
+        { activeGroup: 'active' },
+      )
+      .innerJoin(
+        CollaborationGroupMembers.options.name,
+        'viewerGroupMember',
+        'viewerGroupMember.tenantId = message.tenantId AND viewerGroupMember.groupId = message.groupId AND viewerGroupMember.memberType = :humanMember AND viewerGroupMember.memberId = :userId AND viewerGroupMember.status = :activeMember',
+        { humanMember: 'human', userId: actor.userId, activeMember: 'active' },
+      )
+      .leftJoin(
+        BusinessProjectLinks.options.name,
+        'projectScope',
+        'projectScope.tenantId = message.tenantId AND projectScope.resourceType = :groupMessageType AND projectScope.resourceId = message.id',
+        { groupMessageType: 'group_message' },
+      )
+      .leftJoin(
+        BusinessProjects.options.name,
+        'activeProject',
+        'activeProject.tenantId = projectScope.tenantId AND activeProject.id = projectScope.projectId AND activeProject.status = :activeProjectStatus',
+        { activeProjectStatus: 'active' },
+      )
+      .leftJoin(
+        BusinessProjectMembers.options.name,
+        'viewerProjectMember',
+        'viewerProjectMember.tenantId = projectScope.tenantId AND viewerProjectMember.projectId = projectScope.projectId AND viewerProjectMember.userId = :userId AND viewerProjectMember.status = :activeProjectMember',
+        { activeProjectMember: 'active' },
+      )
+      .where('message.tenantId = :tenantId', { tenantId: actor.tenantId })
+      .andWhere("LOWER(message.content) LIKE :pattern ESCAPE '!'", {
+        pattern: `%${escapedQuery}%`,
+      })
+      .andWhere(
+        '(projectScope.id IS NULL OR (activeProject.id IS NOT NULL AND viewerProjectMember.id IS NOT NULL))',
+      )
+      .select([
+        'message.id',
+        'message.groupId',
+        'message.content',
+        'message.sequence',
+        'message.createdAt',
+        'visibleGroup.name',
+        'visibleGroup.type',
+      ])
+      .addSelect('projectScope.projectId', 'project_id')
+      .distinct(true)
+      .orderBy('message.createdAt', 'DESC')
+      .addOrderBy('message.id', 'DESC')
+      .limit(limit)
+      .getRawAndEntities<{
+        message_id: string;
+        visibleGroup_name: string;
+        visibleGroup_type: string;
+        project_id: string | null;
+      }>();
+
+    const details = new Map(rows.raw.map((row) => [row.message_id, row]));
+    return rows.entities.map((message) => {
+      const content = message.content;
+      const points = Array.from(content);
+      const matchIndex = content.toLowerCase().indexOf(query.toLowerCase());
+      const start =
+        matchIndex < 0
+          ? 0
+          : Math.max(0, Array.from(content.slice(0, matchIndex)).length - 80);
+      const excerpt = points.slice(start, start + 240).join('');
+      return {
+        id: message.id,
+        groupId: message.groupId,
+        groupName: details.get(message.id)?.visibleGroup_name ?? '',
+        groupType: details.get(message.id)?.visibleGroup_type ?? 'temporary',
+        sequence: message.sequence,
+        projectId: details.get(message.id)?.project_id ?? null,
+        createdAt: message.createdAt,
+        excerpt: `${start > 0 ? '…' : ''}${excerpt}${start + 240 < points.length ? '…' : ''}`,
+      };
+    });
+  }
+
   async getMessage(actor: CollaborationActor, groupId: string, id: string) {
     await this.authorize(this.db.manager, actor, groupId);
     const {
@@ -294,6 +464,9 @@ export class CollaborationGroupsService {
     beforeSend?: (manager: EntityManager) => Promise<void>,
     onStore?: (manager: EntityManager, messageId: string) => Promise<void>,
   ) {
+    if (input.mentions.some((mention) => 'agentId' in mention)) {
+      await this.agents.ensureTenant(actor.tenantId);
+    }
     return this.db.transaction(async (manager) => {
       // Project/group association writes lock the project before the group.
       const project = input.projectId
@@ -333,7 +506,7 @@ export class CollaborationGroupsService {
         senderId: actor.userId,
         idempotencyKey: input.idempotencyKey,
       };
-      const mentions = JSON.stringify(input.mentions);
+      const requestMentions = JSON.stringify(input.mentions);
       const attachmentRefs = JSON.stringify(input.attachmentRefs ?? []);
       const replyToMessageId = input.replyToMessageId ?? null;
       const saved = await manager.findOneBy(CollaborationGroupMessages, {
@@ -348,7 +521,7 @@ export class CollaborationGroupsService {
         });
         if (
           saved.content !== input.content ||
-          saved.mentions !== mentions ||
+          this.clientMentionsJson(saved.mentions) !== requestMentions ||
           saved.attachmentRefs !== attachmentRefs ||
           saved.replyToMessageId !== replyToMessageId ||
           savedScope?.projectId !== input.projectId
@@ -368,9 +541,12 @@ export class CollaborationGroupsService {
         if (original.project_id && original.project_id !== input.projectId)
           throw new ConflictException('请在原项目中回复此消息');
       }
-      for (const userId of new Set(
-        input.mentions.map((mention) => mention.userId),
-      )) {
+      const recipients = new Set(
+        input.mentions.flatMap((mention) =>
+          'userId' in mention ? [mention.userId] : [],
+        ),
+      );
+      for (const userId of recipients) {
         if (
           !(await manager.existsBy(CollaborationGroupMembers, {
             ...scope,
@@ -394,6 +570,47 @@ export class CollaborationGroupsService {
           throw new ForbiddenException('被提及的员工无法查看此项目的消息');
         }
       }
+      const agentVersions = new Map<string, EnterpriseAgentVersionConfig>();
+      for (const agentId of new Set(
+        input.mentions.flatMap((mention) =>
+          'agentId' in mention ? [mention.agentId] : [],
+        ),
+      )) {
+        if (
+          !(await manager.existsBy(CollaborationGroupMembers, {
+            ...scope,
+            memberType: 'agent',
+            memberId: agentId,
+            status: 'active',
+          }))
+        ) {
+          throw new ForbiddenException('被提及的数字员工已不在群内');
+        }
+        await this.agents.assertAgentCallable({
+          tenantId: actor.tenantId,
+          userId: actor.userId,
+          agentId,
+          ...(project ? { projectId: project.id } : {}),
+        });
+        const published = await this.agents.getPublishedVersion(
+          actor.tenantId,
+          agentId,
+          manager,
+        );
+        agentVersions.set(agentId, published);
+      }
+      const mentions = JSON.stringify(
+        input.mentions.map((mention) => {
+          if (!('agentId' in mention)) return mention;
+          const agentVersion = agentVersions.get(mention.agentId)?.version;
+          if (agentVersion === undefined) {
+            throw new ConflictException(
+              'Published Agent version is unavailable',
+            );
+          }
+          return { ...mention, agentVersion };
+        }),
+      );
       const sequence = (BigInt(group.lastMessageSequence) + 1n).toString();
       await manager.update(
         CollaborationGroups,
@@ -419,6 +636,60 @@ export class CollaborationGroupsService {
           resourceId: message.id,
           sourceMessageId: message.id,
         });
+      for (const id of [...new Set(input.attachmentRefs)].sort()) {
+        const result = await manager.update(
+          GroupAttachments,
+          {
+            ...scope,
+            id,
+            ownerId: actor.userId,
+            messageId: IsNull(),
+            status: 'ready',
+            expiresAt: Or(IsNull(), MoreThan(new Date())),
+          },
+          { messageId: message.id, status: 'attached' },
+        );
+        if (result.affected !== 1)
+          throw new ForbiddenException('附件未就绪、已过期或不可访问');
+      }
+      for (const [agentId, version] of agentVersions) {
+        // A published registry reference alone grants no desktop capabilities.
+        await manager.insert(EnterpriseAgentDispatches, {
+          ...scope,
+          messageId: message.id,
+          agentId,
+          agentVersion: version.version,
+          actorId: actor.userId,
+          projectId: project?.id ?? null,
+          status: 'pending',
+          snapshot: JSON.stringify({
+            version,
+            memberId: actor.userId,
+            projectId: project?.id ?? null,
+            groupId,
+          }),
+        });
+      }
+      if (agentVersions.size)
+        await this.domainEvents.emitInTransaction(manager, {
+          tenantId: actor.tenantId,
+          eventType: GROUP_AGENT_EVENT,
+          aggregateType: 'group_message',
+          aggregateId: message.id,
+          idempotencyKey: 'group-agent:' + message.id,
+        });
+      for (const userId of recipients) {
+        if (userId === actor.userId) continue;
+        await manager.insert(EmployeeNotifications, {
+          ...scope,
+          id: randomUUID(),
+          messageId: message.id,
+          userId,
+          kind: 'mention',
+          readAt: null,
+          createdAt: new Date(),
+        });
+      }
       await onStore?.(manager, message.id);
       await this.domainEvents.emitInTransaction(manager, {
         tenantId: actor.tenantId,
@@ -494,8 +765,21 @@ export class CollaborationGroupsService {
     return attachDeliveryToEnvelope({
       ...message,
       projectId: projectId ?? null,
-      mentions: JSON.parse(mentions ?? '[]') as SendGroupMessage['mentions'],
+      mentions: JSON.parse(
+        mentions ?? '[]',
+      ) as GroupMessageEnvelope['mentions'],
       attachmentRefs: JSON.parse(attachmentRefs ?? '[]') as string[],
     });
+  }
+
+  private clientMentionsJson(raw: string | null): string {
+    const mentions = JSON.parse(raw ?? '[]') as Array<Record<string, unknown>>;
+    return JSON.stringify(
+      mentions.map((mention) => {
+        const clientMention = { ...mention };
+        delete clientMention.agentVersion;
+        return clientMention;
+      }),
+    );
   }
 }

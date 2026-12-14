@@ -122,6 +122,11 @@ npm run dev
   * `GET /api/chat/conversations`：获取用户的会话历史列表
   * `GET /api/chat/conversations/:threadId`：获取单条会话及详细消息历史
   * `DELETE /api/chat/conversations/:threadId`：删除会话并失效 Redis 中的缓存
+* **Agent Runtime V2（独立动态编排入口）**
+  * `GET /api/v1/agent-runtime/v2/capabilities`：查看当前用户可用的 V2 执行器和预算
+  * `POST /api/v1/agent-runtime/v2/runs`：显式创建 V2 Run；不会改道现有 Chat/RAG 请求
+  * `GET /api/v1/agent-runtime/v2/runs/:runId`、`GET .../events`：查询 V2 状态和运行事件
+  * `POST /api/v1/agent-runtime/v2/runs/:runId/resume`、`POST .../cancel`：审批/恢复和取消
 * **调试与可观测**
   * `GET /api/debug/chunks?query=...`：查看当前查询在检索召回时的 BM25 分、余弦分及融合加权总分
 

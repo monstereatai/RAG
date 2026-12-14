@@ -8,6 +8,7 @@ import { IamRoleEntity } from '../../providers/db/entities/iam-role.entity';
 import { IamPermissionEntity } from '../../providers/db/entities/iam-permission.entity';
 import { IamMembershipRoleEntity } from '../../providers/db/entities/iam-membership-role.entity';
 import { IamRolePermissionEntity } from '../../providers/db/entities/iam-role-permission.entity';
+import { UserEntity } from '../../providers/db/entities/user.entity';
 import { API_SCOPE_CODES } from '../../common/decorators/api-scopes.decorator';
 
 const READER_PERMISSION_CODES = [
@@ -197,6 +198,114 @@ export class IamService {
   ): Promise<boolean> {
     const permissions = await this.listPermissions(userId, tenantId);
     return permissions.includes(permission) || permissions.includes('*');
+  }
+
+  async listActiveTenantMembers(
+    tenantId: string,
+    page: { q?: string; cursor?: string; limit: number },
+  ): Promise<{
+    items: Array<{ userId: string; username: string }>;
+    nextCursor: string | null;
+  }> {
+    const tenant = await this.tenants.findOneBy({ id: tenantId });
+    if (tenant?.status !== 'active') {
+      return { items: [], nextCursor: null };
+    }
+    const query = this.memberships
+      .createQueryBuilder('membership')
+      .innerJoin(UserEntity, 'employee', 'employee.id = membership.userId')
+      .where(
+        'membership.tenantId = :tenantId AND membership.status = :active',
+        { tenantId, active: 'active' },
+      )
+      .andWhere(
+        '(employee.tenantId = :tenantId OR (:tenantId = :legacy AND employee.tenantId IS NULL))',
+        { tenantId, legacy: 'legacy' },
+      );
+    if (page.cursor) {
+      query.andWhere('employee.id > :cursor', { cursor: page.cursor });
+    }
+    if (page.q) {
+      query.andWhere(
+        "(employee.id = :id OR LOWER(employee.username) LIKE :pattern ESCAPE '!')",
+        {
+          id: page.q,
+          pattern: `%${page.q.toLowerCase().replace(/[!%_]/g, '!$&')}%`,
+        },
+      );
+    }
+    const rows = await query
+      .select('employee.id', 'userId')
+      .addSelect('employee.username', 'username')
+      .orderBy('employee.id', 'ASC')
+      .take(page.limit + 1)
+      .getRawMany<{ userId: string; username: string }>();
+    return {
+      items: rows.slice(0, page.limit),
+      nextCursor:
+        rows.length > page.limit
+          ? rows[page.limit - 1]?.userId ?? null
+          : null,
+    };
+  }
+
+  async isActiveTenantMember(userId: string, tenantId: string): Promise<boolean> {
+    const tenant = await this.tenants.findOneBy({ id: tenantId });
+    if (tenant?.status !== 'active') return false;
+    const membership = await this.memberships.findOneBy({
+      tenantId,
+      userId,
+      status: 'active',
+    });
+    if (!membership) return false;
+    const user = await this.memberships.manager.findOne(UserEntity, {
+      where:
+        tenantId === 'legacy'
+          ? [{ id: userId, tenantId: 'legacy' }, { id: userId, tenantId: IsNull() }]
+          : { id: userId, tenantId },
+      select: { id: true },
+    });
+    return user !== null;
+  }
+
+  async listTenantMemberStates(
+    tenantId: string,
+    userIds: readonly string[],
+  ): Promise<Array<{ userId: string; username: string; active: boolean }>> {
+    const uniqueIds = [...new Set(userIds.filter(Boolean))];
+    if (uniqueIds.length === 0) return [];
+    const [tenant, users, memberships] = await Promise.all([
+      this.tenants.findOneBy({ id: tenantId }),
+      this.memberships.manager.find(UserEntity, {
+        where: { id: In(uniqueIds) },
+        select: { id: true, username: true, tenantId: true },
+      }),
+      this.memberships.find({
+        where: { tenantId, userId: In(uniqueIds) },
+      }),
+    ]);
+    const activeUserIds = new Set(
+      memberships
+        .filter((item) => item.status === 'active')
+        .map((item) => item.userId),
+    );
+    const userById = new Map(users.map((user) => [user.id, user]));
+    return uniqueIds.map((userId) => {
+      const user = userById.get(userId);
+      const belongsToTenant =
+        user !== undefined &&
+        (user.tenantId === tenantId ||
+          (tenantId === 'legacy' && user.tenantId === null));
+      return {
+        userId,
+        // Do not disclose usernames from another tenant through stale grants.
+        username: belongsToTenant ? user.username : userId,
+        active:
+          tenant?.status === 'active' &&
+          belongsToTenant &&
+          activeUserIds.has(userId),
+      };
+    });
   }
 
   async listRoles(tenantId = 'legacy'): Promise<IamRoleEntity[]> {

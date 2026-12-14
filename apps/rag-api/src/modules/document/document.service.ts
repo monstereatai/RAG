@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { In, IsNull, Repository, type FindOptionsWhere } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import type { HybridChunk } from './hybrid-document-chunker';
 import { DocumentMetaEntity } from '../../providers/db/entities/document-meta.entity';
@@ -582,14 +582,28 @@ export class DocumentService implements OnModuleInit, OnModuleDestroy {
 
   private async resolveChunkStrategy(
     business: GameDocumentMetadata,
+    tenantId?: string,
   ): Promise<{ chunkSize: number; chunkOverlap: number }> {
     const keys = [business.projectId, business.documentType].filter(
       Boolean,
     ) as string[];
+    const scopedTenantId = tenantId?.trim();
     for (const key of keys) {
-      const profile = await this.knowledgeBaseProfileRepo.findOne({
-        where: { key, status: 'enabled', workspaceId: 'default' },
-      });
+      const scope = {
+        key,
+        status: 'enabled',
+        workspaceId: 'default',
+      } satisfies FindOptionsWhere<KnowledgeBaseProfileEntity>;
+      const scopedProfile = scopedTenantId
+        ? await this.knowledgeBaseProfileRepo.findOne({
+            where: { ...scope, tenantId: scopedTenantId },
+          })
+        : null;
+      const profile =
+        scopedProfile ??
+        (await this.knowledgeBaseProfileRepo.findOne({
+          where: { ...scope, tenantId: IsNull() },
+        }));
       if (profile)
         return {
           chunkSize: profile.chunkSize,

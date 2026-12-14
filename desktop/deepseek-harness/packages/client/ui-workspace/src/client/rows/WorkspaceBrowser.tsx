@@ -14,7 +14,7 @@
  * are slot entries with their own behavior, so this component threads no
  * action callbacks and hosts no action surface.
  */
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
@@ -463,6 +463,9 @@ function SessionTree({
     }
     return children
   }, [groups, parents])
+  // Folded subtrees have no rendered children, so each hidden group is visited once.
+  const countPending = (group: GroupNode): number =>
+    (childrenByParent.get(group.key) ?? []).reduce((sum, child) => sum + countPending(child), group.pendingCount ?? 0)
   const rootGroups = childrenByParent.get(undefined) ?? []
   const workspaceDropAtListStart = rootGroups[0]?.workspaceId !== undefined
     && workspaceDrag?.over?.id === rootGroups[0].workspaceId
@@ -554,6 +557,7 @@ function SessionTree({
         <ProjectRowItem
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
+          hiddenPending={group.expanded ? 0 : countPending(group)}
           openWorkspaceMenu={openWorkspaceMenu} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
           useRemoteAccess={useRemoteAccess}
           useWorkspaceAccess={useWorkspaceAccess}
@@ -789,6 +793,29 @@ function FlatList({
   )
 }
 
+function navigateTree(event: KeyboardEvent<HTMLDivElement>): void {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const row = event.target
+  if (!(row instanceof HTMLElement) || row.role !== 'treeitem') return
+  if ((event.key === 'Enter' || event.key === ' ') && row.hasAttribute('aria-expanded')) {
+    event.preventDefault()
+    row.click()
+    return
+  }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const tree = row.closest('[role="tree"]')
+  if (!tree) return
+  const rows = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+    .filter(item => !item.closest('[inert], [hidden], [aria-hidden="true"]'))
+  const index = rows.indexOf(row)
+  if (index < 0) return
+  event.preventDefault()
+  const last = rows.length - 1
+  const target = event.key === 'Home' ? 0 : event.key === 'End' ? last
+    : event.key === 'ArrowDown' ? Math.min(index + 1, last) : Math.max(index - 1, 0)
+  rows[target]?.focus()
+}
+
 interface RemoteSearchState {
   query: string
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -845,16 +872,35 @@ function SearchResults({
   const currentId = panelActive
     ? undefined
     : Object.values(list.byId).find(session => (session.retainedBy.mainView ?? 0) > 0)?.id
+  const [activeId, setActiveId] = useState<SessionId>()
+  const activeResultId = results.items.some(result => result.id === activeId)
+    ? activeId
+    : results.items.some(result => result.id === currentId) ? currentId : results.items[0]?.id
+
+  const onResultKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const row = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[role="treeitem"]') : null
+    // Keep nested controls such as Unarchive on their own keyboard behavior.
+    if (row === null || event.target !== row) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    const id = row.dataset.searchSessionId
+    if (id === undefined) return
+    event.preventDefault()
+    const result = results.items.find(item => item.id === id)
+    if (result?.seq === undefined) open(id as SessionId)
+    else open(id as SessionId, result.seq)
+  }
 
   return (
     <div className={clsx(css.treeBody, css.wide)}>
       <div className={css.list}>
-        <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')}>
+        <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')} onKeyDown={onResultKeyDown}>
           {results.items.map(result => (
             <SearchResultItem
               key={result.id}
               result={result}
               currentId={currentId}
+              active={result.id === activeResultId}
+              onFocus={() => { setActiveId(result.id) }}
               onOpen={open}
               onUnarchive={onUnarchive}
               useSessionAccess={useSessionAccess}
@@ -1112,7 +1158,7 @@ export function WorkspaceBrowser({
   const wsPlusRef = useRef<HTMLButtonElement>(null)
   const workspaceActionRequest = useWorkspaceActionRequest(value => value)
 
-  const openSearchResult = (sessionId: SessionId): void => {
+  const openSearchResult = (sessionId: SessionId, seq?: SessionSearchResultItem['seq']): void => {
     if (archivedSessionIds.includes(sessionId)) {
       notifyArchivedNotOpenable()
       return
@@ -1120,7 +1166,8 @@ export function WorkspaceBrowser({
     setRevealSessionId(sessionId)
     setQuery('')
     changeSearchExpanded(false)
-    open(sessionId)
+    if (seq === undefined) open(sessionId)
+    else open(sessionId, seq)
   }
   const acknowledgeSessionReveal = (sessionId: SessionId): void => {
     setRevealSessionId(current => current === sessionId ? undefined : current)
@@ -1352,7 +1399,7 @@ export function WorkspaceBrowser({
       {/* Always-mounted seat keeps the region's flex slot while the list
           itself is wide-only. */}
       {renderSlot('sidebar.workspaces.launcher', { wide })}
-      <div className={css.listArea}>
+      <div className={css.listArea} onKeyDown={navigateTree}>
         {wide && (normalizedQuery !== ''
           ? (
             <SearchResults

@@ -80,6 +80,12 @@
 .sectionHeader { min-height: 50px; margin-bottom: 15px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .sectionHeader h2 { margin: 4px 0 0; font-size: 16px; letter-spacing: -.02em; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.directorySearch { min-width: min(320px, 40vw); display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; }
+.directorySearch input { width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--dsw-radius-sm); color: var(--ink); background: var(--surface); font: inherit; font-size: 11px; }
+.directoryFilters { margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 7px; }
+.filter, .filterActive { min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; corner-shape: round; background: var(--surface); color: var(--secondary) !important; font-size: 10px !important; cursor: pointer; }
+.filterActive { border-color: var(--blue); color: var(--blue) !important; background: var(--blue-soft); }
+.directoryNote { margin: -4px 0 14px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 
 .card, .cardStatic {
   min-width: 0;
@@ -95,6 +101,17 @@
 }
 
 .card { cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.employeeCard { min-width: 0; min-height: 82px; padding: 13px; display: flex; align-items: center; gap: 11px; border: 1px solid var(--line); border-radius: var(--dsw-radius-md); text-align: left; background: var(--surface); cursor: pointer; }
+.employeeCard[aria-expanded='true'] { border-color: var(--blue); box-shadow: var(--dsw-elevation-panel); }
+.employeeMeta { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; color: var(--muted); font-size: 9px; }
+.employeeMeta small:last-child:not(:first-child) { color: var(--blue); }
+.employeeDetail { max-width: 760px; margin-top: 16px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--dsw-radius-md); background: var(--surface); }
+.employeeDetail h3 { margin: 4px 0 0; font-size: 15px; }
+.employeeDetail p { margin: 12px 0; color: var(--secondary); font-size: 12px; line-height: 1.65; }
+.employeeDetail dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 18px; }
+.employeeDetail dl div { min-width: 0; }
+.employeeDetail dt { margin-bottom: 4px; color: var(--muted); font-size: 10px; }
+.employeeDetail dd { margin: 0; color: var(--secondary); font-size: 11px; overflow-wrap: anywhere; }
 .card:disabled { cursor: not-allowed; opacity: .62; }
 .cardStatic { min-height: 125px; align-items: flex-start; flex-direction: column; gap: 8px; }
 .cardGlyph { width: 36px; height: 36px; flex: 0 0 auto; display: grid; place-items: center; border-radius: var(--dsw-radius-sm); color: var(--blue); background: var(--blue-soft); }
@@ -111,7 +128,7 @@
 .sessionPicker select { max-width: min(320px, 38vw); height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: var(--dsw-radius-sm); color: var(--secondary); background: var(--surface); }
 .connectorList { display: flex; flex-direction: column; gap: 8px; }
 .connectorCard { min-height: 66px; padding: 13px 16px; display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: var(--dsw-radius-md); background: var(--surface); }
-.connectorDot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: var(--muted); }
+.connectorDot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; corner-shape: round; background: var(--muted); }
 .connectorDot[data-state='connected'] { background: var(--dsw-alias-state-success-primary); }
 .connectorDot[data-state='connecting'], .connectorDot[data-state='reconnecting'] { background: var(--dsw-alias-state-warn-label); }
 .connectorDot[data-state='needs-credentials'] { background: var(--dsw-alias-state-error-primary); }
@@ -125,10 +142,40 @@
 .empty { max-width: 520px; padding: 22px; border: 1px dashed var(--line); border-radius: var(--dsw-radius-md); background: var(--surface); }
 .failure { padding: 13px 15px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border: 1px solid var(--dsw-alias-state-error-secondary); border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-state-error-primary); background: var(--surface); font-size: 11px; }
 .textButton { padding: 3px 5px; border: 0; color: var(--blue) !important; background: transparent; font-size: 10px !important; cursor: pointer; }
+.knowledgeCenter { max-width: 1040px; }
+.knowledgeSearch { margin: 16px 0 20px; display: grid; grid-template-columns: minmax(180px, .8fr) minmax(260px, 1.5fr) auto; align-items: end; gap: 10px; }
+.knowledgeProject, .knowledgeQuery { min-width: 0; display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; }
+.knowledgeProject select, .knowledgeQuery input { width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: var(--dsw-radius-sm); color: var(--ink); background: var(--surface); font: inherit; font-size: 11px; }
+.knowledgeResults { display: grid; gap: 10px; }
+.knowledgeDocuments { margin-top: 22px; }
+.knowledgeDocuments > .sectionHeader { margin-bottom: 10px; }
+.knowledgeHit, .knowledgeSource { padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--dsw-radius-md); background: var(--surface); }
+.knowledgeHitHeading { display: flex; justify-content: space-between; gap: 12px; }
+.knowledgeHitHeading div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.knowledgeHitHeading strong { font-size: 12px; }
+.knowledgeHitHeading small, .knowledgeHitHeading > span, .knowledgeSource > small { color: var(--muted); font-size: 10px; }
+.knowledgeHit > p, .knowledgeExcerpt { margin: 12px 0 8px; color: var(--secondary); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.knowledgeSource { max-width: 800px; margin-top: 16px; }
+.knowledgeSource .sectionHeader { margin-bottom: 10px; }
+.knowledgeSource h3 { margin: 4px 0 0; font-size: 15px; }
+.knowledgeCitation { margin-top: 8px; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.knowledgeCitation > small { color: var(--muted); font-size: 10px; }
+.knowledgeCitation .citationStatus { color: var(--dsw-alias-state-success-primary, #24845b); }
+.knowledgeCitation .citationFailure { color: var(--dsw-alias-state-error-primary, #c54848); }
+.knowledgeMetadata { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 16px; }
+.knowledgeMetadata dt { margin-bottom: 4px; color: var(--muted); font-size: 10px; }
+.knowledgeMetadata dd { margin: 0; color: var(--secondary); font-size: 11px; overflow-wrap: anywhere; }
+.knowledgePreview { margin-top: 16px; padding-top: 13px; border-top: 1px solid var(--line); }
+.knowledgePreview h4 { margin: 0 0 9px; color: var(--ink); font-size: 12px; }
+.knowledgePreview article + article { margin-top: 10px; }
+.knowledgePreview article strong { color: var(--muted); font-size: 10px; }
+.knowledgePreview article p { margin: 4px 0 0; color: var(--secondary); font-size: 11px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (hover: hover) {
   .card:hover:not(:disabled) { border-color: var(--blue); box-shadow: var(--dsw-elevation-panel); transform: translateY(-1px); }
   .manageButton:hover { border-color: var(--blue); }
+  .employeeCard:hover { border-color: var(--blue); box-shadow: var(--dsw-elevation-panel); }
+  .filter:hover, .filterActive:hover { border-color: var(--blue); }
   .textButton:hover { text-decoration: underline; }
 }
 
@@ -139,6 +186,8 @@
   .sectionHeader { align-items: flex-start; flex-direction: column; }
   .sessionPicker { width: 100%; align-items: flex-start; flex-direction: column; }
   .sessionPicker select { width: 100%; max-width: none; }
+  .directorySearch { width: 100%; min-width: 0; }
+  .knowledgeSearch { grid-template-columns: 1fr; }
   .connectorCard { flex-wrap: wrap; }
 }
 

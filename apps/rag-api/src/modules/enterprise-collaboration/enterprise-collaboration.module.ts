@@ -1,3 +1,11 @@
+import {
+  GroupAgentDispatchService,
+  GroupAgentDispatchController,
+} from './group-agent-dispatch.service';
+import { GroupAttachmentsController } from './group-attachments.controller';
+import { EmployeeNotificationsController } from './employee-notifications.controller';
+import { ProjectKnowledgeService } from './project-knowledge.service';
+import { ProjectKnowledgeController } from './project-knowledge.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AnalyticsSubscriptionsController } from './analytics-subscriptions.controller';
@@ -18,6 +26,7 @@ import { DomainEventsModule } from '../domain-events/domain-events.module';
 import { SkillsModule } from '../skills/skills.module';
 import { IamModule } from '../iam/iam.module';
 import { ArtifactsModule } from '../artifacts/artifacts.module';
+import { DocumentPermissionModule } from '../document/document-permission.module';
 import { EcommerceAgentController } from './ecommerce-agent.controller';
 import { EcommerceAgentService } from './ecommerce-agent.service';
 import { BusinessProjectsService } from './business-projects.service';
@@ -27,9 +36,11 @@ import {
   BusinessProjectsController,
   CollaborationDirectoryController,
   CollaborationGroupsController,
+  CollaborationSearchController,
 } from './enterprise-collaboration.controller';
 import { EnterpriseAgentsAdminController } from './enterprise-agents-admin.controller';
 import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
+import { EnterpriseAgentFavoritesService } from './enterprise-agent-favorites.service';
 import { GroupMessagePrefsService } from './group-message-prefs.service';
 import { ImInboundController } from './im-inbound.controller';
 import { ImInboundService } from './im-inbound.service';
@@ -45,8 +56,13 @@ import { ShopSyncService } from './shop-sync.service';
     LlmModule,
     SkillsModule,
     ChatModule,
+    DocumentPermissionModule,
   ],
   controllers: [
+    GroupAgentDispatchController,
+    GroupAttachmentsController,
+    EmployeeNotificationsController,
+    ProjectKnowledgeController,
     AnalyticsSubscriptionsController,
     AnalyticsAgentController,
     OperationsAgentController,
@@ -56,18 +72,23 @@ import { ShopSyncService } from './shop-sync.service';
     CollaborationGroupsController,
     BusinessProjectsController,
     CollaborationDirectoryController,
+    CollaborationSearchController,
     EnterpriseAgentsAdminController,
     ImInboundController,
     ShopSyncController,
   ],
   exports: [
+    ProjectKnowledgeService,
     BusinessProjectsService,
     CollaborationAccessService,
     EnterpriseAgentRegistry,
+    EnterpriseAgentFavoritesService,
     ImInboundService,
     ShopSyncService,
   ],
   providers: [
+    GroupAgentDispatchService,
+    ProjectKnowledgeService,
     AnalyticsSubscriptionsService,
     AnalyticsAgentService,
     AnalyticsText2SqlClient,
@@ -77,6 +98,7 @@ import { ShopSyncService } from './shop-sync.service';
     OperationsIncidentsService,
     EcommerceAgentService,
     EnterpriseAgentRegistry,
+    EnterpriseAgentFavoritesService,
     CollaborationAccessService,
     CollaborationGroupsService,
     BusinessProjectsService,

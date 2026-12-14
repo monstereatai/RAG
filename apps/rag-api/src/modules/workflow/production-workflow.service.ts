@@ -119,6 +119,14 @@ export class ProductionWorkflowService implements OnModuleInit {
     return this.context.control.pendingApproval(...args);
   }
 
+  listProjectPendingApprovals(
+    ...args: Parameters<
+      ProductionWorkflowContext['control']['listProjectPendingApprovals']
+    >
+  ) {
+    return this.context.control.listProjectPendingApprovals(...args);
+  }
+
   status(...args: Parameters<ProductionWorkflowContext['query']['status']>) {
     return this.context.query.status(...args);
   }

@@ -13,7 +13,7 @@ import type {
 import type {
   SessionPendingInteraction, SessionStatus, SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { DirectoryFlowOwnerProps, WorkspaceActionRequest, WorkspaceBrowserProps } from '../src/client/contract/slots.ts'
@@ -166,6 +166,38 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it.each(['workspace', 'flat'] as const)('navigates visible %s rows without opening a session', (mode) => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy(mode)
+    preferences.actions.setGroupExpanded('alpha', true)
+    const browser = mount({
+      useSessions: hook(sessionState([summary('first', 10), summary('second', 20)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['first', 'second'])])),
+    })
+    const rows = screen.getAllByRole('treeitem')
+    expect(rows).toHaveLength(mode === 'flat' ? 2 : 3)
+    const first = rows[0]!
+    const last = rows[rows.length - 1]!
+    first.focus()
+    fireEvent.keyDown(first, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rows[1])
+    fireEvent.keyDown(rows[1]!, { key: 'End' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'Home' })
+    expect(document.activeElement).toBe(first)
+    expect(fireEvent.keyDown(first, { key: 'ArrowDown', altKey: true })).toBe(true)
+    expect(document.activeElement).toBe(first)
+    expect(browser.props.open).not.toHaveBeenCalled()
+    if (mode === 'workspace') {
+      const action = within(first).getAllByRole('button')[0]!
+      expect(fireEvent.keyDown(action, { key: 'End' })).toBe(true)
+      fireEvent.keyDown(first, { key: 'Enter' })
+      expect(first.getAttribute('aria-expanded')).toBe('false')
+    }
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('keeps %s recency independent of arrival order and saved manual positions', (mode) => {
     localStorage.clear()
     const preferences = createWorkspaceViewStore().create()
@@ -1534,7 +1566,7 @@ describe('WorkspaceBrowser', () => {
     try {
       const open = vi.fn()
       const searchSessions = vi.fn(async () => ({
-        items: [{ sessionId: sid('body-hit'), snippet: '…the waterfall token appears here…' }],
+        items: [{ sessionId: sid('body-hit'), seq: SessionSeq(6), snippet: '…the waterfall token appears here…' }],
         hasMore: true,
       }))
       const b = mount({
@@ -1568,7 +1600,7 @@ describe('WorkspaceBrowser', () => {
       expect(screen.getByText('…the waterfall token appears here…')).toBeTruthy()
       expect(screen.getByText('仅显示前 20 条结果，请缩小搜索范围。')).toBeTruthy()
       fireEvent.click(screen.getByRole('treeitem'))
-      expect(open).toHaveBeenCalledWith(sid('body-hit'))
+      expect(open).toHaveBeenCalledWith(sid('body-hit'), SessionSeq(6))
       expect(input.value).toBe('')
       expect(screen.queryByRole('tree', { name: '搜索结果' })).toBeNull()
       expect(screen.getByRole('tree', { name: '会话' })).toBeTruthy()
@@ -1581,6 +1613,75 @@ describe('WorkspaceBrowser', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('navigates search results with arrows and opens the active result with Enter', async () => {
+    vi.useFakeTimers()
+    try {
+      const open = vi.fn()
+      const items = [
+        summary('needle-first', 3, { displayTitle: 'Needle first' }),
+        summary('needle-second', 2, { displayTitle: 'Needle second' }),
+        summary('needle-third', 1, { displayTitle: 'Needle third' }),
+      ]
+      mount({
+        useSessions: hook(sessionState(items)),
+        searchSessions: vi.fn(async () => ({ items: [], hasMore: false })),
+        open,
+      })
+      fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'needle' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(250) })
+
+      const tree = screen.getByRole('tree', { name: '搜索结果' })
+      const rows = within(tree).getAllByRole('treeitem')
+      expect(rows.map(row => row.textContent?.startsWith('Needle '))).toEqual([true, true, true])
+      expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1])
+
+      rows[0]!.focus()
+      fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(rows[1])
+      fireEvent.keyDown(rows[1]!, { key: 'End' })
+      expect(document.activeElement).toBe(rows[2])
+      fireEvent.keyDown(rows[2]!, { key: 'Home' })
+      expect(document.activeElement).toBe(rows[0])
+      fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' })
+      fireEvent.keyDown(rows[1]!, { key: 'Enter' })
+      expect(open).toHaveBeenCalledExactlyOnceWith(sid('needle-second'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('opens a focused search result with Space and leaves nested Unarchive keys alone', async () => {
+    const open = vi.fn()
+    const unarchiveSession = vi.fn(async () => {})
+    const b = mount({
+      useSessions: hook(sessionState([summary('alive', 2), summary('gone', 1)])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['alive', 'gone'])], [sid('gone')])),
+      open,
+      unarchiveSession,
+    })
+    act(() => { b.store.actions.setArchivedFilter('show') })
+    fireEvent.click(screen.getByRole('button', { name: '搜索会话' }))
+    fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'e' } })
+
+    const tree = screen.getByRole('tree', { name: '搜索结果' })
+    const live = within(tree).getByText('alive').closest<HTMLElement>('[role="treeitem"]')
+    const archived = within(tree).getByText('gone').closest<HTMLElement>('[role="treeitem"]')
+    const unarchive = within(tree).getByRole('button', { name: '取消归档' })
+    expect(live).toBeTruthy()
+    expect(archived).toBeTruthy()
+
+    unarchive.focus()
+    fireEvent.keyDown(unarchive, { key: 'ArrowDown' })
+    fireEvent.keyDown(unarchive, { key: ' ' })
+    expect(document.activeElement).toBe(unarchive)
+    expect(open).not.toHaveBeenCalled()
+    expect(unarchiveSession).not.toHaveBeenCalled()
+
+    live!.focus()
+    fireEvent.keyDown(live!, { key: ' ' })
+    expect(open).toHaveBeenCalledExactlyOnceWith(sid('alive'))
   })
 
   it('waits for authoritative Workspace membership before revealing a grouped search result', async () => {
@@ -1802,17 +1903,17 @@ describe('WorkspaceBrowser', () => {
     vi.useFakeTimers()
     try {
       let resolveFirst!: (value: {
-        items: { sessionId: SessionId; snippet: string }[]
+        items: { sessionId: SessionId; seq: SessionSeq; snippet: string }[]
         hasMore: boolean
       }) => void
       const first = new Promise<{
-        items: { sessionId: SessionId; snippet: string }[]
+        items: { sessionId: SessionId; seq: SessionSeq; snippet: string }[]
         hasMore: boolean
       }>((resolve) => { resolveFirst = resolve })
       const searchSessions = vi.fn((query: string, _signal: AbortSignal) => query === 'first'
         ? first
         : Promise.resolve({
-          items: [{ sessionId: sid('second-hit'), snippet: 'second excerpt' }],
+          items: [{ sessionId: sid('second-hit'), seq: SessionSeq(2), snippet: 'second excerpt' }],
           hasMore: false,
         }))
       mount({
@@ -1835,7 +1936,7 @@ describe('WorkspaceBrowser', () => {
 
       await act(async () => {
         resolveFirst({
-          items: [{ sessionId: sid('first-hit'), snippet: 'stale excerpt' }],
+          items: [{ sessionId: sid('first-hit'), seq: SessionSeq(1), snippet: 'stale excerpt' }],
           hasMore: false,
         })
         await Promise.resolve()
@@ -2657,6 +2758,26 @@ describe('Workspace tree grouping', () => {
     fireEvent.click(screen.getByText('Projects'))
     expect(screen.queryByText('root-6')).toBeNull()
     expect(screen.queryByText('child-6')).toBeNull()
+  })
+
+  it('counts only visible pending sessions in a folded subtree and clears resolved requests', () => {
+    const ids = ['first', 'second', 'archived']
+    const b = mount({
+      useSessions: hook(sessionState(ids.map(id => summary(id, 30)))),
+      useWorkspaces: hook(workspaceState([
+        { ...root, sessionIds: [sid('first')] },
+        { ...child, sessionIds: [sid('second'), sid('archived')] },
+      ], [sid('archived')])),
+      useSessionStatus: hook<SessionStatusSnapshot>(new Map(ids.map(id => [sid(id), {
+        running: false, completionUnread: false,
+        pendingInteraction: { key: 'question:1', kind: 'question', sessionId: sid(id) } as SessionPendingInteraction,
+      }]))),
+    })
+    expect(screen.getByText('待处理 1')).toBeTruthy()
+    fireEvent.click(screen.getByText('Projects'))
+    expect(screen.getByText('待处理 2')).toBeTruthy()
+    rerender(b, { useSessionStatus: hook(noPendingInteraction) })
+    expect(screen.queryByText(/待处理/)).toBeNull()
   })
 
   it('does not raise a nested watermark while a folded ancestor hides it', () => {

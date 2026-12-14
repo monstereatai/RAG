@@ -31,6 +31,7 @@ import type { RetrievalProfile } from '../../rag/retrieval/context-builder';
 import { sanitizeRetrievalProfileConfig } from '../../rag/planning/retrieval-profile-config';
 import type { LlmUsage } from '../../providers/llm/llm-provider.interface';
 import { resolveRoleContext } from './role-presets';
+import { mergeRetrievalScopes } from '../../rag/retrieval/scope-policy';
 
 export type ChatPluginComposition = {
   pluginKeys: string[];
@@ -203,7 +204,10 @@ export class ChatContextBuilder {
       history,
       requestHistoryTokenBudget,
     );
-    const effectiveRetrievalScope = executionPlan.scope ?? retrievalScope;
+    const effectiveRetrievalScope = mergeRetrievalScopes(
+      retrievalScope,
+      executionPlan.scope,
+    );
     this.metrics?.observeQueryPlanQueries?.(
       queryPlan.taskType,
       executionPlan.queries.length,

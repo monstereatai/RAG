@@ -2,7 +2,11 @@ import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { JwtPayload } from '../../common/interfaces/api-response.interface';
-import { RagContextDto, RagSearchDto } from './rag-gateway.dto';
+import {
+  RagContextDto,
+  RagProjectSearchDto,
+  RagSearchDto,
+} from './rag-gateway.dto';
 import { RagGatewayService } from './rag-gateway.service';
 import { ApiScopes } from '../../common/decorators/api-scopes.decorator';
 
@@ -15,6 +19,18 @@ export class RagGatewayController {
   @Post('search')
   search(@Body() body: RagSearchDto, @CurrentUser() user: JwtPayload) {
     return this.ragGatewayService.search(body, user.userId, user.tenantId);
+  }
+
+  @Post('search/projects')
+  searchProjects(
+    @Body() body: RagProjectSearchDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.ragGatewayService.searchProjects(
+      body,
+      user.userId,
+      user.tenantId,
+    );
   }
 
   @Post('context')

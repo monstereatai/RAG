@@ -15,7 +15,7 @@ export interface ChatNavigationInput extends Pick<ChatViewSlotProps, 'loadOlder'
 }
 
 interface TurnJump {
-  readonly turn: number
+  readonly turn: number | null
   readonly seq: SessionSeq
   phase: 'loading' | 'settled'
   landing: 'pending' | 'landed' | 'interrupted'
@@ -32,6 +32,7 @@ export class ChatNavigation {
     private readonly reading: ChatReading,
     private input: ChatNavigationInput,
     private readonly onBusyTurn: (turn: number | null) => void,
+    private readonly onMissingSearchTarget: (missing: boolean) => void,
   ) {}
 
   /**
@@ -67,6 +68,7 @@ export class ChatNavigation {
    * @param item - loaded anchor or unloaded turn to fetch before landing.
    */
   readonly navigateToTurn = (item: TurnRailItem): void => {
+    this.onMissingSearchTarget(false)
     if (item.anchor.kind === 'loaded') {
       this.cancel()
       const landing = this.viewport.scrollToTurn(item.turn)
@@ -87,6 +89,23 @@ export class ChatNavigation {
     }
     this.jump = jump
     this.onBusyTurn(jump.turn)
+    this.request(jump)
+  }
+
+  /** Load history through a content-search hit and align its exact event row. */
+  readonly navigateToSeq = (seq: SessionSeq): void => {
+    this.onMissingSearchTarget(false)
+    this.cancel()
+    this.viewport.beginPreserving()
+    this.reading.pauseFollowing()
+    const jump: TurnJump = {
+      turn: null,
+      seq,
+      phase: 'loading',
+      landing: 'pending',
+      repageHead: null,
+    }
+    this.jump = jump
     this.request(jump)
   }
 
@@ -144,6 +163,11 @@ export class ChatNavigation {
       this.request(jump)
       return
     }
+    if (jump.turn === null) {
+      this.cancel()
+      this.onMissingSearchTarget(true)
+      return
+    }
     const fallback = this.viewport.scrollToTurnAtOrAfter(jump.turn)
     this.cancel()
     if (fallback !== null) this.reading.acceptNavigation(fallback)
@@ -156,7 +180,9 @@ export class ChatNavigation {
       if (settle) { this.cancel(); return true }
       return false
     }
-    const landing = this.viewport.scrollToTurn(jump.turn)
+    const landing = jump.turn === null
+      ? this.viewport.scrollToSeq(jump.seq)
+      : this.viewport.scrollToTurn(jump.turn)
     if (landing === null) return false
     this.reading.acceptNavigation(landing)
     if (settle) this.cancel()
@@ -197,10 +223,11 @@ export class ChatNavigation {
  */
 export function useChatNavigation(
   viewport: ChatViewport, reading: ChatReading, input: ChatNavigationInput,
-): { navigation: ChatNavigation; busyTurn: number | null } {
+): { navigation: ChatNavigation; busyTurn: number | null; searchTargetMissing: boolean } {
   const [busyTurn, setBusyTurn] = useState<number | null>(null)
-  const [navigation] = useState(() => new ChatNavigation(viewport, reading, input, setBusyTurn))
+  const [searchTargetMissing, setSearchTargetMissing] = useState(false)
+  const [navigation] = useState(() => new ChatNavigation(viewport, reading, input, setBusyTurn, setSearchTargetMissing))
   useLayoutEffect(() => { navigation.setInput(input) }, [navigation, input])
   useLayoutEffect(() => () => { navigation.dispose() }, [navigation])
-  return { navigation, busyTurn }
+  return { navigation, busyTurn, searchTargetMissing }
 }

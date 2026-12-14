@@ -1,6 +1,8 @@
 import type { RetrieveOptions } from '../contracts/rag-types';
+import type { RetrievedChunk } from '../evidence/retrieval.types';
 import { createFallbackQueryPlan } from '../planning/query-plan';
 import type { AgenticRagStateType } from './agentic-rag.state';
+import type { SseEvent } from './sse-event';
 import {
   chunk,
   createService,
@@ -174,6 +176,105 @@ describe('AgenticRagService budget boundaries', () => {
     expect(result.humanApproval).toBe('pending');
     expect(result.executionState?.paused).toBe(true);
     expect(result.executionState?.lastNode).toBe('approvalPending');
+  });
+
+  it('rechecks project scope when resuming an interrupted answer', async () => {
+    const { service, ragService } = createService();
+    const matchesScope = serviceMock(ragService, 'matchesScope');
+    const getAllowedDocIds = jest
+      .fn()
+      .mockResolvedValue(new Set(['doc-project-result', 'doc-other-project']));
+    (
+      service as unknown as {
+        documentPermissions: { getAllowedDocIds: jest.Mock };
+      }
+    ).documentPermissions = { getAllowedDocIds };
+    const emittedEvents: SseEvent[] = [];
+    const onEvent = (event: SseEvent): void => {
+      emittedEvents.push(event);
+    };
+    const executionPlan = {
+      planVersion: 2 as const,
+      sourcePolicy: 'local_only' as const,
+      queries: [
+        { text: 'project question', kind: 'original' as const, weight: 1 },
+      ],
+      profile: {
+        intent: 'lookup' as const,
+        candidateDepth: 8,
+        finalTopK: 4,
+        neighborWindow: 0,
+        sameSectionLimit: 0,
+        contextCharacterBudget: 3_500,
+        maxChunksPerDocument: 2,
+      },
+      useGraph: false,
+      scope: { projectId: 'project-1' },
+      scopeRestricted: true,
+      reasonCode: 'internal_evidence_required' as const,
+    };
+    const requestContext = {
+      requestId: 'request-1',
+      userId: 'user-1',
+      tenantId: 'tenant-1',
+      threadId: 'thread-1',
+      query: 'project question',
+      mode: 'agentic' as const,
+      queryPlan: createFallbackQueryPlan('project question'),
+      executionPlan,
+      sourcePolicy: 'local_only' as const,
+      scope: { projectId: 'project-1' },
+      deadlineAt: Date.now() + 10_000,
+      budget: {
+        maxSteps: 1,
+        maxToolCalls: 1,
+        remainingSteps: 1,
+        remainingToolCalls: 1,
+      },
+    };
+
+    try {
+      await service.humanApprovalNode(
+        {
+          query: 'project question',
+          answer: 'answer',
+          retrievedChunks: [
+            { ...chunk('project-result', 0.9), projectId: 'project-1' },
+            { ...chunk('other-project', 0.8), projectId: 'project-2' },
+          ],
+        } as unknown as AgenticRagStateType,
+        {
+          configurable: {
+            enableInterrupt: true,
+            onEvent,
+            userId: 'user-1',
+            retrieveOptions: { requestContext },
+          },
+        },
+      );
+    } catch {
+      // The node emits the revalidated interrupt payload before LangGraph pauses.
+    }
+
+    expect(getAllowedDocIds).toHaveBeenCalledWith(
+      'user-1',
+      [],
+      [],
+      'tenant-1',
+      undefined,
+      'project-1',
+    );
+    expect(matchesScope).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'project-2' }),
+      { projectId: 'project-1' },
+    );
+    const interruptEvent = emittedEvents.find(
+      (event) => event.type === 'interrupt',
+    );
+    const references = (
+      interruptEvent?.data as { references?: RetrievedChunk[] } | undefined
+    )?.references;
+    expect(references?.map((item) => item.projectId)).toEqual(['project-1']);
   });
 
   it('recognizes a cancellation marker at the run boundary', async () => {

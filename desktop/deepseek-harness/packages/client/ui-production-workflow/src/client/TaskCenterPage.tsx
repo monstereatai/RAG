@@ -37,17 +37,24 @@ export interface TaskCenterPageProps {
   t: TranslateNS<typeof NS>
   workflows: unknown[]
   tasks: unknown[]
+  globalTasks?: unknown[]
+  globalTaskQuery?: string
+  globalTasksLoading?: boolean
   artifacts: unknown[]
   events: unknown[]
   loading: boolean
   error?: string | null
   selectedThreadId?: string | null
   selectedTaskId?: string | null
+  globalTasksHasMore?: boolean
+  loadingMoreTasks?: boolean
+  onLoadMoreTasks?: () => Awaitable
+  onSearchGlobalTasks?: (query: string) => Awaitable
   taskDetail?: unknown
   onStartWorkflow: (request: StartProductionWorkflowRequest) => Awaitable
   onGenerateArtifact: (threadId: string, target: ProductionArtifactTarget) => Awaitable
   onSelectWorkflow: (threadId: string) => void
-  onSelectTask?: (taskId: string) => void
+  onSelectTask?: (taskId: string, threadId?: string) => void
   onRefresh: () => Awaitable
   onLogout?: () => Awaitable
   onSubmitCodingTask: (request: CodingTaskRequest) => Awaitable
@@ -135,6 +142,12 @@ function formatDate(value: unknown): string {
       hour: '2-digit',
       minute: '2-digit',
     }).format(date)
+}
+
+function dateValue(value: unknown): number {
+  if (typeof value !== 'string' && !(value instanceof Date)) return 0
+  const timestamp = new Date(value).getTime()
+  return Number.isNaN(timestamp) ? 0 : timestamp
 }
 
 function shortId(value: string): string {
@@ -314,6 +327,12 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
   const [reviewComment, setReviewComment] = useState('')
   const [showReview, setShowReview] = useState(false)
   const [roleFilter, setRoleFilter] = useState<string | null>(null)
+  const [taskScope, setTaskScope] = useState<'workflow' | 'all'>('workflow')
+  const [taskSearchDraft, setTaskSearchDraft] = useState(props.globalTaskQuery ?? '')
+
+  useEffect(() => {
+    setTaskSearchDraft(props.globalTaskQuery ?? '')
+  }, [props.globalTaskQuery])
 
   useEffect(() => {
     if (!formOpen && !workflowFormOpen) return
@@ -331,9 +350,20 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
   const selectedWorkflow = workflows.find(item => item.threadId === props.selectedThreadId) ?? workflows[0]
   const selectedThreadId = selectedWorkflow?.threadId ?? ''
   const workflowReadyForCoding = selectedWorkflow?.status === 'completed'
+  const allTasks = useMemo(
+    () => props.tasks.map(item => getTask(item, t)).filter(task => task.id)
+      .sort((left, right) => dateValue(right.createdAt ?? right.updatedAt) - dateValue(left.createdAt ?? left.updatedAt)),
+    [props.tasks, t],
+  )
+  const globalTaskRows = useMemo(
+    () => (props.globalTasks ?? props.tasks).map(item => getTask(item, t)).filter(task => task.id)
+      .sort((left, right) => dateValue(right.createdAt ?? right.updatedAt) - dateValue(left.createdAt ?? left.updatedAt)),
+    [props.globalTasks, props.tasks, t],
+  )
   const workflowTasks = useMemo(
-    () => props.tasks.map(item => getTask(item, t)).filter(task => task.id && (!task.threadId || task.threadId === selectedThreadId)),
-    [props.tasks, selectedThreadId, t],
+    () => allTasks.filter(task => !task.threadId || task.threadId === selectedThreadId)
+      .sort((left, right) => dateValue(left.createdAt) - dateValue(right.createdAt)),
+    [allTasks, selectedThreadId],
   )
   const roleStages = useMemo(() => {
     const selected = selectedWorkflow?.selectedRoles ?? []
@@ -345,14 +375,16 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
   }, [selectedWorkflow])
   const rosterRoles = selectedWorkflow ? roleStages : ROLE_ORDER
   const activeRoleFilter = roleFilter && roleStages.includes(roleFilter) ? roleFilter : null
-  const visibleTasks = activeRoleFilter
-    ? workflowTasks.filter(task => task.role === activeRoleFilter)
-    : workflowTasks
-  const selectedTaskRow = workflowTasks.find(task => task.id === props.selectedTaskId)
+  const visibleTasks = taskScope === 'all'
+    ? globalTaskRows.slice(0, 500)
+    : activeRoleFilter
+      ? workflowTasks.filter(task => task.role === activeRoleFilter)
+      : workflowTasks
+  const selectedTaskRow = (taskScope === 'all' ? globalTaskRows : workflowTasks).find(task => task.id === props.selectedTaskId)
   const selectedTaskData = selectedTaskRow && props.taskDetail
     ? getTask({ ...selectedTaskRow, ...asRecord(props.taskDetail) }, t)
     : selectedTaskRow ?? (props.taskDetail ? getTask(props.taskDetail, t) : undefined)
-  const selectedTask = selectedTaskData && (!activeRoleFilter || selectedTaskData.role === activeRoleFilter)
+  const selectedTask = selectedTaskData && (taskScope === 'all' || !activeRoleFilter || selectedTaskData.role === activeRoleFilter)
     ? selectedTaskData
     : undefined
   const selectedTaskId = selectedTask?.id ?? ''
@@ -360,7 +392,7 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
     () => props.artifacts.map(item => getArtifact(item, t)).filter(artifact => artifact.id),
     [props.artifacts, t],
   )
-  const taskById = useMemo(() => new Map(workflowTasks.map(task => [task.id, task])), [workflowTasks])
+  const taskById = useMemo(() => new Map(allTasks.map(task => [task.id, task])), [allTasks])
   const taskEvents = useMemo(() => {
     const rows = props.events.map(asRecord)
     return rows.filter((event) => {
@@ -371,11 +403,12 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
     })
   }, [props.events, selectedThreadId, selectedTaskId])
 
-  async function runAction(name: string, action: () => Awaitable) {
+  async function runAction(name: string, action: () => Awaitable, onActionSuccess?: () => void) {
     setBusyAction(name)
     setActionError('')
     try {
       await action()
+      onActionSuccess?.()
       await props.onRefresh()
     } catch (error) {
       setActionError(error instanceof Error ? error.message : t('error.action'))
@@ -497,9 +530,10 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
       selectedTask.id,
       decision,
       reviewComment.trim() || undefined,
-    ))
-    setShowReview(false)
-    setReviewComment('')
+    ), () => {
+      setShowReview(false)
+      setReviewComment('')
+    })
   }
 
   const isCodingTask = selectedTask?.taskType === 'coding_task'
@@ -653,34 +687,86 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
           )}
 
           <div className={styles.taskListHeader}>
-            <div><span className={styles.sectionLabel}>{t('taskFlow.label')}</span><h3>{activeRoleFilter ? `${displayRole(activeRoleFilter, t)} · ${t('taskFlow.heading')}` : t('taskFlow.heading')} <span>{visibleTasks.length}</span></h3></div>
+            <div><span className={styles.sectionLabel}>{t('taskFlow.label')}</span><h3>{taskScope === 'all' ? t('taskFlow.allHeading') : activeRoleFilter ? `${displayRole(activeRoleFilter, t)} · ${t('taskFlow.heading')}` : t('taskFlow.heading')} <span>{visibleTasks.length}</span></h3></div>
             <div className={styles.taskListActions}>
-              {activeRoleFilter && <button type="button" className={styles.textButton} onClick={() => setRoleFilter(null)}>{t('roles.showAll')}</button>}
+              <div className={styles.taskScopeSwitch} role="group" aria-label={t('taskFlow.scope.label')}>
+                <button type="button" className={taskScope === 'workflow' ? styles.taskScopeActive : styles.taskScopeButton}
+                  aria-pressed={taskScope === 'workflow'} onClick={() => { setTaskScope('workflow') }}>{t('taskFlow.scope.workflow')}</button>
+                <button type="button" className={taskScope === 'all' ? styles.taskScopeActive : styles.taskScopeButton}
+                  aria-pressed={taskScope === 'all'} onClick={() => { setRoleFilter(null); setTaskScope('all') }}>{t('taskFlow.scope.all')}</button>
+              </div>
+              {taskScope === 'workflow' && activeRoleFilter && <button type="button" className={styles.textButton} onClick={() => setRoleFilter(null)}>{t('roles.showAll')}</button>}
               <button type="button" className={styles.textButton} onClick={() => openSubmit()} disabled={!selectedThreadId}><Icon name="plus" /> {t('action.new')}</button>
             </div>
           </div>
+          {taskScope === 'all' && <p className={styles.taskScopeNote}>{t('taskFlow.scope.recent')}</p>}
+          {taskScope === 'all' && props.onSearchGlobalTasks && (
+            <form
+              className={styles.taskSearch}
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void props.onSearchGlobalTasks?.(taskSearchDraft.trim())
+              }}
+            >
+              <input
+                className={styles.taskSearchInput}
+                type="search"
+                aria-label={t('taskFlow.search.label')}
+                placeholder={t('taskFlow.search.placeholder')}
+                maxLength={120}
+                value={taskSearchDraft}
+                onChange={event => {
+                  setTaskSearchDraft(event.currentTarget.value)
+                }}
+              />
+              <button
+                className={styles.taskSearchButton}
+                type="submit"
+                disabled={props.globalTasksLoading === true
+                  && taskSearchDraft.trim() === (props.globalTaskQuery ?? '')}
+              >
+                {props.globalTasksLoading ? t('taskFlow.search.loading') : t('taskFlow.search.submit')}
+              </button>
+            </form>
+          )}
 
-          {props.loading && visibleTasks.length === 0 ? (
-            <div className={styles.loadingState}>{t('taskFlow.syncing')}</div>
+          {(props.loading || taskScope === 'all' && props.globalTasksLoading === true) && visibleTasks.length === 0 ? (
+            <div className={styles.loadingState}>{taskScope === 'all' ? t('taskFlow.search.loading') : t('taskFlow.syncing')}</div>
           ) : visibleTasks.length === 0 ? (
-            <div className={styles.emptyTask}><span className={styles.emptyOrb}><Icon name="check" /></span><strong>{selectedWorkflow ? activeRoleFilter ? t('taskFlow.empty.role') : t('taskFlow.empty.title') : t('taskFlow.empty.choose')}</strong><span>{selectedWorkflow ? activeRoleFilter ? t('taskFlow.empty.roleDescription') : t('taskFlow.empty.description') : t('taskFlow.empty.description')}</span>{selectedWorkflow && !activeRoleFilter && <button type="button" className={styles.primaryButton} onClick={() => openSubmit()}><Icon name="plus" /> {t('action.create.first')}</button>}</div>
+            <div className={styles.emptyTask}>
+              <span className={styles.emptyOrb}><Icon name="check" /></span>
+              <strong>{taskScope === 'all' && props.globalTaskQuery
+                ? t('taskFlow.search.empty')
+                : selectedWorkflow
+                  ? activeRoleFilter ? t('taskFlow.empty.role') : t('taskFlow.empty.title')
+                  : t('taskFlow.empty.choose')}</strong>
+              <span>{taskScope === 'all' && props.globalTaskQuery
+                ? t('taskFlow.search.emptyDescription')
+                : selectedWorkflow
+                  ? activeRoleFilter ? t('taskFlow.empty.roleDescription') : t('taskFlow.empty.description')
+                  : t('taskFlow.empty.description')}</span>
+              {taskScope === 'workflow' && selectedWorkflow && !activeRoleFilter && <button type="button" className={styles.primaryButton} onClick={() => openSubmit()}><Icon name="plus" /> {t('action.create.first')}</button>}
+            </div>
           ) : (
             <div className={styles.taskTimeline}>
               {visibleTasks.map((task, index) => {
                 const parent = task.parentTaskId ? taskById.get(task.parentTaskId) : undefined
                 const isSelected = task.id === selectedTaskId
+                const taskWorkflow = workflows.find(workflow => workflow.threadId === task.threadId)
                 return (
                   <div className={styles.timelineRow} key={task.id}>
                     <div className={styles.timelineRail}>
                       <span className={clsx(styles.timelineNode, statusTone(task.status))} />
-                      {index < workflowTasks.length - 1 && <span className={styles.timelineStem} />}
+                      {index < visibleTasks.length - 1 && <span className={styles.timelineStem} />}
                     </div>
-                    <button type="button" className={clsx(styles.taskCard, isSelected && styles.taskSelected)} onClick={() => props.onSelectTask?.(task.id)}>
+                    <button type="button" className={clsx(styles.taskCard, isSelected && styles.taskSelected)} onClick={() => props.onSelectTask?.(task.id, task.threadId)}>
                       <div className={styles.taskTopline}>
                         <span className={styles.taskRole}>{displayRole(task.role, t)}</span>
                         <span className={styles.taskType}>{displayTaskType(task.taskType, t, task.codingKind)}</span>
                         <span className={clsx(styles.statusPill, statusTone(task.status))}>{labelForStatus(task.status, t)}</span>
                       </div>
+                      {taskScope === 'all' && taskWorkflow && <span className={styles.parentLink}>{taskWorkflow.projectId}</span>}
                       <strong className={styles.taskTitle}>{task.title}</strong>
                       {parent && <span className={styles.parentLink}>↳ {t('task.parentLink', { title: parent.title })}</span>}
                       <div className={styles.taskBottom}>
@@ -692,6 +778,16 @@ export function TaskCenterPage(props: TaskCenterPageProps) {
                 )
               })}
             </div>
+          )}
+          {taskScope === 'all' && props.globalTasksHasMore && props.onLoadMoreTasks && (
+            <button
+              type="button"
+              className={styles.textButton}
+              disabled={props.loadingMoreTasks === true || props.globalTasksLoading === true || props.loading}
+              onClick={() => { void props.onLoadMoreTasks?.() }}
+            >
+              {props.loadingMoreTasks ? t('taskFlow.loadingMore') : t('taskFlow.loadMore')}
+            </button>
           )}
         </section>
 

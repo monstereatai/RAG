@@ -28,8 +28,28 @@ const WORKSPACE_PREVIEW_ABORT_TIMEOUT_MS = 80_000;
 export class AgentOpsController {
   constructor(private readonly ragClient: RagClientService) {}
 
+  @Post('enterprise-agents')
+  @RequirePermission('admin:qa-ops:write')
+  createEnterpriseAgent(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('agent definition payload must be an object');
+    }
+    return this.ragClient.createEnterpriseAgent(
+      {
+        ...(body as Record<string, unknown>),
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
+      tenantId,
+    );
+  }
+
   @Get('enterprise-agents')
-  @ApiOperation({ summary: '数字员工列表（进程内注册表）' })
+  @ApiOperation({ summary: '数字员工列表（持久化注册表）' })
   @RequirePermission('admin:qa-ops:read')
   listEnterpriseAgents(
     @Query('tenantId') tenantId?: string,
@@ -48,16 +68,135 @@ export class AgentOpsController {
     return this.ragClient.getEnterpriseAgent(agentId, tenantId);
   }
 
+  @Get('enterprise-agents/:agentId/versions')
+  @RequirePermission('admin:qa-ops:read')
+  listEnterpriseAgentVersions(
+    @Param('agentId') agentId: string,
+    @Query('limit') limit?: string,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    const parsedLimit = limit === undefined ? 50 : Number(limit);
+    if (
+      !Number.isInteger(parsedLimit) ||
+      parsedLimit < 1 ||
+      parsedLimit > 100
+    ) {
+      throw new BadRequestException('limit must be an integer between 1 and 100');
+    }
+    return this.ragClient.listEnterpriseAgentVersions(agentId, {
+      tenantId,
+      limit: parsedLimit,
+    });
+  }
+
+  @Get('enterprise-agents/:agentId/project-bindings')
+  @RequirePermission('admin:qa-ops:read')
+  listEnterpriseAgentProjectBindings(
+    @Param('agentId') agentId: string,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.ragClient.listEnterpriseAgentProjectBindings(
+      agentId,
+      tenantId,
+    );
+  }
+
+  @Get('enterprise-agents/:agentId/access')
+  @RequirePermission('admin:qa-ops:read')
+  listEnterpriseAgentAccess(
+    @Param('agentId') agentId: string,
+    @Query('tenantId') tenantId?: string,
+    @Query('q') q?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    if (q !== undefined && (typeof q !== 'string' || q.trim().length > 120)) {
+      throw new BadRequestException('q must be 120 characters or fewer');
+    }
+    if (
+      cursor !== undefined &&
+      (typeof cursor !== 'string' || cursor.trim().length > 64)
+    ) {
+      throw new BadRequestException('cursor must be 64 characters or fewer');
+    }
+    const parsedLimit = limit === undefined ? 20 : Number(limit);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100) {
+      throw new BadRequestException('limit must be an integer between 1 and 100');
+    }
+    return this.ragClient.listEnterpriseAgentAccess(agentId, {
+      tenantId,
+      q: q?.trim() || undefined,
+      cursor: cursor?.trim() || undefined,
+      limit: parsedLimit,
+    });
+  }
+
+  @Patch('enterprise-agents/:agentId/access/:userId')
+  @RequirePermission('admin:qa-ops:write')
+  setEnterpriseAgentUserAccess(
+    @Param('agentId') agentId: string,
+    @Param('userId') userId: string,
+    @Body() body: { granted?: unknown },
+    @Req() req: Request,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    if (typeof body?.granted !== 'boolean') {
+      throw new BadRequestException('granted must be a boolean');
+    }
+    return this.ragClient.setEnterpriseAgentUserAccess(
+      agentId,
+      userId,
+      {
+        granted: body.granted,
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
+      tenantId,
+    );
+  }
+
+  @Patch('enterprise-agents/:agentId/project-bindings/:projectId')
+  @RequirePermission('admin:qa-ops:write')
+  setEnterpriseAgentProjectBinding(
+    @Param('agentId') agentId: string,
+    @Param('projectId') projectId: string,
+    @Body() body: { enabled?: unknown },
+    @Req() req: Request,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    if (typeof body?.enabled !== 'boolean') {
+      throw new BadRequestException('enabled must be a boolean');
+    }
+    return this.ragClient.setEnterpriseAgentProjectBinding(
+      agentId,
+      projectId,
+      {
+        enabled: body.enabled,
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
+      tenantId,
+    );
+  }
+
   @Patch('enterprise-agents/:agentId/enabled')
   @RequirePermission('admin:qa-ops:write')
   setEnterpriseAgentEnabled(
     @Param('agentId') agentId: string,
     @Body() body: { enabled?: boolean },
+    @Req() req: Request,
     @Query('tenantId') tenantId?: string,
   ) {
+    if (typeof body?.enabled !== 'boolean') {
+      throw new BadRequestException('enabled must be a boolean');
+    }
     return this.ragClient.setEnterpriseAgentEnabled(
       agentId,
-      { enabled: body?.enabled === true },
+      {
+        enabled: body.enabled,
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
       tenantId,
     );
   }
@@ -67,9 +206,47 @@ export class AgentOpsController {
   publishEnterpriseAgent(
     @Param('agentId') agentId: string,
     @Body() body: unknown,
+    @Req() req: Request,
     @Query('tenantId') tenantId?: string,
   ) {
-    return this.ragClient.publishEnterpriseAgent(agentId, body, tenantId);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('agent publish payload must be an object');
+    }
+    return this.ragClient.publishEnterpriseAgent(
+      agentId,
+      {
+        ...(body as Record<string, unknown>),
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
+      tenantId,
+    );
+  }
+
+  @Post('enterprise-agents/:agentId/rollback')
+  @RequirePermission('admin:qa-ops:write')
+  rollbackEnterpriseAgentVersion(
+    @Param('agentId') agentId: string,
+    @Body() body: { version?: unknown },
+    @Req() req: Request,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    if (
+      typeof body?.version !== 'number' ||
+      !Number.isInteger(body.version) ||
+      body.version < 1
+    ) {
+      throw new BadRequestException('version must be a positive integer');
+    }
+    return this.ragClient.rollbackEnterpriseAgentVersion(
+      agentId,
+      {
+        version: body.version,
+        actorUserId: this.userId(req),
+        requestId: this.requestId(req),
+      },
+      tenantId,
+    );
   }
 
   @Get('schedules')
@@ -128,11 +305,15 @@ export class AgentOpsController {
 
   @Post('schedules/:id/copy')
   @RequirePermission('admin:qa-ops:write')
-  copySchedule(@Param('id') id: string) { return this.ragClient.copyScheduledAnalysisJob(id); }
+  copySchedule(@Param('id') id: string) {
+    return this.ragClient.copyScheduledAnalysisJob(id);
+  }
 
   @Get('schedules/:id/versions')
   @RequirePermission('admin:qa-ops:read')
-  scheduleVersions(@Param('id') id: string) { return this.ragClient.listScheduledAnalysisVersions(id); }
+  scheduleVersions(@Param('id') id: string) {
+    return this.ragClient.listScheduledAnalysisVersions(id);
+  }
 
   @Post('workflows')
   @ApiOperation({ summary: '启动产研运工作流' })
@@ -149,14 +330,26 @@ export class AgentOpsController {
 
   @Get('component-rules')
   @RequirePermission('admin:qa-ops:read')
-  listComponentRules(@Query('q') query?: string, @Query('limit') limit?: string) {
-    return this.ragClient.listProductionComponentRules(query ?? '', Number(limit) || 18);
+  listComponentRules(
+    @Query('q') query?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.ragClient.listProductionComponentRules(
+      query ?? '',
+      Number(limit) || 18,
+    );
   }
 
   @Get('activity-templates')
   @RequirePermission('admin:qa-ops:read')
-  listActivityTemplates(@Query('q') query?: string, @Query('limit') limit?: string) {
-    return this.ragClient.listProductionActivityTemplates(query ?? '', Number(limit) || 4);
+  listActivityTemplates(
+    @Query('q') query?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.ragClient.listProductionActivityTemplates(
+      query ?? '',
+      Number(limit) || 4,
+    );
   }
 
   @Get('activity-graph')
@@ -177,12 +370,12 @@ export class AgentOpsController {
   resumeWorkflow(
     @Param('threadId') threadId: string,
     @Body() body: unknown,
-    @Req() req: Request
+    @Req() req: Request,
   ) {
     return this.ragClient.resumeProductionWorkflow(
       threadId,
       this.userId(req),
-      body
+      body,
     );
   }
 
@@ -192,9 +385,13 @@ export class AgentOpsController {
   reviseWorkflow(
     @Param('threadId') threadId: string,
     @Body() body: unknown,
-    @Req() req: Request
+    @Req() req: Request,
   ) {
-    return this.ragClient.reviseProductionWorkflow(threadId, this.userId(req), body);
+    return this.ragClient.reviseProductionWorkflow(
+      threadId,
+      this.userId(req),
+      body,
+    );
   }
 
   @Post('workflows/:threadId/cancel')
@@ -203,37 +400,61 @@ export class AgentOpsController {
   cancelWorkflow(
     @Param('threadId') threadId: string,
     @Body() body: { reason?: string },
-    @Req() req: Request
+    @Req() req: Request,
   ) {
     return this.ragClient.cancelProductionWorkflow(
       threadId,
       this.userId(req),
-      body
+      body,
     );
   }
 
   @Get('workflows/:threadId/coding-context')
   @RequirePermission('admin:qa-ops:read')
-  getWorkflowCodingContext(@Param('threadId') threadId: string, @Req() req: Request) {
-    return this.ragClient.getProductionWorkflowCodingContext(threadId, this.userId(req));
+  getWorkflowCodingContext(
+    @Param('threadId') threadId: string,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.getProductionWorkflowCodingContext(
+      threadId,
+      this.userId(req),
+    );
   }
 
   @Get('workflows/:threadId/playway-preview')
   @RequirePermission('admin:qa-ops:read')
-  getWorkflowPlaywayPreview(@Param('threadId') threadId: string, @Req() req: Request) {
-    return this.ragClient.getProductionPlaywayPreview(threadId, this.userId(req));
+  getWorkflowPlaywayPreview(
+    @Param('threadId') threadId: string,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.getProductionPlaywayPreview(
+      threadId,
+      this.userId(req),
+    );
   }
 
   @Post('workflows/:threadId/generate-project')
   @RequirePermission('admin:qa-ops:write')
-  generateWorkflowProject(@Param('threadId') threadId: string, @Req() req: Request) {
-    return this.ragClient.generateProductionWorkflowProject(threadId, this.userId(req));
+  generateWorkflowProject(
+    @Param('threadId') threadId: string,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.generateProductionWorkflowProject(
+      threadId,
+      this.userId(req),
+    );
   }
 
   @Get('workflows/:threadId/artifacts')
   @RequirePermission('admin:qa-ops:read')
-  listWorkflowArtifacts(@Param('threadId') threadId: string, @Req() req: Request) {
-    return this.ragClient.getProductionWorkflowArtifacts(threadId, this.userId(req));
+  listWorkflowArtifacts(
+    @Param('threadId') threadId: string,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.getProductionWorkflowArtifacts(
+      threadId,
+      this.userId(req),
+    );
   }
 
   @Post('workflows/:threadId/artifacts/generate')
@@ -636,7 +857,8 @@ export class AgentOpsController {
     @Body() body: { port: number },
     @Req() req: Request,
   ) {
-    const result = await this.ragClient.createProductionWorkflowWorkspacePreviewTicket(
+    const result =
+      await this.ragClient.createProductionWorkflowWorkspacePreviewTicket(
       threadId,
       this.userId(req),
       this.tenantId(req),
@@ -646,7 +868,11 @@ export class AgentOpsController {
       result.data && typeof result.data === 'object'
         ? (result.data as { ticket?: unknown }).ticket
         : undefined;
-    if (!result.available || typeof ticket !== 'string' || !/^[A-Za-z0-9_-]{32,256}$/.test(ticket)) {
+    if (
+      !result.available ||
+      typeof ticket !== 'string' ||
+      !/^[A-Za-z0-9_-]{32,256}$/.test(ticket)
+    ) {
       throw new HttpException(
         result.error || 'RAG returned an invalid preview ticket',
         result.status && result.status >= 400 ? result.status : 502,
@@ -666,13 +892,7 @@ export class AgentOpsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    return this.pipeWorkflowWorkspacePreview(
-      threadId,
-      ticket,
-      '',
-      req,
-      res,
-    );
+    return this.pipeWorkflowWorkspacePreview(threadId, ticket, '', req, res);
   }
 
   @Head('workflows/:threadId/workspace/preview/:ticket')
@@ -683,13 +903,7 @@ export class AgentOpsController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
-    return this.pipeWorkflowWorkspacePreview(
-      threadId,
-      ticket,
-      '',
-      req,
-      res,
-    );
+    return this.pipeWorkflowWorkspacePreview(threadId, ticket, '', req, res);
   }
 
   @Get('workflows/:threadId/workspace/preview/:ticket/*')
@@ -747,7 +961,9 @@ export class AgentOpsController {
     @Req() req: Request,
   ) {
     if (body?.confirmDiscard !== true) {
-      throw new BadRequestException('confirmDiscard must be true to discard workspace changes');
+      throw new BadRequestException(
+        'confirmDiscard must be true to discard workspace changes',
+      );
     }
     return this.ragClient.deleteProductionWorkflowWorkspace(
       threadId,
@@ -759,8 +975,15 @@ export class AgentOpsController {
 
   @Post('workflows/:threadId/generate-project-zip')
   @RequirePermission('admin:qa-ops:write')
-  async generateWorkflowProjectZip(@Param('threadId') threadId: string, @Req() req: Request, @Res() res: Response) {
-    const response = await this.ragClient.generateProductionWorkflowProjectZip(threadId, this.userId(req));
+  async generateWorkflowProjectZip(
+    @Param('threadId') threadId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const response = await this.ragClient.generateProductionWorkflowProjectZip(
+      threadId,
+      this.userId(req),
+    );
     res.status(response.status ?? 500);
     response.headers.forEach((value, key) => res.setHeader(key, value));
     const buffer = Buffer.from(await response.arrayBuffer());
@@ -790,7 +1013,7 @@ export class AgentOpsController {
   reviewBadCase(
     @Param('id') id: string,
     @Body() body: Record<string, unknown>,
-    @Req() req: Request
+    @Req() req: Request,
   ) {
     return this.ragClient.reviewAgentBadCase(id, {
       ...body,
@@ -824,23 +1047,33 @@ export class AgentOpsController {
 
   @Get('run-center')
   @RequirePermission('admin:qa-ops:read')
-  runCenter(@Query('limit') limit?: string) { return this.ragClient.getAgentRunCenter(Number(limit ?? 50)); }
+  runCenter(@Query('limit') limit?: string) {
+    return this.ragClient.getAgentRunCenter(Number(limit ?? 50));
+  }
 
   @Get('run-center/:id')
   @RequirePermission('admin:qa-ops:read')
-  runCenterDetail(@Param('id') id: string) { return this.ragClient.getAgentRunDetail(id); }
+  runCenterDetail(@Param('id') id: string) {
+    return this.ragClient.getAgentRunDetail(id);
+  }
 
   @Get('run-center/:id/artifacts')
   @RequirePermission('admin:qa-ops:read')
-  runCenterDetailArtifacts(@Param('id') id: string) { return this.ragClient.getAgentRunDetailArtifacts(id); }
+  runCenterDetailArtifacts(@Param('id') id: string) {
+    return this.ragClient.getAgentRunDetailArtifacts(id);
+  }
 
   @Get('runtime/capabilities')
   @RequirePermission('admin:qa-ops:read')
-  runtimeCapabilities() { return this.ragClient.getAgentRuntimeCapabilities(); }
+  runtimeCapabilities() {
+    return this.ragClient.getAgentRuntimeCapabilities();
+  }
 
   @Post('runtime/plans')
   @RequirePermission('admin:qa-ops:write')
-  createRuntimePlan(@Body() body: unknown) { return this.ragClient.createAgentRuntimePlan(body); }
+  createRuntimePlan(@Body() body: unknown) {
+    return this.ragClient.createAgentRuntimePlan(body);
+  }
 
   @Get('v2/capabilities')
   @ApiOperation({ summary: 'Agent Runtime V2 能力与预算' })
@@ -919,125 +1152,220 @@ export class AgentOpsController {
 
   @Post('run-center/:id/retry')
   @RequirePermission('admin:qa-ops:write')
-  retryRunRecord(@Param('id') id: string) { return this.ragClient.retryAgentRunRecord(id); }
+  retryRunRecord(@Param('id') id: string) {
+    return this.ragClient.retryAgentRunRecord(id);
+  }
 
   @Get('governance/workflows')
   @RequirePermission('admin:qa-ops:read')
-  governanceWorkflows(@Query('workspaceId') workspaceId?: string) { return this.ragClient.listGovernanceWorkflows(workspaceId); }
+  governanceWorkflows(@Query('workspaceId') workspaceId?: string) {
+    return this.ragClient.listGovernanceWorkflows(workspaceId);
+  }
 
   @Post('governance/workflows')
   @RequirePermission('admin:qa-ops:write')
-  createGovernanceWorkflow(@Body() body: unknown) { return this.ragClient.createGovernanceWorkflow(body); }
+  createGovernanceWorkflow(@Body() body: unknown) {
+    return this.ragClient.createGovernanceWorkflow(body);
+  }
 
   @Post('governance/workflows/:id/publish')
   @RequirePermission('admin:qa-ops:write')
-  publishGovernanceWorkflow(@Param('id') id: string, @Body('version') version: number) { return this.ragClient.publishGovernanceWorkflow(id, Number(version)); }
+  publishGovernanceWorkflow(
+    @Param('id') id: string,
+    @Body('version') version: number,
+  ) {
+    return this.ragClient.publishGovernanceWorkflow(id, Number(version));
+  }
 
   @Post('governance/workflows/:id/clone')
   @RequirePermission('admin:qa-ops:write')
-  cloneGovernanceWorkflow(@Param('id') id: string, @Body() body: { key: string; name?: string }) { return this.ragClient.cloneGovernanceWorkflow(id, body); }
+  cloneGovernanceWorkflow(
+    @Param('id') id: string,
+    @Body() body: { key: string; name?: string },
+  ) {
+    return this.ragClient.cloneGovernanceWorkflow(id, body);
+  }
 
   @Get('collaboration/sops')
   @RequirePermission('admin:qa-ops:read')
-  collaborationSops() { return this.ragClient.listCollaborationSops(); }
+  collaborationSops() {
+    return this.ragClient.listCollaborationSops();
+  }
 
   @Get('collaboration/messages')
   @RequirePermission('admin:qa-ops:read')
-  collaborationMessages(@Query('threadId') threadId?: string) { return this.ragClient.listCollaborationMessages(threadId); }
+  collaborationMessages(@Query('threadId') threadId?: string) {
+    return this.ragClient.listCollaborationMessages(threadId);
+  }
 
   @Get('collaboration/dependencies')
   @RequirePermission('admin:qa-ops:read')
-  artifactDependencies(@Query('threadId') threadId?: string) { return this.ragClient.listArtifactDependencies(threadId); }
+  artifactDependencies(@Query('threadId') threadId?: string) {
+    return this.ragClient.listArtifactDependencies(threadId);
+  }
 
   @Get('collaboration/decisions')
   @RequirePermission('admin:qa-ops:read')
-  decisionRecords(@Query('threadId') threadId?: string) { return this.ragClient.listDecisionRecords(threadId); }
+  decisionRecords(@Query('threadId') threadId?: string) {
+    return this.ragClient.listDecisionRecords(threadId);
+  }
 
   @Get('collaboration/conflicts/:threadId')
   @RequirePermission('admin:qa-ops:read')
-  collaborationConflicts(@Param('threadId') threadId: string) { return this.ragClient.detectCollaborationConflicts(threadId); }
+  collaborationConflicts(@Param('threadId') threadId: string) {
+    return this.ragClient.detectCollaborationConflicts(threadId);
+  }
 
   @Post('collaboration/decisions')
   @RequirePermission('admin:qa-ops:write')
-  createDecisionRecord(@Body() body: unknown) { return this.ragClient.createDecisionRecord(body); }
+  createDecisionRecord(@Body() body: unknown) {
+    return this.ragClient.createDecisionRecord(body);
+  }
 
   @Get('collaboration/replay/:threadId')
   @RequirePermission('admin:qa-ops:read')
-  collaborationReplay(@Param('threadId') threadId: string) { return this.ragClient.getCollaborationReplay(threadId); }
+  collaborationReplay(@Param('threadId') threadId: string) {
+    return this.ragClient.getCollaborationReplay(threadId);
+  }
 
   @Get('tasks')
   @RequirePermission('admin:qa-ops:read')
-  agentTasks(@Query('threadId') threadId: string | undefined, @Req() req: Request) {
-    return this.ragClient.listAgentTasks(threadId, this.userId(req));
+  agentTasks(
+    @Query('threadId') threadId: string | undefined,
+    @Query('cursor') cursor: string | undefined,
+    @Query('limit') limit: string | undefined,
+    @Query('q') query: string | undefined,
+    @Req() req: Request,
+  ) {
+    if (query !== undefined && typeof query !== 'string') {
+      throw new BadRequestException('Invalid task search query');
+    }
+    const normalizedQuery = query?.trim();
+    if (normalizedQuery && normalizedQuery.length > 120) {
+      throw new BadRequestException('Task search query must be at most 120 characters');
+    }
+    return this.ragClient.listAgentTasks(
+      threadId,
+      this.userId(req),
+      cursor,
+      limit,
+      normalizedQuery || undefined,
+    );
   }
 
   @Post('tasks/:id/retry')
   @RequirePermission('admin:qa-ops:write')
-  retryAgentTask(@Param('id') id: string, @Req() req: Request) { return this.ragClient.retryAgentTask(id, this.userId(req)); }
+  retryAgentTask(@Param('id') id: string, @Req() req: Request) {
+    return this.ragClient.retryAgentTask(id, this.userId(req));
+  }
 
   @Post('tasks/delegate')
   @RequirePermission('admin:qa-ops:write')
-  delegateAgentTask(@Body() body: Record<string, unknown>, @Req() req: Request) {
-    return this.ragClient.delegateAgentTask({ ...body, ownerUserId: this.userId(req) });
+  delegateAgentTask(
+    @Body() body: Record<string, unknown>,
+    @Req() req: Request,
+  ) {
+    return this.ragClient.delegateAgentTask({
+      ...body,
+      ownerUserId: this.userId(req),
+    });
   }
 
   @Get('runtime-events')
   @RequirePermission('admin:qa-ops:read')
-  runtimeEvents(@Query('threadId') threadId?: string, @Query('runId') runId?: string) { return this.ragClient.listRuntimeEvents(threadId, runId); }
+  runtimeEvents(
+    @Query('threadId') threadId?: string,
+    @Query('runId') runId?: string,
+  ) {
+    return this.ragClient.listRuntimeEvents(threadId, runId);
+  }
 
   @Get('runtime-events/metrics')
   @RequirePermission('admin:qa-ops:read')
-  runtimeEventMetrics(@Query('threadId') threadId?: string, @Query('runId') runId?: string) { return this.ragClient.getRuntimeEventMetrics(threadId, runId); }
+  runtimeEventMetrics(
+    @Query('threadId') threadId?: string,
+    @Query('runId') runId?: string,
+  ) {
+    return this.ragClient.getRuntimeEventMetrics(threadId, runId);
+  }
 
   @Get('runs/summary')
   @RequirePermission('admin:qa-ops:read')
-  agentRunSummary(@Query('limit') limit?: string) { return this.ragClient.getAgentRunSummary(Number(limit) || 500); }
+  agentRunSummary(@Query('limit') limit?: string) {
+    return this.ragClient.getAgentRunSummary(Number(limit) || 500);
+  }
 
   @Get('rag-quality')
   @ApiOperation({ summary: 'RAG 质量趋势与发布门禁' })
   @RequirePermission('admin:qa-ops:read')
-  ragQuality(@Query('limit') limit?: string) { return this.ragClient.getRagQualitySummary(Number(limit) || 500); }
+  ragQuality(@Query('limit') limit?: string) {
+    return this.ragClient.getRagQualitySummary(Number(limit) || 500);
+  }
 
   @Get('intent-routing')
   @ApiOperation({ summary: 'RAG 意图路由质量与最近决策' })
   @RequirePermission('admin:qa-ops:read')
-  intentRouting(@Query('limit') limit?: string) { return this.ragClient.getIntentRoutingSummary(Number(limit) || 200); }
+  intentRouting(@Query('limit') limit?: string) {
+    return this.ragClient.getIntentRoutingSummary(Number(limit) || 200);
+  }
 
   @Get('governance/plugins')
   @RequirePermission('admin:qa-ops:read')
-  governancePlugins() { return this.ragClient.listPlatformPlugins(); }
+  governancePlugins() {
+    return this.ragClient.listPlatformPlugins();
+  }
 
   @Post('governance/plugins')
   @RequirePermission('admin:qa-ops:write')
-  registerGovernancePlugin(@Body() body: unknown) { return this.ragClient.registerPlatformPlugin(body); }
+  registerGovernancePlugin(@Body() body: unknown) {
+    return this.ragClient.registerPlatformPlugin(body);
+  }
 
   @Post('governance/plugins/:key/:version/status')
   @RequirePermission('admin:qa-ops:write')
-  setGovernancePluginStatus(@Param('key') key: string, @Param('version') version: string, @Body('status') status: string) { return this.ragClient.setPlatformPluginStatus(key, version, status); }
+  setGovernancePluginStatus(
+    @Param('key') key: string,
+    @Param('version') version: string,
+    @Body('status') status: string,
+  ) {
+    return this.ragClient.setPlatformPluginStatus(key, version, status);
+  }
 
   @Post('governance/plugin-compositions/resolve')
   @RequirePermission('admin:qa-ops:read')
-  resolveGovernancePluginComposition(@Body() body: unknown) { return this.ragClient.resolvePluginComposition(body); }
+  resolveGovernancePluginComposition(@Body() body: unknown) {
+    return this.ragClient.resolvePluginComposition(body);
+  }
 
   @Get('governance/models')
   @RequirePermission('admin:qa-ops:read')
-  governanceModels() { return this.ragClient.listPlatformModels(); }
+  governanceModels() {
+    return this.ragClient.listPlatformModels();
+  }
 
   @Get('governance/evaluation-cases')
   @RequirePermission('admin:qa-ops:read')
-  governanceEvaluationCases(@Query('workspaceId') workspaceId?: string) { return this.ragClient.listEvaluationCases(workspaceId); }
+  governanceEvaluationCases(@Query('workspaceId') workspaceId?: string) {
+    return this.ragClient.listEvaluationCases(workspaceId);
+  }
 
   @Post('governance/evaluation-cases')
   @RequirePermission('admin:qa-ops:write')
-  createGovernanceEvaluationCase(@Body() body: unknown) { return this.ragClient.createEvaluationCase(body); }
+  createGovernanceEvaluationCase(@Body() body: unknown) {
+    return this.ragClient.createEvaluationCase(body);
+  }
 
   @Get('governance/knowledge-base-profiles')
   @RequirePermission('admin:qa-ops:read')
-  knowledgeBaseProfiles(@Query('workspaceId') workspaceId?: string) { return this.ragClient.listKnowledgeBaseProfiles(workspaceId); }
+  knowledgeBaseProfiles(@Query('workspaceId') workspaceId?: string) {
+    return this.ragClient.listKnowledgeBaseProfiles(workspaceId);
+  }
 
   @Post('governance/knowledge-base-profiles')
   @RequirePermission('admin:qa-ops:write')
-  registerKnowledgeBaseProfile(@Body() body: unknown) { return this.ragClient.registerKnowledgeBaseProfile(body); }
+  registerKnowledgeBaseProfile(@Body() body: unknown) {
+    return this.ragClient.registerKnowledgeBaseProfile(body);
+  }
 
   @Get('governance/retrieval-debug')
   @RequirePermission('admin:qa-ops:read')
@@ -1088,10 +1416,14 @@ export class AgentOpsController {
     return String(userId).trim();
   }
 
+  private requestId(req: Request): string | undefined {
+    const value = req.get('x-request-id')?.trim();
+    return value && value.length <= 128 ? value : undefined;
+  }
+
   private tenantId(req: Request): string | undefined {
-    const tenantId = (
-      req as Request & { user?: { tenantId?: string } }
-    ).user?.tenantId;
+    const tenantId = (req as Request & { user?: { tenantId?: string } }).user
+      ?.tenantId;
     return typeof tenantId === 'string' && tenantId.length > 0
       ? tenantId
       : undefined;
@@ -1128,7 +1460,12 @@ export class AgentOpsController {
       throw new BadRequestException('preview query is too long');
     }
     const headers: Record<string, string> = {};
-    for (const name of ['accept', 'if-none-match', 'if-modified-since', 'range']) {
+    for (const name of [
+      'accept',
+      'if-none-match',
+      'if-modified-since',
+      'range',
+    ]) {
       const value = req.headers[name];
       if (typeof value === 'string') headers[name] = value;
     }
@@ -1144,7 +1481,8 @@ export class AgentOpsController {
     req.once('aborted', abortWhenDisconnected);
     res.once('close', abortWhenDisconnected);
     try {
-      const upstream = await this.ragClient.proxyProductionWorkflowWorkspacePreview(
+      const upstream =
+        await this.ragClient.proxyProductionWorkflowWorkspacePreview(
         ticket,
         threadId,
         {
@@ -1172,7 +1510,8 @@ export class AgentOpsController {
         'last-modified',
         'vary',
       ]);
-      const contentType = upstream.headers.get('content-type')?.toLowerCase() ?? '';
+      const contentType =
+        upstream.headers.get('content-type')?.toLowerCase() ?? '';
       if (isSandboxedPreviewDocument(contentType)) {
         res.setHeader('Content-Security-Policy', 'sandbox allow-scripts');
       }
@@ -1225,7 +1564,6 @@ export class AgentOpsController {
       if (value && !/[\r\n]/.test(value)) res.setHeader(name, value);
     }
   }
-
 }
 
 function isSandboxedPreviewDocument(contentType: string): boolean {

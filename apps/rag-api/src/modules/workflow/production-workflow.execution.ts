@@ -375,6 +375,8 @@ export class ProductionWorkflowExecution {
     return {
       currentRole: pendingApprovalRoles[0],
       status: 'pending_approval',
+      approvalActorUserId: null,
+      approvalDecidedAt: null,
       pendingApprovalRoles,
       results,
       rerunRoles: [],

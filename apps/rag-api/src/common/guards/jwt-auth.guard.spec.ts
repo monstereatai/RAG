@@ -1,3 +1,4 @@
+import { ApiTokenAccessGuard } from './api-token-access.guard';
 import { ForbiddenException } from '@nestjs/common';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
@@ -17,7 +18,7 @@ describe('JwtAuthGuard API Token scopes', () => {
 
   let requiredScopes: string[] | undefined;
   const reflector = {
-    getAllAndOverride: jest.fn((key: string) =>
+    getAllAndOverride: jest.fn((key: string): boolean | string[] | undefined =>
       key === IS_PUBLIC_KEY ? undefined : requiredScopes,
     ),
   };
@@ -48,6 +49,45 @@ describe('JwtAuthGuard API Token scopes', () => {
 
   beforeEach(() => {
     requiredScopes = undefined;
+  });
+
+  it('authenticates personal token management even when the global guard skips the route', async () => {
+    requiredScopes = ['rag:token:manage'];
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === IS_PUBLIC_KEY ? true : requiredScopes,
+    );
+    try {
+      const service = {
+        canActivate: () => {
+          throw new Error('not a service');
+        },
+      } as never;
+      const guard = new ApiTokenAccessGuard(
+        service,
+        createGuard({ userId: 'employee', tenantId: 'tenant' }),
+      );
+      const request = { headers: { authorization: 'Bearer test' } };
+      await expect(
+        guard.canActivate(context(request, requiredScopes)),
+      ).resolves.toBe(true);
+      expect(request).toMatchObject({
+        user: { userId: 'employee', tenantId: 'tenant' },
+      });
+      await expect(
+        guard.canActivate(context({ headers: {} }, requiredScopes)),
+      ).rejects.toThrow('missing');
+      const limited = new ApiTokenAccessGuard(
+        service,
+        createGuard({ authType: 'api-token', scopes: ['rag:chat'] }),
+      );
+      await expect(
+        limited.canActivate(context(request, requiredScopes)),
+      ).rejects.toThrow(ForbiddenException);
+    } finally {
+      reflector.getAllAndOverride.mockImplementation((key: string) =>
+        key === IS_PUBLIC_KEY ? undefined : requiredScopes,
+      );
+    }
   });
 
   it('allows an API token with the declared scope', async () => {

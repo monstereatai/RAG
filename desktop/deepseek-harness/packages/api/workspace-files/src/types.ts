@@ -8,8 +8,8 @@
  *   filesystem's execution world, because their consumer is the Client
  *   resource system, whose `dsh-resource://file/session/<id>/<path>` address carries that
  *   same path.
- * - `list` speaks workspace paths — the same syntax its `path` argument accepts —
- *   because its consumer is a tree rooted at the workspace root.
+ * - `list` and `search` speak workspace paths because their consumers are trees
+ *   rooted at the workspace root.
  *
  * @module @deepseek-ai/dsh-api-workspace-files/types
  */
@@ -119,6 +119,24 @@ export interface WorkspaceDirectoryListing {
    */
   readonly entries: readonly WorkspaceDirectoryEntry[]
   /** Whether the entry cap dropped children from {@link entries}. */
+  readonly truncated: boolean
+}
+
+/** One regular file matched by a bounded name search within the workspace. */
+export interface WorkspaceFileSearchHit {
+  /** Workspace-relative path, using `/` separators on every platform. */
+  readonly path: string
+  /** Basename as reported by the filesystem. */
+  readonly name: string
+  /** Byte size when the filesystem reports it. */
+  readonly size?: number
+}
+
+/** One bounded workspace filename search result. */
+export interface WorkspaceFileSearchResult {
+  /** Matching regular files in stable traversal order. */
+  readonly items: readonly WorkspaceFileSearchHit[]
+  /** The workspace exceeded a scan or result cap; results may be partial. */
   readonly truncated: boolean
 }
 

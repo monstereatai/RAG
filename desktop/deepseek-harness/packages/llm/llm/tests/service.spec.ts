@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import LlmRuntime, {
@@ -198,6 +198,98 @@ describe('LlmRuntime', () => {
     const chunks: StreamChunk[] = []
     for await (const chunk of ctx.llm.stream({ provider: 'test-provider', model: 'test-model', messages: [] })) chunks.push(chunk)
     expect(chunks).toEqual(SCRIPT)
+  })
+
+  it('tests one configured model with a fixed prompt, no tools, and an 8-token output cap', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['test-provider'], adapter)
+
+    await expect(ctx.llm.remoteTestConnection(
+      'test-provider',
+      'test-model',
+      new AbortController().signal,
+    )).resolves.toEqual({ ok: true })
+
+    expect(adapter.lastOptions).toMatchObject({
+      provider: 'test-provider',
+      model: 'test-model',
+      system: 'This is a provider connection check. Reply only with OK.',
+      temperature: 0,
+      maxTokens: 8,
+    })
+    expect(adapter.lastOptions?.messages).toHaveLength(1)
+    expect(adapter.lastOptions?.messages[0]?.content).toEqual([
+      { type: 'text', text: 'Connection check.' },
+    ])
+    expect(adapter.lastOptions?.tools).toBeUndefined()
+  })
+
+  it('returns only a stable provider failure code from the connection test', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['test-provider'], new ScriptedAdapter([
+      { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH', message: 'secret must not be returned' } } },
+    ]))
+
+    await expect(ctx.llm.remoteTestConnection(
+      'test-provider',
+      'test-model',
+      new AbortController().signal,
+    )).resolves.toEqual({ ok: false, code: 'AUTH' })
+  })
+
+  it('does not dispatch a model test when its caller has already cancelled', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['test-provider'], adapter)
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(ctx.llm.remoteTestConnection(
+      'test-provider',
+      'test-model',
+      controller.signal,
+    )).resolves.toEqual({ ok: false, code: 'ABORTED' })
+    expect(adapter.lastOptions).toBeUndefined()
+  })
+
+  it.each(['ABORTED', 'TIMEOUT'])('discards late success after %s', async (code) => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const controller = new AbortController()
+    const deadline = new AbortController()
+    class LateAdapter extends ScriptedAdapter {
+      override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        if (code === 'TIMEOUT') deadline.abort()
+        else controller.abort()
+        yield * super.stream(options)
+      }
+    }
+    ctx.llm.registerAdapter(['test-provider'], new LateAdapter(SCRIPT))
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+    try {
+      await expect(ctx.llm.remoteTestConnection('test-provider', 'test-model', controller.signal))
+        .resolves.toEqual({ ok: false, code })
+      expect(timeout).toHaveBeenCalledWith(15_000)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it('rejects empty or oversized model test routes before dispatch', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['test-provider'], adapter)
+
+    await expect(ctx.llm.remoteTestConnection(' ', 'test-model', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'llm/model-test-rejected' })
+    await expect(ctx.llm.remoteTestConnection('test-provider', 'x'.repeat(257), new AbortController().signal))
+      .rejects.toMatchObject({ code: 'llm/model-test-rejected' })
+    expect(adapter.lastOptions).toBeUndefined()
   })
 
   it('sends complete declarations without deferred loading or developer updates on an undeclared route', async () => {

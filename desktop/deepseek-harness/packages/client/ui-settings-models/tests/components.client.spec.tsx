@@ -2413,6 +2413,98 @@ it('keeps an inherited profile endpoint ahead of dynamic provider configuration'
   expect(input.getAttribute('aria-describedby')).toBeNull()
 })
 
+it('runs a bounded model test only after the user explicitly starts it', async () => {
+  const namespace = piAiNamespaceWith('openai', {
+    apiKeyEnv: 'OPENAI_API_KEY',
+    baseURL: 'https://proxy.example/v1',
+    models: [{ id: 'gpt-mini' }, { id: 'gpt-pro' }],
+  })
+  const testConnection = vi.fn().mockResolvedValue({ kind: 'connected' })
+  render(<ProviderEditor
+    provider="openai"
+    displayName="OpenAI"
+    namespace={namespace}
+    settingsPath={['providers', 'openai']}
+    schema={settingsSchema}
+    operations={{ ...operationsWith(scriptedFace().face), testConnection }}
+    t={t}
+    readOnly={false}
+    onClose={vi.fn()}
+  />)
+
+  expect(testConnection).not.toHaveBeenCalled()
+  const model = screen.getByRole<HTMLSelectElement>('combobox', { name: en.modelTestModel })
+  await waitFor(() => { expect(model.value).toBe('gpt-mini') })
+  fireEvent.change(model, { target: { value: 'gpt-pro' } })
+  fireEvent.click(screen.getByRole('button', { name: en.modelTestAction }))
+
+  await waitFor(() => { expect(testConnection).toHaveBeenCalledOnce() })
+  expect(testConnection).toHaveBeenCalledWith('openai', 'gpt-pro', expect.any(AbortSignal))
+  expect((await screen.findByRole('status')).textContent).toContain(en.modelTestConnected)
+})
+
+it('cancels a model test on editor unmount and releases the busy owner', async () => {
+  const namespace = piAiNamespaceWith('openai', {
+    apiKeyEnv: 'OPENAI_API_KEY',
+    models: [{ id: 'gpt-mini' }],
+  })
+  let requestSignal: AbortSignal | undefined
+  let complete!: (value: { kind: 'connected' }) => void
+  const testConnection = vi.fn((_provider: string, _model: string, signal?: AbortSignal) => {
+    requestSignal = signal
+    return new Promise<{ kind: 'connected' }>((resolve) => { complete = resolve })
+  })
+  const onBusyChange = vi.fn()
+  const { unmount } = render(<ProviderEditor
+    provider="openai"
+    displayName="OpenAI"
+    namespace={namespace}
+    settingsPath={['providers', 'openai']}
+    schema={settingsSchema}
+    operations={{ ...operationsWith(scriptedFace().face), testConnection }}
+    t={t}
+    readOnly={false}
+    onClose={vi.fn()}
+    onBusyChange={onBusyChange}
+  />)
+
+  fireEvent.click(screen.getByRole('button', { name: en.modelTestAction }))
+  await waitFor(() => { expect(onBusyChange).toHaveBeenLastCalledWith(true) })
+  unmount()
+
+  expect(requestSignal?.aborted).toBe(true)
+  expect(onBusyChange).toHaveBeenLastCalledWith(false)
+  await act(async () => { complete({ kind: 'connected' }) })
+})
+
+it('blocks model testing while provider settings contain unsaved changes', async () => {
+  const namespace = piAiNamespaceWith('openai', {
+    apiKeyEnv: 'OPENAI_API_KEY',
+    baseURL: 'https://proxy.example/v1',
+    models: [{ id: 'gpt-mini' }],
+  })
+  const testConnection = vi.fn().mockResolvedValue({ kind: 'connected' })
+  render(<ProviderEditor
+    provider="openai"
+    displayName="OpenAI"
+    namespace={namespace}
+    settingsPath={['providers', 'openai']}
+    schema={settingsSchema}
+    operations={{ ...operationsWith(scriptedFace().face), testConnection }}
+    t={t}
+    readOnly={false}
+    onClose={vi.fn()}
+  />)
+
+  const baseUrl = screen.getByRole<HTMLInputElement>('textbox', { name: en.baseUrl })
+  fireEvent.change(baseUrl, { target: { value: 'https://new-proxy.example/v1' } })
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: en.modelTestAction })
+  expect(button.disabled).toBe(true)
+  expect(screen.getByText(en.modelTestSaveFirst)).toBeTruthy()
+  fireEvent.click(button)
+  expect(testConnection).not.toHaveBeenCalled()
+})
+
 it('renders the localized account row as signed in without an edit action', async () => {
   const scripted = scriptedFace({})
   const { controller } = await mountFace(scripted)

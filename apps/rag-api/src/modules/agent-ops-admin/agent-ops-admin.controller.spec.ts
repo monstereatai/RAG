@@ -7,6 +7,7 @@ describe('AgentOpsAdminController task owner isolation', () => {
   };
   const tasks = {
     list: jest.fn(),
+    listForThreads: jest.fn(),
     findById: jest.fn(),
     retry: jest.fn(),
     delegate: jest.fn(),
@@ -60,14 +61,58 @@ describe('AgentOpsAdminController task owner isolation', () => {
 
   it('only lists tasks belonging to the requesting owner workflows', async () => {
     workflows.list.mockResolvedValue([{ threadId: 'thread-owner' }]);
-    tasks.list.mockResolvedValue([
-      { id: 'task-owner', threadId: 'thread-owner' },
-      { id: 'task-other', threadId: 'thread-other' },
-    ]);
+    const page = {
+      items: [{ id: 'task-owner', threadId: 'thread-owner' }],
+      nextCursor: 'opaque-cursor',
+      hasMore: true,
+    };
+    tasks.listForThreads.mockResolvedValue(page);
 
     await expect(
       controller.listAgentTasks(undefined, 'owner-1'),
-    ).resolves.toEqual([{ id: 'task-owner', threadId: 'thread-owner' }]);
+    ).resolves.toEqual(page);
+    expect(tasks.listForThreads).toHaveBeenCalledWith(['thread-owner'], undefined, 100, undefined);
+    expect(tasks.list).not.toHaveBeenCalled();
+  });
+
+  it('passes a validated continuation cursor and bounded page size into the owner-scoped query', async () => {
+    workflows.list.mockResolvedValue([{ threadId: 'thread-owner' }]);
+    tasks.listForThreads.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+
+    await controller.listAgentTasks(undefined, 'owner-1', 'cursor-1', '25');
+
+    expect(tasks.listForThreads).toHaveBeenCalledWith(['thread-owner'], 'cursor-1', 25, undefined);
+  });
+
+  it('forwards a bounded trimmed search query only after resolving owner workflows', async () => {
+    workflows.list.mockResolvedValue([{ threadId: 'thread-owner' }]);
+    tasks.listForThreads.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+
+    await controller.listAgentTasks(undefined, 'owner-1', undefined, '25', '  design review  ');
+
+    expect(workflows.list).toHaveBeenCalledWith('owner-1');
+    expect(tasks.listForThreads).toHaveBeenCalledWith(['thread-owner'], undefined, 25, 'design review');
+  });
+
+  it('rejects invalid pagination and does not query an unscoped task list', async () => {
+    await expect(controller.listAgentTasks(undefined, 'owner-1', undefined, '0'))
+      .rejects.toThrow('limit must be an integer between 1 and 100');
+    await expect(controller.listAgentTasks(undefined, 'owner-1', undefined, '101'))
+      .rejects.toThrow('limit must be an integer between 1 and 100');
+    await expect(controller.listAgentTasks(undefined, 'owner-1', undefined, undefined, 'x'.repeat(121)))
+      .rejects.toThrow('Task search query must be at most 120 characters');
+    expect(workflows.list).not.toHaveBeenCalled();
+    expect(tasks.listForThreads).not.toHaveBeenCalled();
+  });
+
+  it('returns an empty collection when the owner has no workflows', async () => {
+    workflows.list.mockResolvedValue([]);
+    tasks.listForThreads.mockResolvedValue({ items: [], nextCursor: null, hasMore: false });
+
+    await expect(
+      controller.listAgentTasks(undefined, 'owner-1'),
+    ).resolves.toEqual({ items: [], nextCursor: null, hasMore: false });
+    expect(tasks.listForThreads).toHaveBeenCalledWith([], undefined, 100, undefined);
   });
 
   it('validates ownership before retrying a task', async () => {
@@ -98,12 +143,18 @@ describe('AgentOpsAdminController task owner isolation', () => {
       'thread-1',
       'owner-1',
     );
-    expect(tasks.delegate).toHaveBeenCalledWith({
-      threadId: 'thread-1',
-      role: 'frontend',
-      title: '实现前端',
-      description: '实现页面',
-    });
+    expect(tasks.delegate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread-1',
+        role: 'frontend',
+        title: '实现前端',
+        description: '实现页面',
+        originalActor: 'owner-1',
+      }),
+    );
+    expect(tasks.delegate).toHaveBeenCalledWith(
+      expect.not.objectContaining({ ownerUserId: 'owner-1' }),
+    );
   });
 
   it('scopes project workspace operations to the workflow owner and tenant', async () => {

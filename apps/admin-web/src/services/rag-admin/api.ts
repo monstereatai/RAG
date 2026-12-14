@@ -67,7 +67,7 @@ export const authFetch = (url: string, init: AuthFetchOptions = {}) => {
   const { timeoutMs, signal, headers: initHeaders, ...rest } = init;
   const headers = new Headers(initHeaders);
   headers.set('Authorization', getAuthHeaders().Authorization);
-  const composed = composeAbortSignal([signal], timeoutMs);
+  const composed = composeAbortSignal([signal ?? undefined], timeoutMs);
   return fetch(url, { ...rest, headers, signal: composed.signal }).finally(
     composed.cleanup,
   );

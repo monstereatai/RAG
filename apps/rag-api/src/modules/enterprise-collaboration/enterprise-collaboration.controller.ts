@@ -32,10 +32,15 @@ import { CollaborationAccessService } from './collaboration-access.service';
 import {
   createGroup,
   createProject,
+  collaborationMessageSearch,
+  collaborationTaskSearch,
+  documentPreviewCursor,
+  messageSequence,
   messagePage,
   parseCollaborationInput as parse,
   projectResourceType,
   projectContextRequest,
+  projectDocumentsPage,
   resourceId,
   resourcePage,
   sendGroupMessage,
@@ -43,6 +48,8 @@ import {
   updateGroupMember,
   updateMember,
   updateResource,
+  workspaceLinksPage,
+  workspaceId as workspaceIdSchema,
 } from './collaboration.dto';
 import { CollaborationGroupsService } from './collaboration-groups.service';
 import { GroupMessagePrefsService } from './group-message-prefs.service';
@@ -52,9 +59,10 @@ const groupMessagePrefsPatch = z
     pinMessageId: resourceId.optional(),
     unpinMessageId: resourceId.optional(),
     muted: z.boolean().optional(),
-    unreadCursor: z.union([resourceId, z.null()]).optional(),
+    unreadCursor: z.union([messageSequence, z.null()]).optional(),
   })
   .strict();
+const agentFavoritePatch = z.object({ favorite: z.boolean() }).strict();
 
 @Controller('collaboration/directory')
 export class CollaborationDirectoryController {
@@ -65,6 +73,48 @@ export class CollaborationDirectoryController {
     return this.access.listEmployees(
       await this.access.authenticate(user),
       parse(resourcePage, query),
+    );
+  }
+
+  @Patch('agents/:agentId/favorite')
+  async setFavorite(
+    @CurrentUser() user: JwtPayload,
+    @Param('agentId') agentId: string,
+    @Body() body: unknown,
+  ) {
+    const actor = await this.access.authenticate(user);
+    return this.access.setAgentFavorite(
+      actor,
+      parse(resourceId, agentId),
+      parse(agentFavoritePatch, body).favorite,
+    );
+  }
+}
+
+@Controller('collaboration/search')
+export class CollaborationSearchController {
+  constructor(
+    private readonly access: CollaborationAccessService,
+    private readonly groups: CollaborationGroupsService,
+    private readonly projects: BusinessProjectsService,
+  ) {}
+
+  @Get('messages')
+  async searchMessages(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: unknown,
+  ) {
+    const actor = await this.access.authenticate(user);
+    const input = parse(collaborationMessageSearch, query);
+    return this.groups.searchMessages(actor, input.q, input.limit);
+  }
+
+  @Get('tasks')
+  async searchTasks(@CurrentUser() user: JwtPayload, @Query() query: unknown) {
+    const actor = await this.access.authenticate(user);
+    return this.projects.searchWorkflowTasks(
+      actor,
+      parse(collaborationTaskSearch, query),
     );
   }
 }
@@ -80,10 +130,33 @@ export class CollaborationGroupsController {
 
   @Get()
   async list(@CurrentUser() user: JwtPayload, @Query() query: unknown) {
-    return this.groups.list(
-      await this.access.authenticate(user),
-      parse(resourcePage, query),
+    const actor = await this.access.authenticate(user);
+    const page = await this.groups.list(actor, parse(resourcePage, query));
+    const prefs = await Promise.all(
+      page.items.map((group) =>
+        this.messagePrefs.get(actor.tenantId, actor.userId, group.id),
+      ),
     );
+    const availableGroups = page.items.flatMap((group, index) =>
+      prefs[index]?.available === false
+        ? []
+        : [{ groupId: group.id, after: prefs[index]?.unreadCursor }],
+    );
+    const unreadCounts = await this.groups.unreadCounts(actor, availableGroups);
+    return {
+      ...page,
+      items: page.items.map((group, index) => {
+        if (prefs[index]?.available === false) {
+          return { ...group, messagePrefsAvailable: false };
+        }
+        return {
+          ...group,
+          messagePrefsAvailable: true,
+          unreadCount: unreadCounts[group.id] ?? 0,
+          muted: prefs[index]?.muted ?? false,
+        };
+      }),
+    };
   }
 
   @Post()
@@ -378,6 +451,29 @@ export class BusinessProjectsController {
     private readonly artifacts: ArtifactsService,
   ) {}
 
+  @Get('workspace-links')
+  async workspaceLinks(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: unknown,
+  ) {
+    return this.projects.listWorkspaceLinks(
+      await this.access.authenticate(user),
+      parse(workspaceLinksPage, query),
+    );
+  }
+
+  /** Remove only the current user's link; works after project access is revoked. */
+  @Delete('workspace-links/:workspaceId')
+  async unlinkWorkspace(
+    @CurrentUser() user: JwtPayload,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.projects.unlinkWorkspace(
+      await this.access.authenticate(user),
+      parse(workspaceIdSchema, workspaceId),
+    );
+  }
+
   @Get()
   async list(@CurrentUser() user: JwtPayload, @Query() query: unknown) {
     return this.projects.list(
@@ -394,11 +490,64 @@ export class BusinessProjectsController {
     );
   }
 
+  @Get('artifacts')
+  async workflowArtifacts(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: unknown,
+  ) {
+    return this.projects.listWorkflowArtifacts(
+      await this.access.authenticate(user),
+      parse(resourcePage, query),
+    );
+  }
+
   @Get(':id')
   async get(@CurrentUser() user: JwtPayload, @Param('id') id: string) {
     return this.projects.detail(
       await this.access.authenticate(user),
       parse(resourceId, id),
+    );
+  }
+
+  @Put(':id/workspaces/:workspaceId')
+  async linkWorkspace(
+    @CurrentUser() user: JwtPayload,
+    @Param('id') id: string,
+    @Param('workspaceId') workspaceId: string,
+  ) {
+    return this.projects.linkWorkspace(
+      await this.access.authenticate(user),
+      parse(resourceId, id),
+      parse(workspaceIdSchema, workspaceId),
+    );
+  }
+
+  @Get(':projectId/documents')
+  async projectDocuments(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.projects.projectDocuments(
+      await this.access.authenticate(user),
+      parse(resourceId, projectId),
+      parse(projectDocumentsPage, { cursor, limit }),
+    );
+  }
+
+  @Get(':projectId/documents/:docId/preview')
+  async projectDocument(
+    @CurrentUser() user: JwtPayload,
+    @Param('projectId') projectId: string,
+    @Param('docId') docId: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    return this.projects.projectDocument(
+      await this.access.authenticate(user),
+      parse(resourceId, projectId),
+      parse(resourceId, docId),
+      cursor === undefined ? undefined : parse(documentPreviewCursor, cursor),
     );
   }
 

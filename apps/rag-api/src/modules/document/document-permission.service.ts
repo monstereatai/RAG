@@ -6,6 +6,12 @@ import { In, Repository } from 'typeorm';
 import { DocumentPermissionEntity } from '../../providers/db/entities/document-permission.entity';
 import { DocumentMetaEntity } from '../../providers/db/entities/document-meta.entity';
 import { UserEntity } from '../../providers/db/entities/user.entity';
+import {
+  BusinessProjectMembers,
+  BusinessProjects,
+  type BusinessProject,
+  type BusinessProjectMember,
+} from '../../providers/db/entities/enterprise-collaboration.entity';
 import { RedisProvider } from '../../providers/redis/redis.provider';
 import { IamService } from '../iam/iam.service';
 
@@ -32,6 +38,12 @@ export class DocumentPermissionService {
     private readonly redisProvider: RedisProvider,
     @Optional() private readonly iamService?: IamService,
     @Optional() private readonly configService?: ConfigService,
+    @Optional()
+    @InjectRepository(BusinessProjects)
+    private readonly businessProjectRepo?: Repository<BusinessProject>,
+    @Optional()
+    @InjectRepository(BusinessProjectMembers)
+    private readonly businessProjectMemberRepo?: Repository<BusinessProjectMember>,
   ) {}
 
   async grantOwner(docId: string, userId: string): Promise<void> {
@@ -117,6 +129,7 @@ export class DocumentPermissionService {
     departmentIds: string[] = [],
     requestedTenantId?: string,
     trustedAdminPrincipal = false,
+    requestedProjectId?: string,
   ): Promise<Set<string>> {
     const configuredAdminTenantId = process.env.RAG_ADMIN_TENANT_ID?.trim();
     if (
@@ -159,6 +172,17 @@ export class DocumentPermissionService {
     ) {
       throw new ForbiddenException('tenant scope does not match current user');
     }
+    if (requestedProjectId !== undefined) {
+      const requestedTenant = requestedTenantId?.trim();
+      if (!requestedTenant || principalTenantId !== requestedTenant) {
+        throw new ForbiddenException('project scope is not accessible');
+      }
+      await this.assertActiveProjectMember(
+        userId,
+        requestedTenant,
+        requestedProjectId,
+      );
+    }
     const iamRoles = tenantId
       ? ((await this.iamService?.listRoleNames(userId, tenantId)) ?? [])
       : [];
@@ -175,7 +199,11 @@ export class DocumentPermissionService {
       departmentIds,
       tenantId,
     );
-    const cached = await this.redisProvider.get(cacheKey);
+    // A project search must see ACL revocation even if Redis invalidation failed.
+    const cached =
+      requestedProjectId === undefined
+        ? await this.redisProvider.get(cacheKey)
+        : null;
     if (cached) {
       return new Set(JSON.parse(cached) as string[]);
     }
@@ -244,6 +272,39 @@ export class DocumentPermissionService {
       trustedAdminPrincipal,
     );
     return allowed.has(docId);
+  }
+
+  private async assertActiveProjectMember(
+    userId: string,
+    tenantId: string | null,
+    requestedProjectId: string,
+  ): Promise<void> {
+    const projectId = requestedProjectId.trim();
+    if (
+      !projectId ||
+      !tenantId ||
+      !this.businessProjectRepo ||
+      !this.businessProjectMemberRepo
+    ) {
+      throw new ForbiddenException('project scope is not accessible');
+    }
+    const project = await this.businessProjectRepo.findOneBy({
+      id: projectId,
+      tenantId,
+      status: 'active',
+    });
+    if (!project) {
+      throw new ForbiddenException('project scope is not accessible');
+    }
+    const member = await this.businessProjectMemberRepo.findOneBy({
+      tenantId,
+      projectId,
+      userId,
+      status: 'active',
+    });
+    if (!member) {
+      throw new ForbiddenException('project scope is not accessible');
+    }
   }
 
   private async filterDocumentsToTenant(

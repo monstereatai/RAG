@@ -757,6 +757,20 @@ export class ChatViewport {
     return null
   }
 
+  /** Align the exact event sequence returned by session content search. */
+  scrollToSeq(seq: number): ViewportLanding | null {
+    const elements = this.elements
+    if (elements === null) return null
+    const target = String(seq)
+    const row = [...elements.list.querySelectorAll<HTMLElement>('[data-chat-anchor-seq]')]
+      .find(candidate => candidate.dataset.chatAnchorSeq === target)
+    if (row === undefined) return null
+    const collapsedGroup = row.dataset.turnProcessHidden === undefined
+      ? null
+      : row.closest<HTMLElement>('[data-chat-group-key]')
+    return this.align(collapsedGroup ?? row, 24, null)
+  }
+
   /**
    * Restore a semantic anchor with a raw-position fallback.
    * @param position - semantic scroll memory; raw top is used only if its row is absent.

@@ -29,6 +29,12 @@ import {
   searchPlaywayComponents,
 } from './playway-component-registry';
 import { ApiScopes } from '../../common/decorators/api-scopes.decorator';
+import {
+  parseCollaborationInput,
+  resourcePage,
+} from '../enterprise-collaboration/collaboration.dto';
+
+const productionApprovalPage = resourcePage.omit({ q: true });
 
 @Controller('workflows')
 @UseGuards(JwtAuthGuard)
@@ -83,6 +89,18 @@ export class WorkflowController {
   @Get('production')
   listProduction(@CurrentUser() user: JwtPayload) {
     return this.productionWorkflow.list(user.userId, user.tenantId);
+  }
+
+  @Get('production/approvals')
+  listProductionApprovals(
+    @CurrentUser() user: JwtPayload,
+    @Query() query: unknown,
+  ) {
+    return this.productionWorkflow.listProjectPendingApprovals(
+      user.userId,
+      user.tenantId,
+      parseCollaborationInput(productionApprovalPage, query),
+    );
   }
 
   @Get('production/component-rules')

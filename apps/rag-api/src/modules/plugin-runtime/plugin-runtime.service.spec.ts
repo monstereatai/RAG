@@ -17,12 +17,10 @@ describe('PluginRuntimeService', () => {
       'coding.mcp-context',
     ]);
     expect(resolved.toolNames).toEqual(
-      expect.arrayContaining([
-        'product_knowledge_search',
-        'artifact_generate',
-        'mcp_tools',
-      ]),
+      expect.arrayContaining(['product_knowledge_search', 'artifact_generate']),
     );
+    // MCP capability markers are replaced by concrete configured tools.
+    expect(resolved.toolNames).not.toContain('mcp_tools');
   });
 
   it('rejects plugins outside the requested execution mode', async () => {

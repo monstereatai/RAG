@@ -86,7 +86,7 @@ async function bench(access: 'fake' | 'static' = 'fake') {
   ctx.provide('layout', { selectPanel, beginNavigation: () => new AbortController().signal })
   const search = vi.fn(async () => ({
     ok: true as const,
-    value: { items: [{ sessionId: 'session' as never, snippet: 'match' }], hasMore: false },
+    value: { items: [{ sessionId: 'session' as never, seq: 1 as never, snippet: 'match' }], hasMore: false },
   }))
   const renameSession = vi.fn(async (title: string) => ({ ok: true, value: { title, seq: 1 } }))
   const history = createSnapshotStore<Pick<SessionSnapshot, 'openState' | 'subagent'>>({ openState: 'open', subagent: null })
@@ -852,7 +852,7 @@ describe('ui-workspace apply', () => {
     expect(b.retain).toHaveBeenCalledWith('session', { source: 'mainView' })
     const signal = new AbortController().signal
     await expect(browser.searchSessions('match', signal)).resolves.toEqual({
-      items: [{ sessionId: 'session', snippet: 'match' }],
+      items: [{ sessionId: 'session', seq: 1, snippet: 'match' }],
       hasMore: false,
     })
     expect(b.search).toHaveBeenCalledWith('match', signal)

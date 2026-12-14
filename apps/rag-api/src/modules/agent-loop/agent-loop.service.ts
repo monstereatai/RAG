@@ -448,6 +448,7 @@ export class AgentLoopService {
           eventMetadata: input.eventMetadata,
           approvalPolicy: action.approvalPolicy,
           approvalGranted: action.approvalGranted,
+          approvalGrantedBy: action.approvalGrantedBy,
           idempotencyKey: action.idempotencyKey,
           sideEffect: action.sideEffect,
           createOutputArtifact: !action.preserveFullOutput,
@@ -579,11 +580,29 @@ export class AgentLoopService {
     }
   }
 
-  private checkpointKey(threadId: string, actor: string, runId?: string) {
+  private checkpointKey(
+    threadId: string,
+    actor: string,
+    runId?: string,
+    namespace?: string,
+    taskId?: string,
+  ) {
+    const taskScope = namespace ? `:${taskId ?? 'default'}` : '';
     const scope = createHash('sha256')
-      .update(`${threadId}:${actor}:${runId ?? 'anonymous'}`)
+      .update(`${threadId}:${actor}:${runId ?? 'anonymous'}${taskScope}`)
       .digest('hex');
-    return `agent-loop:checkpoint:${scope}`;
+    return `${namespace ?? 'agent-loop'}:checkpoint:${scope}`;
+  }
+
+  private addEventMetadata(
+    payload: unknown,
+    metadata?: Record<string, unknown>,
+  ): unknown {
+    if (!metadata) return payload;
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      return { ...(payload as Record<string, unknown>), ...metadata };
+    }
+    return { value: payload, ...metadata };
   }
 
   private async withTimeout<T>(

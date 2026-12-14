@@ -1405,6 +1405,37 @@ describe('ChatView', () => {
     expect(preview.textContent).toContain('first response')
   })
 
+  it('loads through a content-search sequence and lands on the exact message row', async () => {
+    const h = makeHarness({ nodes: [
+      userInTurn(1, 'first prompt', 1), assistant(2, 'first response', 1),
+      userInTurn(4, 'second prompt', 2), assistant(5, 'second response', 2),
+    ] })
+    const view = render(<h.ChatView {...h.props} searchTarget={{ seq: SessionSeq(2), requestId: 1 }} />)
+
+    const scroller = view.container.querySelector('[data-chat-flow]')!.parentElement as HTMLDivElement
+    installScrollMetrics(scroller, 1_000, 300)
+    const target = view.container.querySelector('[data-chat-anchor-seq="2"]') as HTMLElement
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 300))
+    vi.spyOn(target, 'getBoundingClientRect').mockImplementation(() => (
+      new DOMRect(0, 180 - scroller.scrollTop, 800, 40)
+    ))
+
+    await waitFor(() => { expect(h.loadThrough).toHaveBeenCalledWith(SessionSeq(2)) })
+    await waitFor(() => { expect(scroller.scrollTop).toBe(156) })
+  })
+
+  it('shows an unavailable status when the search event is no longer in history', async () => {
+    const h = makeHarness({ nodes: [
+      userInTurn(4, 'next visible prompt', 2), assistant(5, 'next visible response', 2),
+    ] }, { hasMore: false })
+    const view = render(<h.ChatView {...h.props} searchTarget={{ seq: SessionSeq(2), requestId: 2 }} />)
+
+    await waitFor(() => {
+      expect(view.getByRole('status').textContent).toContain('这条搜索消息已不可用')
+    })
+    expect(h.loadThrough).toHaveBeenCalledWith(SessionSeq(2))
+  })
+
   it('jumps to a turn anchor and reflows stable marks after an older page arrives', async () => {
     const later = [
       userInTurn(4, 'second prompt', 2), assistant(5, 'second response', 2),

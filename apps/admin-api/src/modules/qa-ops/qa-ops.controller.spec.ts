@@ -91,7 +91,7 @@ describe('QaOpsController — SSE Streaming', () => {
     ).rejects.toThrow('upstream failed');
   });
 
-  it('requires tenant context and scopes attachment reads to it', async () => {
+  it('passes optional tenant context for attachment reads', async () => {
     const tenantRequest = {
       ...mockReq,
       user: { userId: 'test-user', tenantId: 'tenant-a' },
@@ -113,8 +113,13 @@ describe('QaOpsController — SSE Streaming', () => {
 
     await expect(
       controller.listConversationAttachments('thread-1', mockReq as any),
-    ).rejects.toThrow('authenticated tenant is required');
-    expect(ragClient.listQaConversationAttachments).toHaveBeenCalledTimes(1);
+    ).resolves.toEqual({ data: [], available: true });
+    expect(ragClient.listQaConversationAttachments).toHaveBeenNthCalledWith(
+      2,
+      'test-user',
+      'thread-1',
+      undefined,
+    );
   });
 
   it('requires read permission and caps conversation message search results', async () => {

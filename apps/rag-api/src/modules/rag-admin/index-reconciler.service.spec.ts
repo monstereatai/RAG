@@ -41,16 +41,13 @@ describe('IndexReconcilerService', () => {
     await expect(service.runOnce()).resolves.toEqual({
       available: true,
       scanned: 4,
-      mismatched: 3,
-      queued: 3,
-      skipped: 1,
+      mismatched: 2,
+      queued: 2,
+      skipped: 2,
     });
-    expect(repairQueue.enqueue).toHaveBeenCalledTimes(3);
-    expect(repairQueue.enqueue).toHaveBeenCalledWith(
-      expect.objectContaining({
-        docId: 'doc-1',
-        requestedBy: 'index-reconciler',
-      }),
+    expect(repairQueue.enqueue).toHaveBeenCalledTimes(2);
+    expect(repairQueue.enqueue).not.toHaveBeenCalledWith(
+      expect.objectContaining({ docId: 'doc-1' }),
     );
     expect(repairQueue.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -69,7 +66,6 @@ describe('IndexReconcilerService', () => {
   it('queues confirmed vector, image, and retrieval-description repairs only', async () => {
     const { service, ragAdmin, repairQueue } = create();
     const repairableReasons = [
-      'milvus_chunk_count_mismatch',
       'image_index_count_mismatch',
       'retrieval_description_document_missing',
       'retrieval_description_missing_pg',
@@ -83,6 +79,7 @@ describe('IndexReconcilerService', () => {
       'retrieval_description_count_mismatch',
     ];
     const skippedReasons = [
+      'milvus_chunk_count_mismatch',
       'milvus_unavailable',
       'image_index_unavailable',
       'retrieval_description_audit_unavailable',
@@ -132,7 +129,7 @@ describe('IndexReconcilerService', () => {
       scanned: 10,
       nextCursor: cursor,
       issues: [
-        { docId: 'doc-1', reasons: ['bm25_chunk_count_mismatch'] },
+        { docId: 'doc-1', reasons: ['elasticsearch_content_hash_mismatch'] },
         { docId: 'doc-2', reasons: ['elasticsearch_index_count_mismatch'] },
       ],
     };

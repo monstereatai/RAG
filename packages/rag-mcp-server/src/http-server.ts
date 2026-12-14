@@ -5,7 +5,7 @@ import { withHttpBearer, currentHttpBearer } from './http-auth-context.js';
 import { loadConfig } from './config.js';
 import { createServer } from './server.js';
 
-const DEFAULT_PORT = 3100;
+const DEFAULT_PORT = 3104;
 const DEFAULT_RATE_LIMIT = 120;
 const DEFAULT_RATE_WINDOW_MS = 60_000;
 const MAX_REQUEST_BYTES = 1_048_576;

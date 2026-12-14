@@ -23,6 +23,9 @@ import { LangfuseProvider } from '../providers/observability/langfuse.provider';
 import { QueryPlannerService } from '../rag/planning/query-planner.service';
 import { RetrievalPolicyService } from '../rag/planning/retrieval-policy.service';
 import { ChatQueryLogService } from '../modules/chat/chat-query-log.service';
+import { ChatContextBuilder } from '../modules/chat/chat-context-builder';
+import { ChatLifecycleService } from '../modules/chat/chat-lifecycle.service';
+import { ChatRunObservabilityService } from '../modules/chat/chat-run-observability.service';
 
 describe('Unified chat pipeline', () => {
   let chatService: ChatService;
@@ -134,6 +137,9 @@ describe('Unified chat pipeline', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatService,
+        ChatContextBuilder,
+        ChatLifecycleService,
+        ChatRunObservabilityService,
         { provide: RAG_QUERY_CAPABILITY, useValue: mockRagService },
         { provide: AgenticRagService, useValue: mockAgenticRagService },
         { provide: ConversationService, useValue: mockConversationService },

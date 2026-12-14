@@ -32,6 +32,8 @@ import type {
   ProductionRole,
   ProductionWorkflow,
 } from './service';
+import { formatAgentRunCost } from './service';
+import { AgentRunSummaryCard } from './AgentRunSummaryCard';
 
 const ROLE_ORDER = Object.keys(ROLE_LABELS) as ProductionRole[];
 const ROLE_DEPENDENCIES: Record<ProductionRole, ProductionRole[]> = {
@@ -103,81 +105,11 @@ export function renderWorkflowPanel(controller: AgentOpsController) {
   } = controller;
   const workflowPanel = (
     <section className="agent-ops-panel">
-      <Card
-        title="Agent 运行质量汇总"
-        size="small"
-        style={{ marginBottom: 16 }}
-        extra={
-          <Button
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={() => void loadRunSummary()}
-          >
-            刷新
-          </Button>
-        }
-      >
-        {runSummary ? (
-          <Descriptions size="small" column={{ xs: 1, sm: 2, md: 4 }}>
-            <Descriptions.Item label="成功率">
-              {(runSummary.successRate * 100).toFixed(1)}%
-            </Descriptions.Item>
-            <Descriptions.Item label="失败率">
-              {(runSummary.failureRate * 100).toFixed(1)}%
-            </Descriptions.Item>
-            <Descriptions.Item label="成本">
-              ${runSummary.totalCostUsd.toFixed(4)}
-            </Descriptions.Item>
-            <Descriptions.Item label="工具调用">
-              {runSummary.totalToolCalls}
-            </Descriptions.Item>
-            <Descriptions.Item label="扫描运行">
-              {runSummary.scanned}
-            </Descriptions.Item>
-            <Descriptions.Item label="重试次数">
-              {runSummary.totalRetries}
-            </Descriptions.Item>
-            <Descriptions.Item label="需审批／预算超限">
-              {runSummary.budgetExceededRuns}
-            </Descriptions.Item>
-            <Descriptions.Item label="步骤准确率">
-              {((runSummary.stepAccuracy ?? 0) * 100).toFixed(1)}%
-            </Descriptions.Item>
-            <Descriptions.Item label="恢复成功率">
-              {((runSummary.recoveryRate ?? 0) * 100).toFixed(1)}%
-            </Descriptions.Item>
-            <Descriptions.Item label="运行成功率">
-              {(
-                (runSummary.qualityLayers?.runSuccessRate ??
-                  runSummary.successRate) * 100
-              ).toFixed(1)}
-              %
-            </Descriptions.Item>
-            <Descriptions.Item label="工具成功率">
-              {((runSummary.qualityLayers?.toolSuccessRate ?? 0) * 100).toFixed(
-                1,
-              )}
-              %
-            </Descriptions.Item>
-            <Descriptions.Item label="任务正确率">
-              {(
-                (runSummary.qualityLayers?.taskAccuracy ??
-                  runSummary.stepAccuracy ??
-                  0) * 100
-              ).toFixed(1)}
-              %
-            </Descriptions.Item>
-            <Descriptions.Item label="交付可用率">
-              {(
-                (runSummary.qualityLayers?.deliveryReadyRate ?? 0) * 100
-              ).toFixed(1)}
-              %
-            </Descriptions.Item>
-          </Descriptions>
-        ) : (
-          <Alert type="info" showIcon title="暂无运行汇总数据" />
-        )}
-      </Card>
+      <AgentRunSummaryCard
+        summary={runSummary}
+        costDisplay={runSummary ? formatAgentRunCost(runSummary) : ''}
+        onRefresh={loadRunSummary}
+      />
       <Card
         title="RAG 质量门禁"
         size="small"

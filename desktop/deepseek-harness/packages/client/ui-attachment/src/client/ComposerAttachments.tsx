@@ -160,6 +160,7 @@ export function ComposerAttachments({
         <ImageLightbox
           src={preview.previewUrl}
           alt={preview.file.name || t('image.original')}
+          downloadName={preview.file.name || 'image'}
           labels={lightboxLabels(t)}
           onClose={closePreview}
         />

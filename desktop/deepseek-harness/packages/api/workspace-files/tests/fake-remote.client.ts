@@ -7,7 +7,7 @@ import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-p
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { streamHandle } from '@deepseek-ai/dsh-remote-mock'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { WorkspaceFileWatchFrame, WorkspaceFileStat } from '../src/types.ts'
+import type { WorkspaceFileSearchResult, WorkspaceFileWatchFrame, WorkspaceFileStat } from '../src/types.ts'
 import type { SupervisedStream, SupervisedStreamOptions, WorkspaceFilesRemote } from '../src/client/remote.ts'
 
 /** One scripted Host `changes` generation: frames pushed by the spec, ended by abort. */
@@ -93,7 +93,7 @@ interface OpenedWatch {
 
 /** Scripted stats and target-scoped Host streams, with explicit delivery and disposal barriers. */
 export class FakeRemote implements WorkspaceFilesRemote {
-  readonly calls: Array<'changes' | 'accept' | 'stat'> = []
+  readonly calls: Array<'changes' | 'accept' | 'stat' | 'search'> = []
   readonly opened: OpenedWatch[] = []
   readonly disposed: string[] = []
   readonly stats: PendingStat[] = []
@@ -216,6 +216,10 @@ export class FakeRemote implements WorkspaceFilesRemote {
   }
 
   readonly workspaceFiles = {
+    search: async (_sessionId: SessionId, _query: string, _signal?: AbortSignal): Promise<RemoteResult<WorkspaceFileSearchResult>> => {
+      this.calls.push('search')
+      return { ok: true, value: { items: [], truncated: false } }
+    },
     stat: (sessionId: SessionId, path: string, signal?: AbortSignal): Promise<RemoteResult<WorkspaceFileStat>> =>
       new Promise((resolve) => {
         this.calls.push('stat')

@@ -222,6 +222,7 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
 type ProjectRowItemProps = {
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
+  hiddenPending?: number
   containsCurrentDescendant?: boolean
   onToggle: () => void
   onCreate: () => void
@@ -246,6 +247,7 @@ interface ProjectRowAccess {
  * Create and drag follow the Workspace access snapshot. Menu providers own
  * their access checks; the ungrouped bucket has no Workspace menu.
  * @param props.group - derived group node.
+ * @param props.hiddenPending - interactions hidden by folding this subtree.
  * @param props.containsCurrentDescendant - highlight an ancestor even when its subtree is collapsed.
  * @param props.onToggle - expand/collapse the group.
  * @param props.onCreate - start a frontend Session inside this Workspace.
@@ -278,7 +280,7 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 }
 
 function ProjectRow({
-  group, containsCurrentDescendant = false, onToggle, onCreate, drag: offeredDrag, home, newShortcut, t, access,
+  group, hiddenPending = 0, containsCurrentDescendant = false, onToggle, onCreate, drag: offeredDrag, home, newShortcut, t, access,
   openWorkspaceMenu, useContextMenuTarget, useContextMenu,
 }: ProjectRowItemProps & { access: ProjectRowAccess }) {
   const { getTriggerProps } = useContextMenu()
@@ -296,6 +298,7 @@ function ProjectRow({
       className={clsx(css.projectRow, menuOpen && css.menuOpen)}
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
+      tabIndex={0}
       aria-expanded={row.expanded}
       onClick={onToggle}
       {...getTriggerProps(workspaceMenuTarget === undefined ? undefined : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } })}
@@ -319,6 +322,7 @@ function ProjectRow({
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
       </span>
+      {hiddenPending > 0 && <span className={css.time}>{t('group.pending', { n: hiddenPending })}</span>}
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           <button type="button" className={css.iconButton} data-context-menu-trigger
@@ -499,12 +503,12 @@ function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
 
 /**
  * One flat search result: title, Workspace context, and optional content
- * excerpt. Search navigation opens the session only; it does not address an
- * event inside the conversation. Archived rows carry a hover unarchive
+ * excerpt. Content matches carry their event sequence so search can reveal
+ * the matching message. Archived rows carry a hover unarchive
  * button, because search is where the filter surfaces them for recovery.
  * @param props.result - merged local/content search row.
  * @param props.currentId - selected session id.
- * @param props.onOpen - open the selected session.
+ * @param props.onOpen - open the selected session and optional matching message.
  * @param props.onUnarchive - unarchive an archived result row.
  * @param props.useSessionAccess - the browser root's Session access Hook; the restore control
  * appears only while the snapshot allows `workspace/unarchiveSession` for that Session.
@@ -512,11 +516,13 @@ function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
  * @returns the result row.
  */
 export function SearchResultItem({
-  result, currentId, onOpen, onUnarchive, useSessionAccess, t,
+  result, currentId, active = false, onFocus, onOpen, onUnarchive, useSessionAccess, t,
 }: {
   result: SearchResultNode
   currentId: string | undefined
-  onOpen: (id: SearchResultNode['id']) => void
+  active?: boolean
+  onFocus?: () => void
+  onOpen: (id: SearchResultNode['id'], seq?: SearchResultNode['seq']) => void
   onUnarchive: (id: SearchResultNode['id']) => void
   t: RowTranslate
 } & Pick<WorkspaceBrowserProps, 'useSessionAccess'>) {
@@ -530,7 +536,13 @@ export function SearchResultItem({
       role="treeitem"
       aria-selected={selected}
       aria-description={result.archived ? t('toast.archivedNotOpenable') : undefined}
-      onClick={() => { onOpen(result.id) }}
+      tabIndex={active ? 0 : -1}
+      data-search-session-id={result.id}
+      onFocus={onFocus}
+      onClick={() => {
+        if (result.seq === undefined) onOpen(result.id)
+        else onOpen(result.id, result.seq)
+      }}
     >
       <span className={css.searchResultHeading}>
         {/* Like session rows, the leading slot owns every row marker; on

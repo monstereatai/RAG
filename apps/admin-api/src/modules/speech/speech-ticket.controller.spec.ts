@@ -20,11 +20,7 @@ describe('SpeechTicketController', () => {
       ticket: 'speech-one-time',
       expiresIn: 30,
     });
-    expect(ragClient.issueSpeechTicket).toHaveBeenCalledWith(
-      '42',
-      'admin',
-      'tenant-a',
-    );
+    expect(ragClient.issueSpeechTicket).toHaveBeenCalledWith('42', 'admin');
   });
 
   it('rejects a request without a verified user identity', async () => {

@@ -26,6 +26,8 @@ import { RagRetrievalService } from '../retrieval/rag-retrieval.service';
 import {
   hasExplicitDocumentScope,
   isSupplementalEvidenceRestricted,
+  resolveRetrievalScope,
+  resolveRetrievalTenantId,
 } from '../retrieval/scope-policy';
 
 @Injectable()
@@ -56,6 +58,11 @@ export class RagFastPathService {
     obsidianHits: ObsidianSearchHit[];
     prefetchedFastPath: PrefetchedFastPath;
   }> {
+    options = {
+      ...options,
+      tenantId: resolveRetrievalTenantId(options),
+      scope: resolveRetrievalScope(options),
+    };
     const normalizedQuery = this.retrievalService.normalizeQuery(query);
     const sourcePolicy =
       options.executionPlan?.sourcePolicy ??

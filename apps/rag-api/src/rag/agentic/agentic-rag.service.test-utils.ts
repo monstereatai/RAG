@@ -59,6 +59,12 @@ export function createService(overrides: Record<string, unknown> = {}) {
     answer: jest.fn(),
     formatObsidianContext: jest.fn().mockReturnValue(''),
     retrieve: jest.fn(),
+    matchesScope: jest.fn(
+      (candidate: RetrievedChunk, scope?: { projectId?: string }) =>
+        scope?.projectId === undefined ||
+        candidate.projectId === scope.projectId,
+    ),
+    isLifecycleVisible: jest.fn().mockReturnValue(true),
     retrieveBm25Only: jest.fn(),
     getObsidianContext: jest.fn().mockResolvedValue({ hits: [], context: '' }),
     resolveObsidianSourceEvidence: jest.fn().mockResolvedValue({

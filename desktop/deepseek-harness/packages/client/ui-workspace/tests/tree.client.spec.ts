@@ -6,7 +6,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import type {
   SessionPendingInteraction, SessionStatus, SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { SessionProjectionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import {
@@ -642,7 +642,7 @@ describe('deriveSearchResults archive filtering', () => {
       archived('gone'),
       'default',
       noAttention,
-      { items: [{ sessionId: gone.id, snippet: 'needle body' }], hasMore: false },
+      { items: [{ sessionId: gone.id, seq: SessionSeq(1), snippet: 'needle body' }], hasMore: false },
       10,
     )
     expect(result.items.map(item => item.id)).toEqual([hit.id])
@@ -712,10 +712,10 @@ describe('deriveSearchResults', () => {
       } as SessionPendingInteraction)]]),
       {
         items: [
-          { sessionId: contentHit.id, snippet: 'body needle excerpt' },
-          { sessionId: contentHit.id, snippet: 'ignored duplicate excerpt' },
-          { sessionId: titleHit.id, snippet: 'title session body excerpt' },
-          { sessionId: sid('unknown'), snippet: 'not in session.list' },
+          { sessionId: contentHit.id, seq: SessionSeq(1), snippet: 'body needle excerpt' },
+          { sessionId: contentHit.id, seq: SessionSeq(2), snippet: 'ignored duplicate excerpt' },
+          { sessionId: titleHit.id, seq: SessionSeq(3), snippet: 'title session body excerpt' },
+          { sessionId: sid('unknown'), seq: SessionSeq(4), snippet: 'not in session.list' },
         ],
         hasMore: false,
       },
@@ -733,6 +733,7 @@ describe('deriveSearchResults', () => {
           pendingInteraction: 'plan-review',
           completed: false,
           archived: false,
+          seq: SessionSeq(3),
           snippet: 'title session body excerpt',
         },
         {
@@ -752,6 +753,7 @@ describe('deriveSearchResults', () => {
           runningSubagentCount: 0,
           completed: false,
           archived: false,
+          seq: SessionSeq(1),
           snippet: 'body needle excerpt',
         },
       ],
@@ -785,8 +787,8 @@ describe('deriveSearchResults', () => {
       noAttention,
       {
         items: [
-          { sessionId: staleBlank.id, snippet: 'stale body' },
-          { sessionId: currentBlank.id, snippet: 'current body' },
+          { sessionId: staleBlank.id, seq: SessionSeq(5), snippet: 'stale body' },
+          { sessionId: currentBlank.id, seq: SessionSeq(6), snippet: 'current body' },
         ],
         hasMore: false,
       },
@@ -821,7 +823,7 @@ describe('deriveSearchResults', () => {
       noArchive,
       'default',
       noAttention,
-      { items: [{ sessionId: sid('body'), snippet: 'needle' }], hasMore: true },
+      { items: [{ sessionId: sid('body'), seq: SessionSeq(2), snippet: 'needle' }], hasMore: true },
       3,
     )
     expect(backendMore.items).toHaveLength(1)

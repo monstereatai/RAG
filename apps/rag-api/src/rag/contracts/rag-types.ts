@@ -78,6 +78,8 @@ export interface PrefetchedFastPath {
 
 /** Historical retrieval options retained by the RAG facade. */
 export interface RetrieveOptions {
+  /** Server-resolved project KB filter. Can only narrow document permissions. */
+  knowledgeBaseDocIds?: ReadonlySet<string>;
   /** 请求级取消信号，贯穿检索与模型流式生成。 */
   signal?: AbortSignal;
   /** 认证上下文中的租户；优先于旧的单租户兼容路径参与 ACL 过滤。 */

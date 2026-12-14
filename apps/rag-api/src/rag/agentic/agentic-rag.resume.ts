@@ -12,6 +12,10 @@ import { adaptStoredQueryPlan } from '../planning/query-plan';
 import { Command, interrupt } from '@langchain/langgraph';
 import { RunnableConfig } from '@langchain/core/runnables';
 import { AgenticRagEvidence } from './agentic-rag.evidence';
+import {
+  resolveRetrievalScope,
+  resolveRetrievalTenantId,
+} from '../retrieval/scope-policy';
 
 export class AgenticRagResume extends AgenticRagEvidence {
   /**
@@ -35,17 +39,27 @@ export class AgenticRagResume extends AgenticRagEvidence {
     const retrieveOptions = config?.configurable?.retrieveOptions as
       | RetrieveOptions
       | undefined;
+    const tenantId = retrieveOptions
+      ? resolveRetrievalTenantId(retrieveOptions)
+      : undefined;
+    const effectiveScope = retrieveOptions
+      ? resolveRetrievalScope(retrieveOptions)
+      : undefined;
     if (retrievedChunks.length > 0) {
       if (userId && this.documentPermissions) {
         const allowedDocIds = await this.documentPermissions.getAllowedDocIds(
           userId,
           retrieveOptions?.roles ?? [],
           retrieveOptions?.departmentIds ?? [],
-          retrieveOptions?.tenantId,
+          tenantId,
           retrieveOptions?.trustedAdminPrincipal,
+          effectiveScope?.projectId,
         );
-        retrievedChunks = retrievedChunks.filter((chunk) =>
-          allowedDocIds.has(chunk.docId),
+        retrievedChunks = retrievedChunks.filter(
+          (chunk) =>
+            allowedDocIds.has(chunk.docId) &&
+            this.retrievalCapability.matchesScope(chunk, effectiveScope) &&
+            this.retrievalCapability.isLifecycleVisible(chunk, effectiveScope),
         );
       } else {
         retrievedChunks = [];
@@ -266,6 +280,7 @@ export class AgenticRagResume extends AgenticRagEvidence {
       queryIntent?: unknown;
       planVersion?: unknown;
     };
+    retrieveOptions.tenantId = resolveRetrievalTenantId(retrieveOptions);
     const queryPlan = retrieveOptions.queryPlan
       ? adaptStoredQueryPlan(
           retrieveOptions.queryPlan,

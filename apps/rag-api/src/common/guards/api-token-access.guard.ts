@@ -19,7 +19,7 @@ export class ApiTokenAccessGuard implements CanActivate {
     try {
       return await this.serviceTokenGuard.canActivate(context);
     } catch {
-      return this.jwtAuthGuard.canActivate(context);
+      return this.jwtAuthGuard.authenticateHttp(context);
     }
   }
 }

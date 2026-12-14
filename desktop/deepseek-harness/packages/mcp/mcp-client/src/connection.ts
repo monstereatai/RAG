@@ -141,6 +141,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   const incompleteDisposalMessage = `${label}: transport closure could not be confirmed during disposal — server shutdown may be incomplete`
   const opts: ToolBridgeOptions = {
     registrationFailure: 'contain',
+    ...(config.transport === 'streamable-http' ? { endpoint: config.url } : {}),
     serverName: config.serverName,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
   }

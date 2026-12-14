@@ -164,8 +164,8 @@ describe('RagAdminService index reconciliation', () => {
             actual: 2,
           }) as unknown,
           milvus: expect.objectContaining({
-            status: 'ok',
-            actual: 2,
+            status: 'skipped',
+            reason: 'main_document_chunks_migrated_to_elasticsearch',
           }) as unknown,
           graph: expect.objectContaining({ status: 'skipped' }) as unknown,
           retrievalDescriptions: expect.objectContaining({
@@ -227,7 +227,11 @@ describe('RagAdminService index reconciliation', () => {
     );
   });
 
-  it('distinguishes an index mismatch from an unavailable vector store', async () => {
+  it('does not audit the retired main-document vector index', async () => {
+    const vectorStoreProvider = {
+      getRuntimeStatus: jest.fn().mockReturnValue({ available: false }),
+      countByDocId: jest.fn(),
+    };
     const service = createService({
       elasticsearchProvider: {
         getIndexCountsByDocId: jest.fn().mockResolvedValue({
@@ -236,24 +240,22 @@ describe('RagAdminService index reconciliation', () => {
           documentCount: 1,
         }),
       },
-      vectorStoreProvider: {
-        getRuntimeStatus: jest.fn().mockReturnValue({ available: false }),
-        countByDocId: jest.fn(),
-      },
+      vectorStoreProvider,
     });
 
     const result = await service.auditDocumentIndexes(10);
 
     expect(result.issueCount).toBe(1);
     expect(result.issues[0].reasons).toEqual(
-      expect.arrayContaining([
-        'elasticsearch_index_count_mismatch',
-        'milvus_unavailable',
-      ]),
+      expect.arrayContaining(['elasticsearch_index_count_mismatch']),
     );
     expect(result.issues[0].checks.milvus).toEqual(
-      expect.objectContaining({ status: 'unavailable' }),
+      expect.objectContaining({
+        status: 'skipped',
+        reason: 'main_document_chunks_migrated_to_elasticsearch',
+      }),
     );
+    expect(vectorStoreProvider.countByDocId).not.toHaveBeenCalled();
   });
 
   it('detects stale BM25 and Elasticsearch index generations', async () => {
@@ -262,6 +264,7 @@ describe('RagAdminService index reconciliation', () => {
         find: jest.fn().mockResolvedValue([
           {
             docId: 'doc-1',
+            chunkType: 'leaf',
             contentHash: 'chunk-hash',
             indexGeneration: 'generation-v2',
           },

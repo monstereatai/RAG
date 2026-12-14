@@ -1,12 +1,18 @@
+import { collaborationSearchDefaults } from './collaboration-shortcut.ts'
 import * as React from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-production-workflow/remote'
@@ -14,23 +20,18 @@ import clsx from 'clsx'
 import { IconChecklistOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import agentOpsRemote from '@deepseek-ai/dsh-client-ui-production-workflow/remote'
 import { CollaborationPanel, type CollaborationPanelInjected } from './CollaborationPanel.tsx'
-import { TaskCenterPage } from './TaskCenterPage.tsx'
-import { TaskCenterLoading, TaskCenterLogin } from './TaskCenterLogin.tsx'
-import { WorkBuddyPage, type WorkBuddyInjected } from './WorkBuddyPage.tsx'
+import { WorkBuddyPage, type WorkBuddyDigitalEmployee, type WorkBuddyInjected, type WorkBuddyRoleFamily } from './WorkBuddyPage.tsx'
+import type { WorkBuddyDocumentPreview, WorkBuddyKnowledgeHit, WorkBuddyKnowledgeSearchPage, WorkBuddyProjectDocumentPage, WorkBuddyProjectPage } from './KnowledgeCenter.tsx'
+import type { WorkBuddyWorkspaceLinksPage } from './WorkBuddyPage.tsx'
 import { WorkBuddyLauncher } from './WorkBuddyLauncher.tsx'
+import { TaskCenterContainer } from './TaskCenterContainer.ts'
+import type { TaskCenterInjected } from './TaskCenterContainer.ts'
 import { en, NS, zh } from './locales.ts'
-import { isExpectedArtifactListConflict } from './artifact-status.ts'
-import { optimisticWorkflowRow, preserveWorkflowRow, upsertWorkflowRow } from './workflow-list.ts'
-import type {
-  CodingTaskRequest,
-  ProductionArtifactTarget,
-  StartProductionWorkflowRequest,
-} from '../types.ts'
 import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import styles from './TaskCenterPage.module.css'
 
 export const inject = [
-  'remote', 'slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'pluginNavigation', 'sidebarRight',
+  'remote', 'slots', 'locale', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'sidebarRight', 'shortcuts',
   'remote.agentPresets', 'remote.skills', 'remote.mcpConnectors',
 ] as const
 
@@ -38,47 +39,185 @@ const PANEL_ID = 'production-workflow' as MainPanelId
 const COLLABORATION_PANEL_ID = 'enterprise-collaboration' as MainPanelId
 const WORKBUDDY_PANEL_ID = 'workbuddy' as MainPanelId
 
-type AgentOpsRemote = Context['remote']['ragAgentOps']
-
-interface TaskCenterInjected {
-  fetchSession: AgentOpsRemote['session']
-  login: AgentOpsRemote['login']
-  logout: AgentOpsRemote['logout']
-  fetchWorkflows: AgentOpsRemote['workflows']
-  startWorkflow: AgentOpsRemote['startWorkflow']
-  fetchTasks: AgentOpsRemote['tasks']
-  fetchArtifacts: AgentOpsRemote['artifacts']
-  generateArtifact: AgentOpsRemote['generateArtifact']
-  fetchRuntimeEvents: AgentOpsRemote['runtimeEvents']
-  fetchCodingTask: AgentOpsRemote['codingTask']
-  submitCodingTask: AgentOpsRemote['submitCodingTask']
-  resumeCodingTask: AgentOpsRemote['resumeCodingTask']
-  cancelCodingTask: AgentOpsRemote['cancelCodingTask']
-  reviewCodingTask: AgentOpsRemote['reviewCodingTask']
+function isWorkBuddyRoleFamily(value: string | undefined): value is WorkBuddyRoleFamily {
+  return value === 'generic' || value === 'prod_dev' || value === 'ecommerce' || value === 'data' || value === 'ops'
 }
 
-function messageOf(error: unknown, t: PropsLocale<typeof NS>['t']): string {
-  const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : String(error)
-  if (message === 'E_AGENT_OPS_SESSION_EXPIRED') return t('error.session.expired')
-  if (message === 'E_AGENT_OPS_SESSION_MISSING') return t('error.session.missing')
-  if (message === 'E_AGENT_OPS_TIMEOUT') return t('error.timeout')
-  if (message === 'E_AGENT_OPS_INVALID_AUTH_RESPONSE') return t('error.auth.response')
-  const httpError = /^E_AGENT_OPS_HTTP_(\d+):(.*)$/s.exec(message)
-  return httpError ? t('error.request.http', { status: httpError[1], details: httpError[2] }) : message
+function digitalEmployeesFrom(value: JsonValue): WorkBuddyDigitalEmployee[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return []
+  const page = value
+  if (!Array.isArray(page.items)) return []
+  return page.items.flatMap((item): WorkBuddyDigitalEmployee[] => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return []
+    const row = item
+    if (row.kind !== 'agent' || typeof row.id !== 'string' || typeof row.label !== 'string'
+      || typeof row.jobTitle !== 'string' || typeof row.roleFamily !== 'string'
+      || typeof row.capabilitySummary !== 'string') return []
+    const family = row.roleFamily
+    if (!isWorkBuddyRoleFamily(family)) return []
+    return [{
+      id: row.id,
+      name: row.label,
+      jobTitle: row.jobTitle,
+      roleFamily: family,
+      ...(typeof row.orgUnitId === 'string' ? { orgUnitId: row.orgUnitId } : {}),
+      aliases: Array.isArray(row.aliases) ? row.aliases.filter((alias): alias is string => typeof alias === 'string') : [],
+      capabilitySummary: row.capabilitySummary,
+      favorite: row.favorite === true,
+    }]
+  })
 }
 
-async function unwrap<T>(request: Promise<{ ok: boolean; value?: T; error?: unknown }>, t: PropsLocale<typeof NS>['t']): Promise<T> {
-  const result = await request
-  if (!result.ok) throw new Error(messageOf(result.error, t))
-  return result.value as T
+function workBuddyProjectsFrom(value: JsonValue): WorkBuddyProjectPage {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('E_WORKBUDDY_INVALID_PROJECT_RESPONSE')
+  const rows = Array.isArray(value.items) ? value.items : []
+  const items = rows.flatMap((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return []
+    return item.status === 'active' && typeof item.id === 'string' && typeof item.name === 'string'
+      ? [{ id: item.id, name: item.name }]
+      : []
+  })
+  return { items, nextCursor: typeof value.nextCursor === 'string' ? value.nextCursor : null }
 }
 
-function asRows(value: unknown, ...keys: string[]): unknown[] {
-  if (Array.isArray(value)) return value
-  if (!value || typeof value !== 'object') return []
-  const record = value as Record<string, unknown>
-  for (const key of keys) if (Array.isArray(record[key])) return record[key] as unknown[]
-  return []
+function workBuddyProjectDocumentsFrom(value: JsonValue): WorkBuddyProjectDocumentPage {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !Array.isArray(value.items)) {
+    throw new Error('E_WORKBUDDY_INVALID_PROJECT_DOCUMENTS_RESPONSE')
+  }
+  const items = value.items.flatMap((item): WorkBuddyProjectDocumentPage['items'][number][] => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || typeof item.docId !== 'string' || typeof item.filename !== 'string'
+      || typeof item.createdAt !== 'string' || typeof item.sourceAuthority !== 'string'
+      || typeof item.reviewStatus !== 'string' || typeof item.lifecycleStatus !== 'string'
+      || typeof item.chunkCount !== 'number') return []
+    return [{
+      docId: item.docId,
+      filename: item.filename,
+      createdAt: item.createdAt,
+      title: typeof item.title === 'string' ? item.title : null,
+      summary: typeof item.summary === 'string' ? item.summary : null,
+      docVersion: typeof item.docVersion === 'string' ? item.docVersion : null,
+      sourceAuthority: item.sourceAuthority,
+      reviewStatus: item.reviewStatus,
+      lifecycleStatus: item.lifecycleStatus,
+      chunkCount: item.chunkCount,
+    }]
+  })
+  return { items, nextCursor: typeof value.nextCursor === 'string' ? value.nextCursor : null }
+}
+
+function workBuddyWorkspaceLinksFrom(value: JsonValue): WorkBuddyWorkspaceLinksPage {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('E_WORKBUDDY_INVALID_WORKSPACE_LINK_RESPONSE')
+  const rows = Array.isArray(value.items) ? value.items : []
+  const items = rows.flatMap((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || typeof item.workspaceId !== 'string' || typeof item.projectId !== 'string'
+      || typeof item.createdAt !== 'string') return []
+    return [{
+      workspaceId: item.workspaceId,
+      projectId: item.projectId,
+      projectName: typeof item.projectName === 'string' ? item.projectName : null,
+      projectAvailable: item.projectAvailable === true,
+      createdAt: item.createdAt,
+    }]
+  })
+  return { items, nextCursor: typeof value.nextCursor === 'string' ? value.nextCursor : null }
+}
+
+function workBuddyKnowledgeHitsFrom(value: JsonValue): WorkBuddyKnowledgeHit[] {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('E_WORKBUDDY_INVALID_KNOWLEDGE_RESPONSE')
+  const rows = Array.isArray(value.results) ? value.results : Array.isArray(value.chunks) ? value.chunks : []
+  return rows.flatMap((item, index) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || typeof item.docId !== 'string' || typeof item.content !== 'string') return []
+    const chunkId = typeof item.chunkId === 'string' ? item.chunkId : typeof item.id === 'string' ? item.id : `${item.docId}:${String(index)}`
+    const headingPath = typeof item.headingPath === 'string' ? item.headingPath
+      : Array.isArray(item.headingPath) ? item.headingPath.filter((part): part is string => typeof part === 'string').join(' › ')
+        : undefined
+    return [{
+      id: typeof item.id === 'string' ? item.id : chunkId,
+      docId: item.docId,
+      chunkId,
+      content: item.content,
+      ...(headingPath ? { headingPath } : {}),
+      ...(typeof item.score === 'number' ? { score: item.score } : typeof item.totalScore === 'number' ? { score: item.totalScore } : {}),
+    }]
+  })
+}
+
+function workBuddyKnowledgeSearchFrom(value: JsonValue): WorkBuddyKnowledgeSearchPage {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)
+    || !Array.isArray(value.items)) throw new Error('E_WORKBUDDY_INVALID_KNOWLEDGE_SEARCH_RESPONSE')
+  const items = value.items.flatMap((item): WorkBuddyKnowledgeSearchPage['items'][number][] => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || typeof item.projectId !== 'string' || typeof item.projectName !== 'string'
+      || typeof item.docId !== 'string' || typeof item.chunkId !== 'string' || typeof item.content !== 'string') return []
+    return [{
+      id: typeof item.id === 'string' ? item.id : `${item.projectId}:${item.chunkId}`,
+      docId: item.docId,
+      chunkId: item.chunkId,
+      content: item.content,
+      projectId: item.projectId,
+      projectName: item.projectName,
+      ...(typeof item.headingPath === 'string' ? { headingPath: item.headingPath } : {}),
+      ...(typeof item.score === 'number' ? { score: item.score } : {}),
+      ...(typeof item.truncated === 'boolean' ? { snippetTruncated: item.truncated } : {}),
+    }]
+  })
+  return {
+    items,
+    nextCursor: typeof value.nextCursor === 'string' ? value.nextCursor : null,
+    unavailableProjectCount: typeof value.unavailableProjectCount === 'number' ? value.unavailableProjectCount : 0,
+  }
+}
+
+function workBuddyDocumentFrom(value: JsonValue): WorkBuddyDocumentPreview {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)
+    || typeof value.docId !== 'string' || typeof value.filename !== 'string') {
+    throw new Error('E_WORKBUDDY_INVALID_DOCUMENT_RESPONSE')
+  }
+  const metadata = typeof value.metadata === 'object' && value.metadata !== null && !Array.isArray(value.metadata)
+    ? value.metadata : undefined
+  const summary = typeof value.summary === 'string' ? value.summary
+    : typeof metadata?.summary === 'string' ? metadata.summary : undefined
+  const title = typeof metadata?.title === 'string' ? metadata.title : undefined
+  const preview = typeof value.preview === 'object' && value.preview !== null && !Array.isArray(value.preview)
+    ? value.preview : undefined
+  const previewItems = Array.isArray(preview?.items) ? preview.items.flatMap((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)
+      || typeof item.chunkId !== 'string' || typeof item.content !== 'string') return []
+    return [{
+      chunkId: item.chunkId,
+      content: item.content,
+      ...(typeof item.headingPath === 'string' ? { headingPath: item.headingPath } : {}),
+    }]
+  }) : undefined
+  const ingestion = typeof value.ingestion === 'object' && value.ingestion !== null && !Array.isArray(value.ingestion)
+    && typeof value.ingestion.status === 'string' && typeof value.ingestion.stage === 'string'
+    && typeof value.ingestion.progress === 'number' && typeof value.ingestion.updatedAt === 'string'
+    ? {
+      status: value.ingestion.status,
+      stage: value.ingestion.stage,
+      progress: value.ingestion.progress,
+      updatedAt: value.ingestion.updatedAt,
+    } : undefined
+  return {
+    docId: value.docId,
+    filename: value.filename,
+    ...(typeof value.createdAt === 'string' ? { createdAt: value.createdAt } : {}),
+    ...(typeof value.docVersion === 'string' || value.docVersion === null ? { docVersion: value.docVersion } : {}),
+    ...(typeof value.sourceAuthority === 'string' ? { sourceAuthority: value.sourceAuthority } : {}),
+    ...(typeof value.reviewStatus === 'string' ? { reviewStatus: value.reviewStatus } : {}),
+    ...(typeof value.projectId === 'string' || value.projectId === null ? { projectId: value.projectId } : {}),
+    ...(summary ? { summary } : {}),
+    ...(title ? { metadata: { title } } : {}),
+    ...(previewItems ? { preview: {
+      items: previewItems,
+      truncated: preview?.truncated === true,
+      nextCursor: typeof preview?.nextCursor === 'string' ? preview.nextCursor : null,
+    } } : {}),
+    ...(ingestion ? { ingestion } : {}),
+  }
 }
 
 function PanelIcon({ size, active }: PropsRuntime<'sidebar.panellist'>) {
@@ -88,193 +227,32 @@ function PanelIcon({ size, active }: PropsRuntime<'sidebar.panellist'>) {
   })
 }
 
-function TaskCenterContainer({
-  t,
-  fetchSession,
-  login,
-  logout,
-  fetchWorkflows,
-  startWorkflow,
-  fetchTasks,
-  fetchArtifacts,
-  generateArtifact,
-  fetchRuntimeEvents,
-  fetchCodingTask,
-  submitCodingTask,
-  resumeCodingTask,
-  cancelCodingTask,
-  reviewCodingTask,
-}: InjectFace<TaskCenterInjected> & PropsLocale<typeof NS>) {
-  const [authenticated, setAuthenticated] = React.useState<boolean>()
-  const [authBusy, setAuthBusy] = React.useState(false)
-  const [authError, setAuthError] = React.useState<string>()
-  const [workflows, setWorkflows] = React.useState<unknown[]>([])
-  const [tasks, setTasks] = React.useState<unknown[]>([])
-  const [artifacts, setArtifacts] = React.useState<unknown[]>([])
-  const [events, setEvents] = React.useState<unknown[]>([])
-  const [taskDetail, setTaskDetail] = React.useState<unknown>()
-  const [selectedThreadId, setSelectedThreadId] = React.useState<string>()
-  const [selectedTaskId, setSelectedTaskId] = React.useState<string>()
-  const [loading, setLoading] = React.useState(false)
-  const [error, setError] = React.useState<string>()
-
-  const refresh = React.useCallback(async (
-    threadId = selectedThreadId,
-    taskId = selectedTaskId,
-    acceptedWorkflow?: Record<string, unknown> & { threadId: string },
-  ) => {
-    setLoading(true)
-    setError(undefined)
-    try {
-      const workflowRows = asRows(await unwrap(fetchWorkflows(), t), 'workflows', 'items')
-      setWorkflows(acceptedWorkflow
-        ? preserveWorkflowRow(workflowRows, acceptedWorkflow)
-        : workflowRows)
-      const firstWorkflow = workflowRows.find(item => item && typeof item === 'object'
-        && typeof (item as Record<string, unknown>).threadId === 'string') as Record<string, unknown> | undefined
-      const targetThreadId = threadId ?? (typeof firstWorkflow?.threadId === 'string' ? firstWorkflow.threadId : undefined)
-      if (!targetThreadId) {
-        setSelectedThreadId(undefined)
-        setSelectedTaskId(undefined)
-        setTasks([])
-        setArtifacts([])
-        setEvents([])
-        setTaskDetail(undefined)
-        return
-      }
-      setSelectedThreadId(targetThreadId)
-      const [taskResult, artifactResult, eventResult] = await Promise.allSettled([
-        unwrap(fetchTasks(targetThreadId), t),
-        unwrap(fetchArtifacts(targetThreadId), t),
-        unwrap(fetchRuntimeEvents(targetThreadId, undefined), t),
-      ])
-      if (taskResult.status === 'rejected') throw taskResult.reason
-      const taskRows = asRows(taskResult.value, 'tasks', 'items')
-      setTasks(taskRows)
-      setArtifacts(artifactResult.status === 'fulfilled' ? asRows(artifactResult.value, 'artifacts', 'items') : [])
-      setEvents(eventResult.status === 'fulfilled' ? asRows(eventResult.value, 'events', 'items') : [])
-      if (artifactResult.status === 'rejected' && !isExpectedArtifactListConflict(artifactResult.reason)) {
-        setError(t('error.artifacts', { error: messageOf(artifactResult.reason, t) }))
-      }
-      else if (eventResult.status === 'rejected') setError(t('error.events', { error: messageOf(eventResult.reason, t) }))
-
-      const requestedTask = taskId ?? taskRows.find(item => item && typeof item === 'object'
-        && typeof ((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).taskId) === 'string') as Record<string, unknown> | undefined
-      const resolvedTaskId = typeof requestedTask === 'string' ? requestedTask
-        : requestedTask && typeof (requestedTask.id ?? requestedTask.taskId) === 'string'
-          ? String(requestedTask.id ?? requestedTask.taskId) : undefined
-      setSelectedTaskId(resolvedTaskId)
-      const selectedTask = taskRows.find((item) => {
-        if (!item || typeof item !== 'object') return false
-        const row = item as Record<string, unknown>
-        return String(row.id ?? row.taskId) === resolvedTaskId
-      }) as Record<string, unknown> | undefined
-      setTaskDetail(resolvedTaskId && selectedTask?.taskType === 'coding_task'
-        ? await unwrap(fetchCodingTask(targetThreadId, resolvedTaskId), t) : undefined)
-    } catch (cause) {
-      setError(t('error.refresh', { error: messageOf(cause, t) }))
-    } finally {
-      setLoading(false)
-    }
-  }, [fetchWorkflows, fetchTasks, fetchArtifacts, fetchRuntimeEvents, fetchCodingTask, selectedTaskId, selectedThreadId, t])
-  const refreshRef = React.useRef(refresh)
-  refreshRef.current = refresh
-
-  React.useEffect(() => {
-    let active = true
-    void unwrap(fetchSession(), t).then((value) => {
-      const configured = Boolean(value && typeof value === 'object' && (value as Record<string, unknown>).configured)
-      if (!active) return
-      setAuthenticated(configured)
-      if (configured) void refreshRef.current(undefined, undefined)
-    }).catch((cause) => {
-      if (!active) return
-      setAuthenticated(false)
-      setAuthError(messageOf(cause, t))
-    })
-    return () => { active = false }
-  }, [fetchSession, t])
-
-  if (authenticated === undefined) {
-    return React.createElement(TaskCenterLoading, { t })
-  }
-
-  if (!authenticated) {
-    return React.createElement(TaskCenterLogin, {
-      busy: authBusy,
-      ...(authError === undefined ? {} : { error: authError }),
-      t,
-      onLogin: async (username: string, password: string) => {
-        setAuthBusy(true)
-        setAuthError(undefined)
-        try {
-          await unwrap(login(username, password), t)
-          setAuthenticated(true)
-          await refreshRef.current(undefined, undefined)
-        } catch (cause) {
-          setAuthError(messageOf(cause, t))
-        } finally {
-          setAuthBusy(false)
-        }
-      },
-    })
-  }
-
-  return React.createElement(TaskCenterPage, {
-    t,
-    workflows,
-    tasks,
-    artifacts,
-    events,
-    taskDetail,
-    loading,
-    error: error ?? null,
-    selectedThreadId: selectedThreadId ?? null,
-    selectedTaskId: selectedTaskId ?? null,
-    onSelectWorkflow: (threadId) => { setSelectedTaskId(undefined); void refresh(threadId, undefined) },
-    onSelectTask: (taskId) => { void refresh(selectedThreadId, taskId) },
-    onRefresh: () => refresh(),
-    onStartWorkflow: async (request: StartProductionWorkflowRequest) => {
-      const accepted = optimisticWorkflowRow(await unwrap(startWorkflow(request), t), request)
-      if (!accepted) throw new Error(t('workflow.error.id'))
-      setWorkflows(current => upsertWorkflowRow(current, accepted))
-      setSelectedThreadId(accepted.threadId)
-      setSelectedTaskId(undefined)
-      setTasks([])
-      setArtifacts([])
-      setEvents([])
-      setTaskDetail(undefined)
-      await refresh(accepted.threadId, undefined, accepted)
-      return accepted.threadId
-    },
-    onGenerateArtifact: async (threadId: string, target: ProductionArtifactTarget) =>
-      unwrap(generateArtifact(threadId, target), t),
-    onLogout: async () => {
-      await unwrap(logout(), t)
-      setAuthenticated(false)
-      setWorkflows([])
-      setTasks([])
-      setArtifacts([])
-      setEvents([])
-      setTaskDetail(undefined)
-    },
-    onSubmitCodingTask: async (request: CodingTaskRequest) => { await unwrap(submitCodingTask(request), t) },
-    onResumeTask: async (threadId, taskId) => { await unwrap(resumeCodingTask(threadId, taskId), t) },
-    onCancelTask: async (threadId, taskId, reason) => { await unwrap(cancelCodingTask(threadId, taskId, reason), t) },
-    onReviewTask: async (threadId, taskId, decision, comment, remediationTaskId) => {
-      await unwrap(reviewCodingTask({
-        threadId,
-        taskId,
-        decision,
-        ...(comment ? { comment } : {}),
-        ...(remediationTaskId ? { remediationTaskId } : {}),
-      }), t)
-    },
-  })
-}
 
 function registerUi(ctx: Context): void {
-  const remote = ctx.remote.ragAgentOps as AgentOpsRemote
+  const connectorSettingsAvailable = createSnapshotStore(false)
+  const collaborationSearchFocusRequest = createSnapshotStore(0)
+  ctx.effect(() => ctx.shortcuts.register({
+    id: 'collaboration.search' as ShortcutCommandId,
+    label: () => ctx.locale.resolveText({ zh: zh['collaboration.searchShortcut'], en: en['collaboration.searchShortcut'] }),
+    aliases: ['enterprise search', 'collaboration search'],
+    defaults: collaborationSearchDefaults,
+    regions: ['page', 'editable'],
+    modals: [],
+    resolve: ({ modal }) => modal === null ? {
+      status: 'handled',
+      run: () => {
+        ctx.layout.selectPanel(COLLABORATION_PANEL_ID)
+        collaborationSearchFocusRequest.set(collaborationSearchFocusRequest.getSnapshot() + 1)
+      },
+    } : { status: 'pass' },
+  }), 'production-workflow: collaboration search shortcut')
+  ctx.inject(['pluginNavigation'], (scope) => {
+    scope.effect(() => {
+      connectorSettingsAvailable.set(true)
+      return () => { connectorSettingsAvailable.set(false) }
+    }, 'production-workflow: connector settings navigation')
+  })
+  const remote = ctx.remote.ragAgentOps
   const taskCenterInjected: TaskCenterInjected = {
     fetchSession: (...args) => remote.session(...args),
     login: (...args) => remote.login(...args),
@@ -296,6 +274,18 @@ function registerUi(ctx: Context): void {
     remoteLogin: (...args) => remote.collaborationLogin(...args),
     remoteLogout: (...args) => remote.collaborationLogout(...args),
     remoteList: (...args) => remote.collaborationList(...args),
+    searchResources: (...args) => remote.collaborationSearchResources(...args),
+    searchMessages: (...args) => remote.collaborationSearchMessages(...args),
+    searchTasks: (...args) => remote.collaborationSearchTasks(...args),
+    searchSessions: async (query, signal) => {
+      const result = await ctx.sessions.search(query, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return result.value
+    },
+    openSession: (sessionId, seq) => { ctx.uiWorkspace.openSession(sessionId, seq) },
+    searchFocusRequest: collaborationSearchFocusRequest,
+    workflowList: (...args) => remote.collaborationWorkflowList(...args),
+    workflowApprovals: (...args) => remote.collaborationWorkflowApprovals(...args),
     remoteCreate: (...args) => remote.collaborationCreate(...args),
     remoteMessage: (...args) => remote.collaborationMessage(...args),
     projectSources: (...args) => remote.collaborationProjectSources(...args),
@@ -303,6 +293,13 @@ function registerUi(ctx: Context): void {
     messageProject: (...args) => remote.collaborationMessageProject(...args),
     projectChoices: (...args) => remote.collaborationProjectChoices(...args),
     remoteMessages: (...args) => remote.collaborationMessages(...args),
+    messagePrefs: (...args) => remote.collaborationMessagePrefs(...args),
+    patchMessagePrefs: (...args) => remote.collaborationPatchMessagePrefs(...args),
+    remoteMessageStream: (...args) => remote.collaborationMessageStream(...args),
+    agentResults: (...args) => remote.collaborationAgentResults(...args),
+    remoteAttachment: (...args) => remote.collaborationAttachment(...args),
+    notifications: (...args) => remote.collaborationNotifications(...args),
+    readNotification: (...args) => remote.collaborationReadNotification(...args),
     remoteSend: (...args) => remote.collaborationSend(...args),
     profile: (...args) => remote.collaborationProfile(...args),
     members: (...args) => remote.collaborationMembers(...args),
@@ -321,6 +318,35 @@ function registerUi(ctx: Context): void {
     workflowApproval: (...args) => remote.collaborationWorkflowApproval(...args),
     workflowAction: (...args) => remote.collaborationWorkflowAction(...args),
     workflowOutputs: (...args) => remote.collaborationWorkflowOutputs(...args),
+    artifactCenter: (...args) => remote.collaborationArtifactCenter(...args),
+    searchArtifacts: (...args) => remote.collaborationSearchArtifacts(...args),
+    localWorkspaceList: ctx.workspaces.list,
+    fetchProjectWorkspaceLinks: async (projectId, cursor, signal) => {
+      const result = await remote.collaborationWorkspaceLinks(cursor, projectId, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyWorkspaceLinksFrom(result.value)
+    },
+    openWorkspace: async (workspaceId, prompt) => {
+      if (prompt !== undefined) {
+        ctx.uiWorkspace.startSession(workspaceId as Parameters<typeof ctx.uiWorkspace.openWorkspace>[0], {
+          agentPreset: 'standard', prompt, whenDraftExists: 'append',
+        })
+        return
+      }
+      await ctx.uiWorkspace.openWorkspace(
+        workspaceId as Parameters<typeof ctx.uiWorkspace.openWorkspace>[0],
+      )
+    },
+    searchKnowledge: async (query, cursor, signal) => {
+      const result = await remote.collaborationKnowledgeSearchProjects(query, cursor, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyKnowledgeSearchFrom(result.value)
+    },
+    fetchKnowledgeDocument: async (projectId, docId, cursor, signal) => {
+      const result = await remote.collaborationDocument(projectId, docId, cursor, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyDocumentFrom(result.value)
+    },
     workflowArtifact: (...args) => remote.collaborationWorkflowArtifact(...args),
     ecommerce: (...args) => remote.collaborationEcommerce(...args),
     analytics: (...args) => remote.collaborationAnalytics(...args),
@@ -334,10 +360,53 @@ function registerUi(ctx: Context): void {
     setResource: (...args) => remote.collaborationSetResource(...args),
   }
   const workBuddyInjected: WorkBuddyInjected = {
+    hooks: { pluginNavigation: connectorSettingsAvailable },
     fetchExperts: async () => {
       const result = await ctx.remote.agentPresets.list()
       if (!result.ok) throw new Error(result.error.message)
       return result.value.presets
+    },
+    fetchDigitalEmployees: async (query, signal) => {
+      const result = await remote.collaborationDirectory(query, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return digitalEmployeesFrom(result.value)
+    },
+    setDigitalEmployeeFavorite: async (id, favorite, signal) => {
+      const result = await remote.collaborationAgentFavorite(id, favorite, signal)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+    fetchKnowledgeProjects: async (cursor, signal) => {
+      const result = await remote.collaborationList('projects', cursor, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyProjectsFrom(result.value)
+    },
+    fetchProjectDocuments: async (projectId, cursor, signal) => {
+      const result = await remote.collaborationProjectDocuments(projectId, cursor, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyProjectDocumentsFrom(result.value)
+    },
+    fetchWorkspaceLinks: async (cursor, signal) => {
+      const result = await remote.collaborationWorkspaceLinks(cursor, null, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyWorkspaceLinksFrom(result.value)
+    },
+    linkWorkspace: async (projectId, workspaceId, signal) => {
+      const result = await remote.collaborationLinkWorkspace(projectId, workspaceId, signal)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+    unlinkWorkspace: async (workspaceId, signal) => {
+      const result = await remote.collaborationUnlinkWorkspace(workspaceId, signal)
+      if (!result.ok) throw new Error(result.error.message)
+    },
+    searchProjectKnowledge: async (projectId, query, signal) => {
+      const result = await remote.collaborationKnowledgeSearch(projectId, query, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyKnowledgeHitsFrom(result.value)
+    },
+    fetchKnowledgeDocument: async (projectId, docId, cursor, signal) => {
+      const result = await remote.collaborationDocument(projectId, docId, cursor, signal)
+      if (!result.ok) throw new Error(result.error.message)
+      return workBuddyDocumentFrom(result.value)
     },
     fetchSkills: async (sessionId, signal) => {
       const result = await ctx.remote.skills.list({ sessionId }, signal)
@@ -353,7 +422,7 @@ function registerUi(ctx: Context): void {
     openSkillFile: (sessionId, cwd, path) => {
       ctx.sidebarRight.openResource(fileAddressFor(sessionId, cwd, path))
     },
-    openConnectorSettings: () => { ctx.pluginNavigation.openItem('mcp-connectors') },
+    openConnectorSettings: () => { ctx.get('pluginNavigation')?.openItem('mcp-connectors') },
   }
   ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -390,7 +459,7 @@ function registerUi(ctx: Context): void {
     id: 'workbuddy',
     order: 0,
     locale: NS,
-    inject: () => ({ onOpen: () => ctx.layout.selectPanel(WORKBUDDY_PANEL_ID) }),
+    inject: () => ({ onOpen: () => { ctx.layout.selectPanel(WORKBUDDY_PANEL_ID) } }),
   }, WorkBuddyLauncher))
 }
 
@@ -399,7 +468,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(agentOpsRemote)
   const ui = ctx.inject([
     'remote.ragAgentOps', 'remote.agentPresets', 'remote.skills', 'remote.mcpConnectors',
-    'slots', 'layout', 'sessions', 'uiWorkspace', 'pluginNavigation', 'sidebarRight',
+    'slots', 'layout', 'sessions', 'workspaces', 'uiWorkspace', 'sidebarRight', 'shortcuts',
   ], registerUi)
   try {
     await ui

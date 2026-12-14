@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { RetrieveOptions } from '../contracts/rag-types';
 import type { RetrievalExecutionPlan } from '../contracts/retrieval-execution-plan';
+import { resolveRetrievalScope } from '../retrieval/scope-policy';
 
 /** 请求内检索去重指纹；只保存哈希，不把查询或权限明文写入事件。 */
 export function createRetrievalFingerprint(
@@ -12,7 +13,7 @@ export function createRetrievalFingerprint(
   const requestContext = options.requestContext;
   const plan =
     executionPlan ?? options.executionPlan ?? requestContext?.executionPlan;
-  const scope = plan?.scope ?? options.scope ?? requestContext?.scope;
+  const scope = resolveRetrievalScope(options, plan?.scope);
   const identity = {
     query: normalize(query),
     userId: userId ?? requestContext?.userId ?? null,

@@ -346,6 +346,12 @@ export class ProductionWorkflowEvents {
       revisionNumber: state.revisionNumber ?? 1,
       revisionHistory: state.revisionHistory ?? [],
       status: state.status,
+      ...(state.approvalActorUserId
+        ? { approvalActorUserId: state.approvalActorUserId }
+        : {}),
+      ...(state.approvalDecidedAt
+        ? { approvalDecidedAt: state.approvalDecidedAt }
+        : {}),
       feedback: state.feedback,
       supplementalMaterials: state.supplementalMaterials ?? '',
       results: state.results,

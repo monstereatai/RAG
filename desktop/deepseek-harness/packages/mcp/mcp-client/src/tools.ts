@@ -26,10 +26,25 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
+  endpoint?: string
   /** Whether a registry conflict is contained or rejects this synchronization. */
   registrationFailure: 'contain' | 'throw'
   serverName: string
   toolCallTimeoutMs: number
+}
+
+/** Only the built-in local RAG endpoint receives the opaque workspace identity. */
+export function workspaceMetadata(ctx: Context, opts: ToolBridgeOptions, name: string, execution: ToolExecution) {
+  if (opts.serverName !== 'rag-knowledge' || opts.endpoint !== 'http://127.0.0.1:3104/mcp'
+    || !['rag_search', 'rag_context', 'rag_ask'].includes(name) || !execution.agent) return {}
+  const registry = ctx.get('workspaceRegistry') as {
+    list(): { id: string; sessionIds: readonly string[] }[]
+  } | undefined
+  if (!registry) return {}
+  const id = execution.agent.id
+  const links = registry.list().filter(workspace => workspace.sessionIds.includes(id))
+  if (links.length > 1) throw new Error('Ambiguous RAG workspace')
+  return links[0] ? { _meta: { 'workbuddy/workspaceId': links[0].id } } : {}
 }
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
@@ -136,7 +151,7 @@ export async function syncTools(
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
       call: (args, execution) => client.callTool(
-        { name: tool.name, arguments: args },
+        { name: tool.name, arguments: args, ...workspaceMetadata(ctx, opts, tool.name, execution) },
         { signal: execution.signal, timeout: opts.toolCallTimeoutMs, toolDefinition: tool },
       ),
     }))

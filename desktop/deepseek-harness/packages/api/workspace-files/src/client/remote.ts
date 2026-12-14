@@ -35,7 +35,7 @@ export interface SupervisedStreamOptions<Item> {
 }
 
 /** The `workspaceFiles` namespace methods this package calls, as the generated Remote declares them. */
-export type WorkspaceFilesNamespace = Pick<ClientRemote['workspaceFiles'], 'stat' | 'changes'>
+export type WorkspaceFilesNamespace = Pick<ClientRemote['workspaceFiles'], 'stat' | 'changes' | 'search'>
 
 /** The Client Remote as this package sees it. */
 export interface WorkspaceFilesRemote {

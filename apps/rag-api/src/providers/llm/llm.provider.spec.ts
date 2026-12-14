@@ -14,10 +14,14 @@ describe('LlmProvider request model selection', () => {
     getModel: jest.fn(),
   };
 
+  const providerConfig: Record<string, unknown> = {
+    'llm.provider': 'qwen',
+    'llm.qwen.apiKey': 'test-qwen-key',
+    'llm.deepseek.apiKey': 'test-deepseek-key',
+    'llm.zhipu.apiKey': 'test-zhipu-key',
+  };
   const config = {
-    get: jest.fn((key: string) =>
-      key === 'llm.provider' ? 'qwen' : undefined,
-    ),
+    get: jest.fn((key: string) => providerConfig[key]),
   };
   const service = new LlmProvider(
     config as never,
@@ -28,9 +32,7 @@ describe('LlmProvider request model selection', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
-    config.get.mockImplementation((key: string) =>
-      key === 'llm.provider' ? 'qwen' : undefined,
-    );
+    config.get.mockImplementation((key: string) => providerConfig[key]);
     qwen.invoke.mockResolvedValue('qwen answer');
     deepseek.invoke.mockResolvedValue('deepseek answer');
     zhipu.invoke.mockResolvedValue('zhipu answer');
@@ -83,7 +85,7 @@ describe('LlmProvider request model selection', () => {
 
   it('counts direct vision and embedding calls in the shared request budget', async () => {
     config.get.mockImplementation((key: string) => {
-      if (key === 'llm.provider') return 'qwen';
+      if (key in providerConfig) return providerConfig[key];
       if (key === 'llm.requestBudget.maxCalls') return 1;
       return undefined;
     });
@@ -108,7 +110,7 @@ describe('LlmProvider request model selection', () => {
 
   it('propagates the request AbortSignal through direct model and structured Runnable calls', async () => {
     config.get.mockImplementation((key: string) => {
-      if (key === 'llm.provider') return 'qwen';
+      if (key in providerConfig) return providerConfig[key];
       if (key === 'llm.gateway.fallbackEnabled') return false;
       return undefined;
     });

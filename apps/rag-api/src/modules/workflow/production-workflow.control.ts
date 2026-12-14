@@ -4,6 +4,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { normalizeProductionRoles } from './production-workflow.plan';
 import {
@@ -181,6 +182,7 @@ export class ProductionWorkflowControl {
             true,
             approvalCheckpointIdentity,
             attempt.attempt,
+            job.approvalActorUserId ?? job.userId,
           );
         } else if (job.operation === 'revise') {
           await this.revise(
@@ -545,13 +547,13 @@ export class ProductionWorkflowControl {
     allowCheckpointRecovery = false,
     approvalCheckpointIdentity?: WorkflowApprovalCheckpointIdentity,
     queueAttempt = 1,
+    approvalActorUserId = userId,
   ) {
     const current = await this.context.state.getOwnedState(
       threadId,
       userId,
       tenantId,
     );
-    await this.requireActiveProjectForApproval(current);
     if (!allowCheckpointRecovery)
       this.requireCurrentApprovalCheckpoint(dto, current);
     await this.context.state.ensureRun(current);
@@ -559,11 +561,17 @@ export class ProductionWorkflowControl {
       throw new Error('a rejected approval is awaiting persistence');
     }
     if (dto.approval === 'rejected' && current.status === 'revision_required') {
+      await this.requireApprovalActorForState(
+        current,
+        approvalActorUserId,
+        tenantId,
+      );
       return this.context.revision.rejectForRevision(
         threadId,
         current,
         dto,
         userId,
+        approvalActorUserId,
       );
     }
     if (allowCheckpointRecovery && dto.approval === 'approved') {
@@ -622,6 +630,11 @@ export class ProductionWorkflowControl {
         throw new Error('审批任务与当前待审批批次不匹配，拒绝应用旧审批。');
       }
     }
+    await this.requireApprovalActorForState(
+      current,
+      approvalActorUserId,
+      tenantId,
+    );
     if (current.status !== 'pending_approval') {
       throw new ConflictException(
         `workflow is not pending approval: ${current.status}`,
@@ -639,6 +652,7 @@ export class ProductionWorkflowControl {
         current,
         dto,
         userId,
+        approvalActorUserId,
       );
     }
     if (
@@ -659,6 +673,8 @@ export class ProductionWorkflowControl {
         approval: dto.approval,
         feedback: dto.feedback?.trim() ?? '',
         rerunRoles: dto.rerunRoles ?? [],
+        approvalActorUserId,
+        approvalDecidedAt: new Date().toISOString(),
       },
       this.context.events.config(threadId),
     );
@@ -679,14 +695,15 @@ export class ProductionWorkflowControl {
     userId: string,
     tenantId?: string,
   ) {
-    const current = await this.context.state.getOwnedState(
+    const current = await this.getApprovalStateForActor(
       threadId,
       userId,
       tenantId,
     );
-    await this.requireActiveProjectForApproval(current);
+    await this.requireApprovalActorForState(current, userId, tenantId);
     this.requireCurrentApprovalCheckpoint(dto, current);
     await this.context.state.ensureRun(current);
+    const ownerUserId = current.userId;
     if (current.status !== 'pending_approval') {
       if (
         dto.approval === 'rejected' &&
@@ -696,6 +713,7 @@ export class ProductionWorkflowControl {
           threadId,
           current,
           dto,
+          ownerUserId,
           userId,
         );
       }
@@ -704,18 +722,29 @@ export class ProductionWorkflowControl {
       );
     }
     if (dto.approval === 'rejected') {
-      return this.resume(threadId, dto, userId, tenantId);
+      return this.resume(
+        threadId,
+        dto,
+        ownerUserId,
+        tenantId,
+        false,
+        undefined,
+        1,
+        userId,
+      );
     }
     const pending = {
       ...current,
       status: 'running' as const,
       approval: dto.approval,
+      approvalActorUserId: userId,
+      approvalDecidedAt: new Date().toISOString(),
       feedback: dto.feedback?.trim() ?? '',
       rerunRoles: dto.rerunRoles ?? [],
     };
     this.context.pendingStates.set(threadId, pending);
     await this.context.events.saveWorkflowIndexBestEffort(
-      this.context.events.view(threadId, pending, userId),
+      this.context.events.view(threadId, pending, ownerUserId),
     );
     const queuedJob: ResumeWorkflowJobWithCheckpoint = {
       id: this.context.state.workflowJobId(
@@ -725,8 +754,9 @@ export class ProductionWorkflowControl {
       ),
       operation: 'resume',
       threadId,
-      userId,
+      userId: ownerUserId,
       tenantId,
+      approvalActorUserId: userId,
       ...(current.orchestrationParentRunId
         ? { orchestrationParentRunId: current.orchestrationParentRunId }
         : {}),
@@ -736,14 +766,23 @@ export class ProductionWorkflowControl {
     };
     const queued = await this.context.state.enqueueWorkflowJob(queuedJob);
     if (!queued && !this.context.workflowQueue?.isRequired?.()) {
-      this.context.state.schedule(threadId, userId, () =>
-        this.resume(threadId, dto, userId, tenantId),
+      this.context.state.schedule(threadId, ownerUserId, () =>
+        this.resume(
+          threadId,
+          dto,
+          ownerUserId,
+          tenantId,
+          false,
+          undefined,
+          1,
+          userId,
+        ),
       );
     }
-    return this.context.events.view(threadId, pending, userId);
+    return this.context.events.view(threadId, pending, ownerUserId);
   }
 
-  private async requireActiveProjectForApproval(
+  private async requireWorkflowOwnerProjectMembership(
     state: ProductionWorkflowStateType,
   ) {
     if (!state.collaborationProjectId) return;
@@ -753,6 +792,63 @@ export class ProductionWorkflowControl {
       { userId: state.userId, tenantId: state.tenantId },
       state.collaborationProjectId,
     );
+  }
+
+  private async getApprovalStateForActor(
+    threadId: string,
+    actorUserId: string,
+    tenantId?: string,
+  ): Promise<ProductionWorkflowStateType> {
+    const state = await this.context.state.getState(threadId);
+    if (
+      !state?.projectId ||
+      !this.context.state.tenantMatches(state.tenantId, tenantId)
+    ) {
+      throw new NotFoundException('workflow not found');
+    }
+    if (state.userId === actorUserId) {
+      await this.requireWorkflowOwnerProjectMembership(state);
+      return state;
+    }
+    if (
+      !state.collaborationProjectId ||
+      !state.tenantId ||
+      !tenantId?.trim() ||
+      tenantId.trim() !== state.tenantId ||
+      !this.context.businessProjects
+    ) {
+      throw new NotFoundException('workflow not found');
+    }
+    await this.context.businessProjects.requireContextProjectEditor(
+      { userId: actorUserId, tenantId: state.tenantId },
+      state.collaborationProjectId,
+    );
+    await this.requireWorkflowOwnerProjectMembership(state);
+    return state;
+  }
+
+  private async requireApprovalActorForState(
+    state: ProductionWorkflowStateType,
+    actorUserId: string,
+    tenantId?: string,
+  ): Promise<void> {
+    if (!state.collaborationProjectId) {
+      if (actorUserId !== state.userId) {
+        throw new ForbiddenException('项目上下文不可访问');
+      }
+      return;
+    }
+    if (!state.tenantId || !this.context.businessProjects) {
+      throw new ForbiddenException('项目上下文不可访问');
+    }
+    if (!tenantId?.trim() || tenantId.trim() !== state.tenantId) {
+      throw new ForbiddenException('项目上下文不可访问');
+    }
+    await this.context.businessProjects.requireContextProjectEditor(
+      { userId: actorUserId, tenantId: state.tenantId },
+      state.collaborationProjectId,
+    );
+    await this.requireWorkflowOwnerProjectMembership(state);
   }
 
   captureApprovalCheckpointIdentity(
@@ -780,12 +876,11 @@ export class ProductionWorkflowControl {
   }
 
   async pendingApproval(threadId: string, userId: string, tenantId?: string) {
-    const state = await this.context.state.getOwnedState(
+    const state = await this.getApprovalStateForActor(
       threadId,
       userId,
       tenantId,
     );
-    await this.requireActiveProjectForApproval(state);
     return {
       runId: state.runId,
       status: state.status,
@@ -795,6 +890,82 @@ export class ProductionWorkflowControl {
           : null,
       pendingApprovalRoles: state.pendingApprovalRoles,
     };
+  }
+
+  async listProjectPendingApprovals(
+    userId: string,
+    tenantId: string | undefined,
+    page: { cursor?: string; limit: number },
+  ) {
+    if (!tenantId?.trim() || !this.context.businessProjects) {
+      throw new ForbiddenException('需要有租户上下文的员工登录');
+    }
+    const items: Array<{
+      threadId: string;
+      projectId: string;
+      collaborationProjectId: string;
+      runId: string;
+      status: string;
+      approvalCheckpoint: string | null;
+      pendingApprovalRoles: string[];
+    }> = [];
+    let cursor = page.cursor;
+    while (items.length <= page.limit) {
+      const candidates = await this.context.businessProjects.listPendingApprovalThreads(
+        { tenantId: tenantId.trim(), userId },
+        cursor,
+        100,
+      );
+      for (const threadId of candidates.items) {
+        cursor = threadId;
+        let state: ProductionWorkflowStateType | undefined;
+        try {
+          state = await this.context.state.getState(threadId);
+        } catch (error) {
+          if (error instanceof NotFoundException) continue;
+          throw error;
+        }
+        if (
+          !state ||
+          state.userId === userId ||
+          state.status !== 'pending_approval' ||
+          !state.collaborationProjectId
+        ) {
+          continue;
+        }
+        try {
+          const approval = await this.pendingApproval(
+            threadId,
+            userId,
+            tenantId,
+          );
+          if (approval.status !== 'pending_approval') continue;
+          items.push({
+            threadId,
+            projectId: state.projectId,
+            collaborationProjectId: state.collaborationProjectId,
+            ...approval,
+          });
+          if (items.length > page.limit) {
+            return {
+              items: items.slice(0, page.limit),
+              nextCursor: items[page.limit - 1].threadId,
+            };
+          }
+        } catch (error) {
+          if (
+            error instanceof ForbiddenException ||
+            error instanceof NotFoundException
+          ) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      if (!candidates.nextCursor) return { items, nextCursor: null };
+      cursor = candidates.nextCursor;
+    }
+    return { items, nextCursor: null };
   }
 
   private requireCurrentApprovalCheckpoint(
@@ -886,6 +1057,8 @@ export class ProductionWorkflowControl {
       {
         feedback: dto.feedback?.trim() ?? '',
         rerunRoles: dto.rerunRoles ?? [],
+        approvedByUserId: state.approvalActorUserId ?? userId,
+        approvedAt: state.approvalDecidedAt,
         ...(identity ? { approvedBatchIndex: identity.batchIndex } : {}),
         ...(resumedFromCheckpoint ? { resumedFromCheckpoint: true } : {}),
       },

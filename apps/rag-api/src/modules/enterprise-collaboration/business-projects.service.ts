@@ -1,15 +1,27 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
+  InternalServerErrorException,
+  Optional,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { randomUUID } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+} from 'node:crypto';
 import {
   Brackets,
   DataSource,
   EntityManager,
+  IsNull,
+  MoreThan,
   type ObjectLiteral,
   type SelectQueryBuilder,
 } from 'typeorm';
@@ -19,9 +31,14 @@ import { AgentRunEntity } from '../../providers/db/entities/agent-run.entity';
 import { AgentTaskEntity } from '../../providers/db/entities/agent-task.entity';
 import { ConversationEntity } from '../../providers/db/entities/conversation.entity';
 import { GeneratedArtifactEntity } from '../../providers/db/entities/generated-artifact.entity';
+import { DocumentMetaEntity } from '../../providers/db/entities/document-meta.entity';
+import { DocumentChunkEntity } from '../../providers/db/entities/document-chunk.entity';
+import { DocumentTaskEntity } from '../../providers/db/entities/document-task.entity';
+import { DocumentPermissionService } from '../document/document-permission.service';
 import {
   BusinessProjectLinks,
   BusinessProjectMembers,
+  BusinessProjectWorkspaceLinks,
   BusinessProjects,
   CollaborationGroupMembers,
   CollaborationGroupMessages,
@@ -39,11 +56,13 @@ import type {
   ProjectResourceType,
   ResourcePage,
   ResourceUpdate,
+  WorkspaceLinksPage,
 } from './collaboration.dto';
 import {
   WORKFLOW_ROUTE as workflowRoute,
   resourceIdColumnFor,
 } from './domain-resource-ids';
+import { readWorkflowArtifactVersionMetadata } from './workflow-artifact-version';
 
 const contextResources = {
   task: 'target.resultSummary',
@@ -51,6 +70,51 @@ const contextResources = {
   artifact: null,
   data_source: null,
 } as const;
+const PROJECT_DOCUMENT_PREVIEW_BYTES = 8_000;
+const PROJECT_DOCUMENT_PREVIEW_CHUNK_LIMIT = 8;
+const MAX_DOCUMENT_PREVIEW_OFFSET = 1_000_000;
+const PROJECT_DOCUMENT_LIST_SCAN_BATCH = 200;
+type ProjectDocumentPreviewCursor = {
+  generation: string | null;
+  chunkOffset: number;
+  charOffset: number;
+};
+type ProjectDocumentsCursor = {
+  version: 1;
+  tenantId: string;
+  projectId: string;
+  docId: string;
+};
+
+function takeUtf8Prefix(
+  content: string,
+  startOffset: number,
+  maxBytes: number,
+) {
+  let endOffset = startOffset;
+  let byteLength = 0;
+  while (endOffset < content.length) {
+    const codePoint = content.codePointAt(endOffset);
+    if (codePoint === undefined) break;
+    const nextCodePointBytes =
+      codePoint <= 0x7f
+        ? 1
+        : codePoint <= 0x7ff
+          ? 2
+          : codePoint <= 0xffff
+            ? 3
+            : 4;
+    if (byteLength + nextCodePointBytes > maxBytes) break;
+    byteLength += nextCodePointBytes;
+    endOffset += codePoint > 0xffff ? 2 : 1;
+  }
+  return {
+    content: content.slice(startOffset, endOffset),
+    endOffset,
+    byteLength,
+  };
+}
+
 type ProjectContextResource = keyof typeof contextResources;
 export type ProjectContextItem = {
   type: ProjectContextResource | 'source_message';
@@ -104,7 +168,130 @@ export class BusinessProjectsService {
     @InjectDataSource() private readonly db: DataSource,
     private readonly access: CollaborationAccessService,
     private readonly groups: CollaborationGroupsService,
+    private readonly documentPermissions: DocumentPermissionService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
+
+  async listWorkspaceLinks(
+    actor: CollaborationActor,
+    page: WorkspaceLinksPage,
+  ) {
+    const query = this.db
+      .getRepository(BusinessProjectWorkspaceLinks)
+      .createQueryBuilder('link')
+      .select(['link.workspaceId', 'link.projectId', 'link.createdAt'])
+      .where('link.tenantId = :tenantId AND link.userId = :userId', actor);
+    if (page.workspaceId) {
+      query.andWhere('link.workspaceId = :workspaceId', {
+        workspaceId: page.workspaceId,
+      });
+    }
+    if (page.projectId) {
+      query.andWhere('link.projectId = :projectId', {
+        projectId: page.projectId,
+      });
+    }
+    if (page.cursor) {
+      query.andWhere('link.workspaceId > :cursor', { cursor: page.cursor });
+    }
+    const rows = await query
+      .orderBy('link.workspaceId', 'ASC')
+      .take(page.limit + 1)
+      .getMany();
+    const visibleRows = rows.slice(0, page.limit);
+    const projectIds = [...new Set(visibleRows.map((row) => row.projectId))];
+    const visibleProjects =
+      projectIds.length === 0
+        ? []
+        : await this.db
+            .getRepository(BusinessProjects)
+            .createQueryBuilder('project')
+            .innerJoin(
+              BusinessProjectMembers.options.name,
+              'member',
+              'member.tenantId = project.tenantId AND member.projectId = project.id AND member.userId = :userId AND member.status = :memberStatus',
+              { userId: actor.userId, memberStatus: 'active' },
+            )
+            .select(['project.id', 'project.name'])
+            .where('project.tenantId = :tenantId', { tenantId: actor.tenantId })
+            .andWhere('project.id IN (:...projectIds)', { projectIds })
+            .andWhere('project.status = :projectStatus', {
+              projectStatus: 'active',
+            })
+            .getMany();
+    const projectNames = new Map(
+      visibleProjects.map((project) => [project.id, project.name]),
+    );
+    const items = visibleRows.map((row) => ({
+      workspaceId: row.workspaceId,
+      projectId: row.projectId,
+      projectName: projectNames.get(row.projectId) ?? null,
+      projectAvailable: projectNames.has(row.projectId),
+      createdAt: row.createdAt,
+    }));
+    return {
+      items,
+      nextCursor:
+        rows.length > page.limit
+          ? (rows[page.limit - 1]?.workspaceId ?? null)
+          : null,
+    };
+  }
+
+  async linkWorkspace(
+    actor: CollaborationActor,
+    projectId: string,
+    workspaceId: string,
+  ) {
+    return this.db.transaction(async (manager) => {
+      const { project } = await this.authorize(manager, actor, projectId);
+      if (project.status !== 'active') {
+        throw new NotFoundException('项目不存在或不可访问');
+      }
+      const identity = {
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        workspaceId,
+      };
+      await manager
+        .createQueryBuilder()
+        .insert()
+        .into(BusinessProjectWorkspaceLinks)
+        .values({
+          id: randomUUID(),
+          ...identity,
+          projectId,
+        })
+        .orIgnore()
+        .execute();
+      const link = await manager.findOneBy(
+        BusinessProjectWorkspaceLinks,
+        identity,
+      );
+      if (!link) throw new Error('Workspace association could not be saved');
+      if (link.projectId !== projectId) {
+        throw new ConflictException(
+          'Workspace is already linked to another enterprise project',
+        );
+      }
+      return {
+        workspaceId: link.workspaceId,
+        projectId: link.projectId,
+        createdAt: link.createdAt,
+      };
+    });
+  }
+
+  async unlinkWorkspace(actor: CollaborationActor, workspaceId: string) {
+    const result = await this.db
+      .getRepository(BusinessProjectWorkspaceLinks)
+      .delete({
+        tenantId: actor.tenantId,
+        userId: actor.userId,
+        workspaceId,
+      });
+    return { deleted: (result.affected ?? 0) > 0 };
+  }
 
   create(actor: CollaborationActor, input: CreateProject) {
     return this.db.transaction((manager) =>
@@ -323,12 +510,428 @@ export class BusinessProjectsService {
     };
   }
 
+  async listActiveKnowledgeSearchProjects(
+    actor: CollaborationActor,
+    cursor: string | undefined,
+    limit: number,
+  ) {
+    const query = this.db
+      .getRepository(BusinessProjects)
+      .createQueryBuilder('resource')
+      .innerJoin(
+        BusinessProjectMembers.options.name,
+        'member',
+        'member.tenantId = resource.tenantId AND member.projectId = resource.id',
+      )
+      .select(['resource.id', 'resource.name'])
+      .where('resource.tenantId = :tenantId AND member.userId = :userId', actor)
+      .andWhere('member.status = :activeStatus', { activeStatus: 'active' })
+      .andWhere('resource.status = :activeStatus', { activeStatus: 'active' });
+    if (cursor) query.andWhere('resource.id > :cursor', { cursor });
+    const rows = await query
+      .orderBy('resource.id', 'ASC')
+      .take(limit + 1)
+      .getMany();
+    return {
+      items: rows.slice(0, limit).map(({ id, name }) => ({ id, name })),
+      nextCursor: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
+    };
+  }
+
   async detail(actor: CollaborationActor, projectId: string) {
     return (await this.authorize(this.db.manager, actor, projectId)).project;
   }
 
   async detailWithMember(actor: CollaborationActor, projectId: string) {
     return this.authorize(this.db.manager, actor, projectId);
+  }
+
+  /** List only project documents that pass the current actor's document ACL. */
+  async projectDocuments(
+    actor: CollaborationActor,
+    projectId: string,
+    page: { cursor?: string; limit: number },
+  ) {
+    const { project } = await this.detailWithMember(actor, projectId);
+    if (project.status !== 'active') {
+      throw new ForbiddenException('已归档项目不可读取知识来源');
+    }
+    const repository = this.db.getRepository(DocumentMetaEntity);
+    const allowedDocIds = await this.documentPermissions.getAllowedDocIds(
+      actor.userId,
+      [],
+      [],
+      actor.tenantId,
+      false,
+      projectId,
+    );
+    if (allowedDocIds.size === 0) return { items: [], nextCursor: null };
+
+    const visible: DocumentMetaEntity[] = [];
+    let scanCursor = page.cursor
+      ? this.decodeProjectDocumentsCursor(page.cursor, actor, projectId)
+      : undefined;
+    let exhausted = false;
+    while (!exhausted && visible.length <= page.limit) {
+      const rows = await repository.find({
+        select: [
+          'docId',
+          'filename',
+          'createdAt',
+          'title',
+          'summary',
+          'docVersion',
+          'sourceAuthority',
+          'reviewStatus',
+          'lifecycleStatus',
+          'chunkCount',
+        ],
+        where: {
+          tenantId: actor.tenantId,
+          projectId,
+          ...(scanCursor ? { docId: MoreThan(scanCursor) } : {}),
+        },
+        order: { docId: 'ASC' },
+        take: PROJECT_DOCUMENT_LIST_SCAN_BATCH,
+      });
+      for (const item of rows) {
+        scanCursor = item.docId;
+        if (allowedDocIds.has(item.docId)) visible.push(item);
+        if (visible.length > page.limit) break;
+      }
+      exhausted = rows.length < PROJECT_DOCUMENT_LIST_SCAN_BATCH;
+    }
+    const nextDocId =
+      visible.length > page.limit
+        ? visible[page.limit - 1]?.docId
+        : !exhausted
+          ? scanCursor
+          : undefined;
+    return {
+      items: visible.slice(0, page.limit).map((item) => ({
+        docId: item.docId,
+        filename: item.filename,
+        createdAt: item.createdAt.toISOString(),
+        title: item.title,
+        summary: item.summary,
+        docVersion: item.docVersion,
+        sourceAuthority: item.sourceAuthority,
+        reviewStatus: item.reviewStatus,
+        lifecycleStatus: item.lifecycleStatus,
+        chunkCount: item.chunkCount,
+      })),
+      nextCursor: nextDocId
+        ? this.encodeProjectDocumentsCursor(nextDocId, actor, projectId)
+        : null,
+    };
+  }
+
+  private projectDocumentsCursorKey(): Buffer {
+    const secret =
+      this.configService?.get<string>('auth.jwtSecret')?.trim() ||
+      process.env.JWT_SECRET?.trim();
+    if (!secret) {
+      throw new InternalServerErrorException(
+        '项目文档分页需要已配置的 JWT_SECRET',
+      );
+    }
+    return createHash('sha256').update(secret).digest();
+  }
+
+  private encodeProjectDocumentsCursor(
+    docId: string,
+    actor: CollaborationActor,
+    projectId: string,
+  ): string {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv(
+      'aes-256-gcm',
+      this.projectDocumentsCursorKey(),
+      iv,
+    );
+    const payload: ProjectDocumentsCursor = {
+      version: 1,
+      tenantId: actor.tenantId,
+      projectId,
+      docId,
+    };
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(payload), 'utf8'),
+      cipher.final(),
+    ]);
+    return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString(
+      'base64url',
+    );
+  }
+
+  private decodeProjectDocumentsCursor(
+    encoded: string,
+    actor: CollaborationActor,
+    projectId: string,
+  ): string {
+    try {
+      const value = Buffer.from(encoded, 'base64url');
+      if (value.length < 29) throw new Error('cursor is too short');
+      const iv = value.subarray(0, 12);
+      const authTag = value.subarray(12, 28);
+      const ciphertext = value.subarray(28);
+      const decipher = createDecipheriv(
+        'aes-256-gcm',
+        this.projectDocumentsCursorKey(),
+        iv,
+      );
+      decipher.setAuthTag(authTag);
+      const plaintext = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final(),
+      ]).toString('utf8');
+      const payload: unknown = JSON.parse(plaintext);
+      if (
+        typeof payload !== 'object' ||
+        payload === null ||
+        !('version' in payload) ||
+        payload.version !== 1 ||
+        !('tenantId' in payload) ||
+        payload.tenantId !== actor.tenantId ||
+        !('projectId' in payload) ||
+        payload.projectId !== projectId ||
+        !('docId' in payload) ||
+        typeof payload.docId !== 'string'
+      ) {
+        throw new Error('cursor scope mismatch');
+      }
+      return payload.docId;
+    } catch {
+      throw new BadRequestException('项目文档分页游标无效或已过期');
+    }
+  }
+
+  /** Read document source metadata only within an active project and document ACL. */
+  async projectDocument(
+    actor: CollaborationActor,
+    projectId: string,
+    docId: string,
+    encodedCursor?: string,
+  ) {
+    const { project } = await this.detailWithMember(actor, projectId);
+    if (project.status !== 'active') {
+      throw new ForbiddenException('已归档项目不可读取知识来源');
+    }
+    const metadata = await this.db.getRepository(DocumentMetaEntity).findOne({
+      select: [
+        'docId',
+        'filename',
+        'createdAt',
+        'title',
+        'summary',
+        'docVersion',
+        'sourceAuthority',
+        'reviewStatus',
+        'projectId',
+        'tenantId',
+        'chunkCount',
+        'indexGeneration',
+      ],
+      where: { docId, tenantId: actor.tenantId, projectId },
+    });
+    if (
+      !metadata ||
+      !(await this.documentPermissions.canRead(
+        docId,
+        actor.userId,
+        [],
+        actor.tenantId,
+      ))
+    ) {
+      throw new NotFoundException('知识来源不存在或不可访问');
+    }
+    const chunkScope = {
+      docId,
+      tenantId: actor.tenantId,
+      projectId,
+      chunkType: 'leaf' as const,
+      indexGeneration: metadata.indexGeneration ?? IsNull(),
+    };
+    const cursor = encodedCursor
+      ? this.decodeProjectDocumentPreviewCursor(encodedCursor)
+      : {
+          generation: metadata.indexGeneration ?? null,
+          chunkOffset: 0,
+          charOffset: 0,
+        };
+    if (cursor.generation !== (metadata.indexGeneration ?? null)) {
+      throw new ConflictException('文档已重新入库，请重新打开预览');
+    }
+    if (
+      cursor.chunkOffset > MAX_DOCUMENT_PREVIEW_OFFSET ||
+      cursor.chunkOffset > metadata.chunkCount
+    ) {
+      throw new ConflictException('文档预览游标已失效，请重新打开预览');
+    }
+    const [chunks, task] = await Promise.all([
+      this.db.getRepository(DocumentChunkEntity).find({
+        select: [
+          'id',
+          'chunkIndex',
+          'content',
+          'headingPath',
+          'sourceStart',
+          'sourceEnd',
+        ],
+        where: chunkScope,
+        order: { chunkIndex: 'ASC', id: 'ASC' },
+        skip: cursor.chunkOffset,
+        take: PROJECT_DOCUMENT_PREVIEW_CHUNK_LIMIT + 1,
+      }),
+      this.db.getRepository(DocumentTaskEntity).findOne({
+        select: ['status', 'stage', 'progress', 'updatedAt'],
+        where: { docId, tenantId: actor.tenantId },
+        order: { updatedAt: 'DESC' },
+      }),
+    ]);
+    let remainingBytes = PROJECT_DOCUMENT_PREVIEW_BYTES;
+    const pageChunks = chunks.slice(0, PROJECT_DOCUMENT_PREVIEW_CHUNK_LIMIT);
+    let nextCursorState: ProjectDocumentPreviewCursor | undefined;
+    let consumedChunks = 0;
+    const previewItems = pageChunks.flatMap((chunk, index) => {
+      if (nextCursorState) return [];
+      const charOffset = index === 0 ? cursor.charOffset : 0;
+      if (charOffset > chunk.content.length) {
+        throw new ConflictException('文档预览游标已失效，请重新打开预览');
+      }
+      if (remainingBytes <= 0) {
+        nextCursorState = {
+          generation: cursor.generation,
+          chunkOffset: cursor.chunkOffset + consumedChunks,
+          charOffset,
+        };
+        return [];
+      }
+      const excerpt = takeUtf8Prefix(chunk.content, charOffset, remainingBytes);
+      if (
+        excerpt.endOffset === charOffset &&
+        charOffset < chunk.content.length
+      ) {
+        nextCursorState = {
+          generation: cursor.generation,
+          chunkOffset: cursor.chunkOffset + consumedChunks,
+          charOffset,
+        };
+        return [];
+      }
+      remainingBytes -= excerpt.byteLength;
+      const nextCharOffset = excerpt.endOffset;
+      if (nextCharOffset < chunk.content.length) {
+        nextCursorState = {
+          generation: cursor.generation,
+          chunkOffset: cursor.chunkOffset + consumedChunks,
+          charOffset: nextCharOffset,
+        };
+      } else {
+        consumedChunks += 1;
+      }
+      let headingPath: string | undefined;
+      if (chunk.headingPath) {
+        try {
+          const value: unknown = JSON.parse(chunk.headingPath);
+          headingPath = Array.isArray(value)
+            ? value
+                .filter((part): part is string => typeof part === 'string')
+                .join(' › ')
+            : chunk.headingPath;
+        } catch {
+          headingPath = chunk.headingPath;
+        }
+      }
+      return [
+        {
+          chunkId: chunk.id,
+          ...(headingPath ? { headingPath } : {}),
+          content: excerpt.content,
+          ...(typeof chunk.sourceStart === 'number'
+            ? { sourceStart: chunk.sourceStart }
+            : {}),
+          ...(typeof chunk.sourceEnd === 'number'
+            ? { sourceEnd: chunk.sourceEnd }
+            : {}),
+        },
+      ];
+    });
+    if (!nextCursorState && chunks.length > pageChunks.length) {
+      nextCursorState = {
+        generation: cursor.generation,
+        chunkOffset: cursor.chunkOffset + consumedChunks,
+        charOffset: 0,
+      };
+    }
+    const nextCursor = nextCursorState
+      ? this.encodeProjectDocumentPreviewCursor(nextCursorState)
+      : null;
+    return {
+      docId: metadata.docId,
+      filename: metadata.filename,
+      createdAt: metadata.createdAt.toISOString(),
+      docVersion: metadata.docVersion,
+      sourceAuthority: metadata.sourceAuthority,
+      reviewStatus: metadata.reviewStatus,
+      projectId: metadata.projectId,
+      summary: metadata.summary ?? undefined,
+      metadata: { title: metadata.title ?? undefined },
+      preview: {
+        items: previewItems,
+        truncated: nextCursor !== null,
+        nextCursor,
+      },
+      ingestion: {
+        status:
+          task?.status ?? (metadata.chunkCount > 0 ? 'completed' : 'unknown'),
+        stage: task?.stage ?? (metadata.chunkCount > 0 ? 'indexed' : 'unknown'),
+        progress: task?.progress ?? (metadata.chunkCount > 0 ? 100 : 0),
+        updatedAt:
+          task?.updatedAt.toISOString() ?? metadata.createdAt.toISOString(),
+      },
+    };
+  }
+
+  private decodeProjectDocumentPreviewCursor(
+    encoded: string,
+  ): ProjectDocumentPreviewCursor {
+    try {
+      const decoded: unknown = JSON.parse(
+        Buffer.from(encoded, 'base64url').toString('utf8'),
+      );
+      if (
+        typeof decoded !== 'object' ||
+        decoded === null ||
+        Array.isArray(decoded)
+      ) {
+        throw new Error('invalid cursor');
+      }
+      const value = decoded as Record<string, unknown>;
+      if (
+        (value.generation !== null && typeof value.generation !== 'string') ||
+        !Number.isSafeInteger(value.chunkOffset) ||
+        (value.chunkOffset as number) < 0 ||
+        (value.chunkOffset as number) > MAX_DOCUMENT_PREVIEW_OFFSET ||
+        !Number.isSafeInteger(value.charOffset) ||
+        (value.charOffset as number) < 0
+      ) {
+        throw new Error('invalid cursor');
+      }
+      return {
+        generation: value.generation,
+        chunkOffset: value.chunkOffset as number,
+        charOffset: value.charOffset as number,
+      };
+    } catch {
+      throw new ConflictException('文档预览游标无效，请重新打开预览');
+    }
+  }
+
+  private encodeProjectDocumentPreviewCursor(
+    cursor: ProjectDocumentPreviewCursor,
+  ): string {
+    return Buffer.from(JSON.stringify(cursor)).toString('base64url');
   }
 
   async groupDefault(actor: CollaborationActor, groupId: string) {
@@ -797,6 +1400,57 @@ export class BusinessProjectsService {
     return { runId: run.id, status: run.status };
   }
 
+  async listPendingApprovalThreads(
+    actor: CollaborationActor,
+    cursor?: string,
+    limit = 100,
+  ) {
+    await this.access.requireTenantMember(actor.tenantId, actor.userId);
+    const boundedLimit = Math.min(Math.max(limit, 1), 100);
+    const query = this.db.manager
+      .createQueryBuilder()
+      .select('run.threadId', 'threadId')
+      .from(AgentRunEntity, 'run')
+      .innerJoin(
+        BusinessProjectLinks.options.name,
+        'link',
+        'link.tenantId = run.tenantId AND link.resourceId = run.threadId AND link.resourceType = :resourceType',
+        { resourceType: 'workflow' },
+      )
+      .innerJoin(
+        BusinessProjects.options.name,
+        'project',
+        'project.tenantId = link.tenantId AND project.id = link.projectId AND project.status = :projectStatus',
+        { projectStatus: 'active' },
+      )
+      .innerJoin(
+        BusinessProjectMembers.options.name,
+        'member',
+        'member.tenantId = project.tenantId AND member.projectId = project.id AND member.userId = :actorUserId AND member.status = :memberStatus AND member.role IN (:...editorRoles)',
+        {
+          actorUserId: actor.userId,
+          memberStatus: 'active',
+          editorRoles: ['owner', 'admin'],
+        },
+      )
+      .where('run.tenantId = :tenantId', { tenantId: actor.tenantId })
+      .andWhere('run.route = :workflowRoute', { workflowRoute })
+      .andWhere('run.status = :runStatus', { runStatus: 'waiting_approval' })
+      .andWhere('run.requiresApproval = :requiresApproval', {
+        requiresApproval: true,
+      })
+      .distinct(true)
+      .orderBy('run.threadId', 'ASC')
+      .limit(boundedLimit + 1);
+    if (cursor) query.andWhere('run.threadId > :cursor', { cursor });
+    const rows = await query.getRawMany<{ threadId: string }>();
+    return {
+      items: rows.slice(0, boundedLimit).map(({ threadId }) => threadId),
+      nextCursor:
+        rows.length > boundedLimit ? rows[boundedLimit - 1].threadId : null,
+    };
+  }
+
   async listWorkflowOutputs(
     actor: CollaborationActor,
     projectId: string,
@@ -820,6 +1474,7 @@ export class BusinessProjectsService {
       query
         .from(GeneratedArtifactEntity, 'output')
         .addSelect('output.kind', 'kind')
+        .addSelect('output.metadata', 'metadata')
         .addSelect(
           "CASE WHEN output.objectKey IS NOT NULL AND output.objectKey <> '' AND output.contentType IS NOT NULL AND output.contentType <> '' THEN 1 ELSE 0 END",
           'fileAvailable',
@@ -845,16 +1500,249 @@ export class BusinessProjectsService {
         role?: string;
         kind?: string;
         fileAvailable?: number;
+        metadata?: unknown;
       }>();
     return {
-      items: rows.slice(0, page.limit).map(({ fileAvailable, ...output }) =>
-        kind === 'artifact'
-          ? {
-              ...output,
-              downloadable: output.status === 'ready' && fileAvailable === 1,
-            }
-          : output,
-      ),
+      items: rows.slice(0, page.limit).map((row) => {
+        const { fileAvailable, metadata, ...output } = row;
+        if (kind !== 'artifact') return output;
+        return {
+          ...output,
+          ...readWorkflowArtifactVersionMetadata(metadata),
+          downloadable: output.status === 'ready' && fileAvailable === 1,
+        };
+      }),
+      nextCursor: rows.length > page.limit ? rows[page.limit - 1].id : null,
+    };
+  }
+
+  async listWorkflowArtifacts(
+    actor: CollaborationActor,
+    page: Pick<ResourcePage, 'cursor' | 'limit' | 'q'>,
+  ) {
+    const escapeIdentifier = (identifier: string) =>
+      this.db.driver.escape(identifier);
+    const linkTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjectLinks).tableName,
+    );
+    const projectTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjects).tableName,
+    );
+    const memberTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjectMembers).tableName,
+    );
+    const query = this.db
+      .createQueryBuilder()
+      .select('output.id', 'id')
+      .addSelect('output.title', 'title')
+      .addSelect('output.status', 'status')
+      .addSelect('output.kind', 'kind')
+      .addSelect('output.threadId', 'threadId')
+      .addSelect('output.createdAt', 'createdAt')
+      .addSelect('output.metadata', 'metadata')
+      .addSelect('project.id', 'projectId')
+      .addSelect('project.name', 'projectName')
+      .addSelect(
+        "CASE WHEN output.objectKey IS NOT NULL AND output.objectKey <> '' AND output.contentType IS NOT NULL AND output.contentType <> '' THEN 1 ELSE 0 END",
+        'fileAvailable',
+      )
+      .from(GeneratedArtifactEntity, 'output')
+      .innerJoin(
+        BusinessProjectLinks.options.name,
+        'workflowLink',
+        'workflowLink.tenantId = output.tenantId AND workflowLink.resourceId = output.threadId AND workflowLink.resourceType = :workflowType',
+        { workflowType: 'workflow' },
+      )
+      .innerJoin(
+        BusinessProjects.options.name,
+        'project',
+        'project.tenantId = workflowLink.tenantId AND project.id = workflowLink.projectId AND project.status = :projectStatus',
+        { projectStatus: 'active' },
+      )
+      .innerJoin(
+        BusinessProjectMembers.options.name,
+        'member',
+        'member.tenantId = project.tenantId AND member.projectId = project.id AND member.userId = :userId AND member.status = :memberStatus',
+        { userId: actor.userId, memberStatus: 'active' },
+      )
+      .innerJoin(
+        AgentRunEntity,
+        'run',
+        'run.tenantId = output.tenantId AND run.threadId = output.threadId AND run.userId = output.ownerUserId AND run.userId = :userId AND run.route = :workflowRoute',
+        { userId: actor.userId, workflowRoute },
+      )
+      .where(
+        'output.tenantId = :tenantId AND output.ownerUserId = :userId AND output.threadId IS NOT NULL',
+        actor,
+      )
+      .andWhere(
+        `${escapeIdentifier('project')}.${escapeIdentifier('id')} = (
+          SELECT MIN(${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')})
+          FROM ${linkTable} ${escapeIdentifier('eligibleLink')}
+          INNER JOIN ${projectTable} ${escapeIdentifier('eligibleProject')}
+            ON ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('tenantId')}
+              AND ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')} = ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('projectId')}
+          INNER JOIN ${memberTable} ${escapeIdentifier('eligibleMember')}
+            ON ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('tenantId')}
+              AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('projectId')} = ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')}
+          WHERE ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('output')}.${escapeIdentifier('tenantId')}
+            AND ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('resourceId')} = ${escapeIdentifier('output')}.${escapeIdentifier('threadId')}
+            AND ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('resourceType')} = :workflowType
+            AND ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('status')} = :projectStatus
+            AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('userId')} = :userId
+            AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('status')} = :memberStatus
+        )`,
+        {
+          workflowType: 'workflow',
+          projectStatus: 'active',
+          memberStatus: 'active',
+          userId: actor.userId,
+        },
+      )
+      .distinct(true);
+    if (page.q) {
+      const escapedQuery = page.q.toLowerCase().replace(/[!%_]/g, '!$&');
+      query.andWhere(
+        "(LOWER(output.title) LIKE :pattern ESCAPE '!' OR LOWER(project.name) LIKE :pattern ESCAPE '!')",
+        { pattern: `%${escapedQuery}%` },
+      );
+    }
+    if (page.cursor) {
+      query.andWhere('output.id < :cursor', { cursor: page.cursor });
+    }
+    const rows = await query
+      .orderBy('output.id', 'DESC')
+      .limit(page.limit + 1)
+      .getRawMany<{
+        id: string;
+        title: string;
+        status: string;
+        kind: string;
+        threadId: string;
+        createdAt: string | Date;
+        metadata?: unknown;
+        projectId: string;
+        projectName: string;
+        fileAvailable?: number;
+      }>();
+    return {
+      items: rows.slice(0, page.limit).map((row) => {
+        const { metadata, fileAvailable, ...artifact } = row;
+        return {
+          ...artifact,
+          ...readWorkflowArtifactVersionMetadata(metadata),
+          downloadable: artifact.status === 'ready' && fileAvailable === 1,
+        };
+      }),
+      nextCursor: rows.length > page.limit ? rows[page.limit - 1].id : null,
+    };
+  }
+
+  async searchWorkflowTasks(
+    actor: CollaborationActor,
+    page: Pick<ResourcePage, 'cursor' | 'limit' | 'q'> & { q: string },
+  ) {
+    const escapeIdentifier = (identifier: string) =>
+      this.db.driver.escape(identifier);
+    const linkTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjectLinks).tableName,
+    );
+    const projectTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjects).tableName,
+    );
+    const memberTable = escapeIdentifier(
+      this.db.getMetadata(BusinessProjectMembers).tableName,
+    );
+    const query = this.db
+      .createQueryBuilder()
+      .select('task.id', 'id')
+      .addSelect('task.title', 'title')
+      .addSelect('task.status', 'status')
+      .addSelect('task.taskType', 'taskType')
+      .addSelect('task.threadId', 'threadId')
+      .addSelect('task.createdAt', 'createdAt')
+      .addSelect('project.id', 'projectId')
+      .addSelect('project.name', 'projectName')
+      .addSelect('project.type', 'projectType')
+      .from(AgentTaskEntity, 'task')
+      .innerJoin(
+        BusinessProjectLinks.options.name,
+        'workflowLink',
+        'workflowLink.tenantId = task.tenantId AND workflowLink.resourceId = task.threadId AND workflowLink.resourceType = :workflowType',
+        { workflowType: 'workflow' },
+      )
+      .innerJoin(
+        BusinessProjects.options.name,
+        'project',
+        'project.tenantId = workflowLink.tenantId AND project.id = workflowLink.projectId AND project.status = :projectStatus',
+        { projectStatus: 'active' },
+      )
+      .innerJoin(
+        BusinessProjectMembers.options.name,
+        'member',
+        'member.tenantId = project.tenantId AND member.projectId = project.id AND member.userId = :userId AND member.status = :memberStatus',
+        { userId: actor.userId, memberStatus: 'active' },
+      )
+      .innerJoin(
+        AgentRunEntity,
+        'run',
+        'run.tenantId = task.tenantId AND run.threadId = task.threadId AND run.userId = task.ownerUserId AND run.userId = :userId AND run.route = :workflowRoute',
+        { userId: actor.userId, workflowRoute },
+      )
+      .where(
+        'task.tenantId = :tenantId AND task.ownerUserId = :userId AND task.threadId IS NOT NULL',
+        actor,
+      )
+      .andWhere('task.taskType = :taskType', { taskType: 'coding_task' })
+      .andWhere(
+        `${escapeIdentifier('project')}.${escapeIdentifier('id')} = (
+          SELECT MIN(${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')})
+          FROM ${linkTable} ${escapeIdentifier('eligibleLink')}
+          INNER JOIN ${projectTable} ${escapeIdentifier('eligibleProject')}
+            ON ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('tenantId')}
+              AND ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')} = ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('projectId')}
+          INNER JOIN ${memberTable} ${escapeIdentifier('eligibleMember')}
+            ON ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('tenantId')}
+              AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('projectId')} = ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('id')}
+          WHERE ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('tenantId')} = ${escapeIdentifier('task')}.${escapeIdentifier('tenantId')}
+            AND ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('resourceId')} = ${escapeIdentifier('task')}.${escapeIdentifier('threadId')}
+            AND ${escapeIdentifier('eligibleLink')}.${escapeIdentifier('resourceType')} = :workflowType
+            AND ${escapeIdentifier('eligibleProject')}.${escapeIdentifier('status')} = :projectStatus
+            AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('userId')} = :userId
+            AND ${escapeIdentifier('eligibleMember')}.${escapeIdentifier('status')} = :memberStatus
+        )`,
+        {
+          workflowType: 'workflow',
+          projectStatus: 'active',
+          memberStatus: 'active',
+          userId: actor.userId,
+        },
+      )
+      .distinct(true);
+    const escapedQuery = page.q.toLowerCase().replace(/[!%_]/g, '!$&');
+    query.andWhere(
+      "(LOWER(task.title) LIKE :pattern ESCAPE '!' OR LOWER(project.name) LIKE :pattern ESCAPE '!')",
+      { pattern: `%${escapedQuery}%` },
+    );
+    if (page.cursor) {
+      query.andWhere('task.id < :cursor', { cursor: page.cursor });
+    }
+    const rows = await query
+      .orderBy('task.id', 'DESC')
+      .limit(page.limit + 1)
+      .getRawMany<{
+        id: string;
+        title: string;
+        status: string;
+        taskType: string;
+        threadId: string;
+        createdAt: string | Date;
+        projectId: string;
+        projectName: string;
+        projectType: string;
+      }>();
+    return {
+      items: rows.slice(0, page.limit),
       nextCursor: rows.length > page.limit ? rows[page.limit - 1].id : null,
     };
   }
@@ -942,6 +1830,22 @@ export class BusinessProjectsService {
     await this.access.requireTenantMember(actor.tenantId, actor.userId);
     const { project } = await this.authorize(this.db.manager, actor, projectId);
     if (project.status !== 'active') throw new ConflictException('项目已归档');
+  }
+
+  async requireContextProjectEditor(
+    actor: CollaborationActor,
+    projectId: string,
+  ) {
+    await this.access.requireTenantMember(actor.tenantId, actor.userId);
+    const { project, member } = await this.authorize(
+      this.db.manager,
+      actor,
+      projectId,
+    );
+    if (project.status !== 'active') throw new ConflictException('项目已归档');
+    if (member.role === 'member') {
+      throw new ForbiddenException('项目角色无权审批工作流');
+    }
   }
 
   async linkAcceptedWorkflow(

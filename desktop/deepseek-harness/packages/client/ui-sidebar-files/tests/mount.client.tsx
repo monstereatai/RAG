@@ -115,7 +115,7 @@ function harness(placement: Placement, controller: AbortController) {
   // The owner's count of drawings that placed the face beside each tab.
   const placed = new Map<TabId, number>()
   const navigation = createSnapshotStore({ address: placement.contentId, params: undefined, revision: 0 })
-  const face = filesFace(script.list, script.watch, canOpen, () => navigation)(SESSION, instance, (tabId) => {
+  const face = filesFace(script.list, script.watch, script.search, canOpen, () => navigation)(SESSION, instance, (tabId) => {
     placed.set(tabId, (placed.get(tabId) ?? 0) + 1)
     return () => { placed.set(tabId, placed.get(tabId)! - 1) }
   })

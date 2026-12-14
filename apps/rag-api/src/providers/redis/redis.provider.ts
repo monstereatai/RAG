@@ -99,6 +99,31 @@ export class RedisProvider implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Atomically updates a durable value only if it still matches the value read by the caller. */
+  async compareAndSetRequired(
+    key: string,
+    expectedValue: string | null,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    if (!this.enabled) throw new Error('Redis is unavailable');
+    try {
+      const updated = await this.client.eval(
+        "local current = redis.call('get', KEYS[1]); if (ARGV[1] == '1' and current == false) or (ARGV[1] == '0' and current == ARGV[2]) then redis.call('set', KEYS[1], ARGV[3], 'EX', ARGV[4]); return 1 end; return 0",
+        1,
+        key,
+        expectedValue === null ? '1' : '0',
+        expectedValue ?? '',
+        value,
+        String(Math.max(1, Math.trunc(ttlSeconds))),
+      );
+      return Number(updated) === 1;
+    } catch (err) {
+      this.enabled = false;
+      throw err;
+    }
+  }
+
   /** 单调递增的严格计数，用于生成分布式租约 fencing token。 */
   async incrementRequired(key: string): Promise<number> {
     if (!this.enabled) throw new Error('Redis is unavailable');

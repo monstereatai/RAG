@@ -13,7 +13,7 @@ import type {
 import type { ClientRemote, DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
-import { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { LayoutController } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
@@ -428,6 +428,18 @@ describe('UiWorkspaceService', () => {
     expect(b.selectPanel).toHaveBeenCalledWith(null)
     expect(b.sessions.retain).toHaveBeenCalledWith(sid('target'), { source: 'mainView' })
     expect(b.sessions.refreshProjections).not.toHaveBeenCalled()
+  })
+
+  it('delivers a search message location once and only to its target Session', () => {
+    const b = bench()
+    const seq = SessionSeq(42)
+    b.uiWorkspace.openSession(sid('target'), seq)
+
+    expect(b.uiWorkspace.takePendingSearchTarget(sid('other'))).toBeUndefined()
+    expect(b.uiWorkspace.takePendingSearchTarget(sid('target'))).toEqual({ seq, requestId: 1 })
+    expect(b.uiWorkspace.takePendingSearchTarget(sid('target'))).toBeUndefined()
+    b.uiWorkspace.openSession(sid('target'), seq)
+    expect(b.uiWorkspace.takePendingSearchTarget(sid('target'))).toEqual({ seq, requestId: 2 })
   })
 
   it('keeps the current panel when retaining the target fails', () => {

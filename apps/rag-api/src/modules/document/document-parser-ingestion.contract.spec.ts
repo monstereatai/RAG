@@ -3,6 +3,43 @@ import type { ParsedDocument } from './document-parser.types';
 import { MarkdownChunker } from './chunking.util';
 
 describe('parsed document ingestion contract', () => {
+  it('passes the authenticated tenant to chunk profile resolution', async () => {
+    const resolveChunkStrategy = jest
+      .fn()
+      .mockRejectedValue(new Error('stop after strategy lookup'));
+    const context = {
+      permissionService: {
+        assertTenant: jest.fn().mockResolvedValue(undefined),
+      },
+      privacyService: {
+        redactTextFields: jest.fn((value: unknown) =>
+          Promise.resolve({ value, entityTypes: [] as string[] }),
+        ),
+      },
+      logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() },
+      documentTaskService: {
+        upsertTask: jest.fn().mockResolvedValue(undefined),
+        updateTask: jest.fn().mockResolvedValue(undefined),
+      },
+      chunkWorkflow: {
+        mergeBusinessMetadata: jest.fn((detected: unknown) => detected),
+      },
+      resolveChunkStrategy,
+    } as never;
+    const workflow = new DocumentUploadWorkflow(context);
+
+    await expect(
+      workflow.upload('guide.md', 'Plain text content.', 'user-1', {
+        tenantId: 'tenant-1',
+      }),
+    ).rejects.toThrow('stop after strategy lookup');
+
+    expect(resolveChunkStrategy).toHaveBeenCalledWith(
+      expect.objectContaining({ documentType: 'general' }),
+      'tenant-1',
+    );
+  });
+
   it('chunks parsed page and sheet structure into existing heading/source metadata', async () => {
     const markdown = [
       '# Quarterly report',

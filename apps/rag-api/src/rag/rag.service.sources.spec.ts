@@ -406,6 +406,7 @@ describe('RagService retrieval sources and ranking', () => {
       '如何配置抽奖流程？',
       {
         vectorSearch: false,
+        tenantId: 'tenant-1',
         scope: { projectId: 'game-a' },
         profile: retrievalProfileForTaskType('procedure'),
       },
@@ -773,6 +774,7 @@ describe('RagService retrieval sources and ranking', () => {
       [],
       'tenant-1',
       undefined,
+      'game-a',
     );
     expect(result.chunks.map((chunk) => chunk.docId)).toContain('doc-active');
     expect(result.chunks.map((chunk) => chunk.docId)).toContain(

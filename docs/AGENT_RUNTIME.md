@@ -11,6 +11,25 @@
 
 真实节点和状态转换见[功能步骤流程](interview/功能步骤流程.md)。
 
+### Agent Runtime V2：显式独立链路
+
+V2 只接受显式的 `/api/v1/agent-runtime/v2/**` 请求。现有 `/api/v1/chat` 与 Chat/RAG 默认入口不转发到 V2；V2 的 RAG Worker 直接调用共享 `RAG_QUERY_CAPABILITY`，不经过 `ChatService` 或旧 Agentic RAG 总链路。Loop 使用 `agent:v2:loop` 检查点命名空间，Run、Plan、Task 和父级检查点使用 `agent:v2:*` Redis 键；运行事件写入共享事件存储并带 `entryVersion=v2`。
+
+请求经过 Task Router、Typed Plan Builder 和 Plan Validator 后，由固定 DAG Scheduler 调度 RAG、Loop、Workflow 或 Coding Task Worker。Scheduler 管理 DAG 依赖、并发、重试、审批、取消、预算和任务状态；Evaluator 检查合同、执行状态与证据，必要时通过 Targeted Replanner 增加局部任务。V2 可使用已有 Workflow/Coding Task 子运行，但保留 V2 父 Run ID 并检查点化子运行身份。
+
+API 需要 JWT 和 `rag:agent` scope：
+
+- `GET /api/v1/agent-runtime/v2/capabilities`
+- `POST /api/v1/agent-runtime/v2/runs`
+- `GET /api/v1/agent-runtime/v2/runs/:runId`
+- `GET /api/v1/agent-runtime/v2/runs/:runId/events?beforeSequence=&limit=`
+- `POST /api/v1/agent-runtime/v2/runs/:runId/resume`
+- `POST /api/v1/agent-runtime/v2/runs/:runId/cancel`
+
+生产环境默认关闭 V2，需显式设置 `AGENT_ORCHESTRATION_V2_ENABLED=true`；本地非生产环境默认开启，可通过 `AGENT_ORCHESTRATION_V2_ALLOWED_USERS` 与 `AGENT_ORCHESTRATION_V2_ALLOWED_TENANTS` 进一步限制。关闭开关会拒绝新建 Run；已存在的 Run 仍由所有者查询、审批恢复或取消，并继续由 V2 收口，不会移交给 V1。
+
+V2 直接管理的分类、计划、RAG、Loop 和评估模型调用会计入父 Run 预算。Workflow/Coding Task 子运行只在携带 V2 父 Run 标识时采集用量；子 Worker 持久化模型调用和 Token，父 Scheduler 按增量汇总模型调用、Token、工具调用、步骤和委派，并在观察到超额后向子执行器发出取消。费用按配置中的单次模型调用估算，不代表供应商账单；取消时当前正在执行的操作可能先返回。普通 Workflow/Coding 队列没有 V2 标识时沿用原预算路径。新增数据库字段由 `AddV2ChildRunUsage1794200000000` Migration 创建，已应用到本地 PostgreSQL `localhost:5433/rag` 并通过 `migration:show` 核对；待执行的企业协作 Migration 未改动。运行迁移对比、默认流量切换和 V1 退役均未启用。
+
 ## 2. 执行边界
 
 | 控制面 | 作用 |

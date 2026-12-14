@@ -116,13 +116,15 @@ export class AguiController {
     userId: string,
     tenantId?: string,
   ) {
-    if (!tenantId?.trim()) {
+    const tenantScope =
+      tenantId?.trim() || process.env.RAG_ADMIN_TENANT_ID?.trim();
+    if (!tenantScope) {
       throw new BadRequestException('tenantId is required');
     }
     return this.conversations.assertAccessible(
       threadId,
       userId,
-      tenantId.trim(),
+      tenantScope,
     );
   }
 

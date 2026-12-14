@@ -1,4 +1,10 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EmbeddingProvider } from '../../providers/embedding/embedding.provider';
 import { ElasticsearchProvider } from '../../providers/elasticsearch/elasticsearch.provider';
@@ -34,6 +40,27 @@ import { RetrievalPostprocessor } from './retrieval-postprocessor';
 import { RetrievalCallLimiter, RetrievalSources } from './retrieval-sources';
 import { SupplementalEvidenceRetriever } from './supplemental-evidence-retriever';
 import { AuthoritativeChunkService } from './authoritative-chunk.service';
+import {
+  resolveRetrievalScope,
+  resolveRetrievalTenantId,
+} from './scope-policy';
+
+/** Project retrieval always needs a concrete tenant and authenticated actor. */
+function assertProjectRetrievalContext(
+  scope: RetrievalScope | undefined,
+  userId: string | undefined,
+  tenantId: string | undefined,
+): void {
+  if (scope?.projectId === undefined) return;
+  if (!scope.projectId.trim()) {
+    throw new BadRequestException('projectId cannot be empty');
+  }
+  if (!userId?.trim() || !tenantId?.trim()) {
+    throw new ForbiddenException(
+      'project retrieval requires authenticated user and tenant context',
+    );
+  }
+}
 
 @Injectable()
 export class RagRetrievalService {
@@ -121,6 +148,12 @@ export class RagRetrievalService {
     options: RetrieveOptions = {},
     userId?: string,
   ): Promise<DetailedRetrievalResult> {
+    options = {
+      ...options,
+      tenantId: resolveRetrievalTenantId(options),
+    };
+    const scope = resolveRetrievalScope(options, executionPlan.scope);
+    assertProjectRetrievalContext(scope, userId, options.tenantId);
     const fallbackQuery = options.rankingQuery?.trim() ?? '';
     const plannedOriginal = executionPlan.queries.find(
       (item) => item.kind === 'original',
@@ -158,7 +191,7 @@ export class RagRetrievalService {
           plannedQuery.text,
           {
             ...options,
-            scope: executionPlan.scope ?? options.scope,
+            scope,
             profile,
             supplementalEvidence: undefined,
             skipRerank: true,
@@ -166,6 +199,7 @@ export class RagRetrievalService {
             rankingQuery: originalQuery,
             executionPlan: {
               ...executionPlan,
+              scope,
               queries: [plannedQuery],
               useGraph:
                 executionPlan.useGraph &&
@@ -217,7 +251,7 @@ export class RagRetrievalService {
         bm25FallbackChunks = await this.retrieveBm25Only(
           originalQuery,
           userId,
-          executionPlan.scope ?? options.scope,
+          scope,
           true,
           options.tenantId,
           options.roles ?? [],
@@ -274,6 +308,7 @@ export class RagRetrievalService {
           options.departmentIds ?? [],
           options.tenantId,
           options.trustedAdminPrincipal,
+          scope?.projectId,
         )
       : null;
     const authorizedContext = this.authoritativeChunks
@@ -292,7 +327,7 @@ export class RagRetrievalService {
           rerankOutcome.chunks,
           profile,
           userId,
-          executionPlan.scope ?? options.scope,
+          scope,
           globalAllowedDocIds ?? undefined,
         )
       : rerankOutcome.chunks;
@@ -441,6 +476,12 @@ export class RagRetrievalService {
     userId?: string,
     callLimiter?: RetrievalCallLimiter,
   ): Promise<DetailedRetrievalResult> {
+    options = {
+      ...options,
+      tenantId: resolveRetrievalTenantId(options),
+    };
+    const scope = resolveRetrievalScope(options, options.executionPlan?.scope);
+    assertProjectRetrievalContext(scope, userId, options.tenantId);
     const retrievalCallLimiter =
       callLimiter ?? this.createRetrievalCallLimiter();
     const vectorSearch = options.vectorSearch ?? true;
@@ -458,15 +499,24 @@ export class RagRetrievalService {
         'not_requested_by_retrieval_plan',
       );
     // 权限集合在召回前放大候选深度、在融合后再次强制过滤，避免受限文档挤占可见结果。
-    const allowedDocIds = userId
+    let allowedDocIds = userId
       ? await this.documentPermissionService.getAllowedDocIds(
           userId,
           options.roles ?? [],
           options.departmentIds ?? [],
           options.tenantId,
           options.trustedAdminPrincipal,
+          scope?.projectId,
         )
       : null;
+    const kbDocs = options.knowledgeBaseDocIds;
+    if (kbDocs) {
+      if (!scope?.projectId || !allowedDocIds)
+        throw new ForbiddenException('知识库检索需要有效的项目和文档权限');
+      allowedDocIds = new Set(
+        [...allowedDocIds].filter((id) => kbDocs.has(id)),
+      );
+    }
     // Cheap ACL pre-check before provider probes; authoritative scope checks
     // are performed after their small candidate sets return.
     const isDocumentVisible = (docId: string) =>
@@ -524,7 +574,7 @@ export class RagRetrievalService {
       limiter: retrievalCallLimiter,
       userId,
       tenantId: options.tenantId,
-      scope: options.scope,
+      scope,
       allowedDocIds,
       localBm25Hits,
       chunkMeta: this.chunkMeta,
@@ -567,8 +617,8 @@ export class RagRetrievalService {
             return trusted
               .filter(
                 (chunk) =>
-                  this.chunkPolicy.isLifecycleVisible(chunk, options.scope) &&
-                  this.chunkPolicy.matchesScope(chunk, options.scope),
+                  this.chunkPolicy.isLifecycleVisible(chunk, scope) &&
+                  this.chunkPolicy.matchesScope(chunk, scope),
               )
               .map((chunk) => ({
                 id: chunk.id,
@@ -600,12 +650,12 @@ export class RagRetrievalService {
     ).filter(
       (chunk) =>
         (!allowedDocIds || allowedDocIds.has(chunk.docId)) &&
-        this.chunkPolicy.isLifecycleVisible(chunk, options.scope),
+        this.chunkPolicy.isLifecycleVisible(chunk, scope),
     );
     const fusedCandidateCount = fused.length;
     const scoped = this.chunkPolicy
       .applySourceAuthority(fused)
-      .filter((chunk) => this.chunkPolicy.matchesScope(chunk, options.scope))
+      .filter((chunk) => this.chunkPolicy.matchesScope(chunk, scope))
       .sort((a, b) => b.totalScore - a.totalScore);
     // DashScope 重排：authority/scope 过滤排序后、最终截断前执行，只调整顺序并挂 rerankScore
     const rerankStartedAt = process.hrtime.bigint();
@@ -675,7 +725,7 @@ export class RagRetrievalService {
             tenantId: options.tenantId,
             allowedDocIds: allowedDocIds ?? undefined,
           },
-          options.scope,
+          scope,
         )
       : new Set(
           supplementaryDocIds.filter((docId) =>
@@ -683,7 +733,7 @@ export class RagRetrievalService {
               docId,
               userId,
               allowedDocIds ?? undefined,
-              options.scope,
+              scope,
             ),
           ),
         );
@@ -706,14 +756,14 @@ export class RagRetrievalService {
             ranked,
             profile,
             userId,
-            options.scope,
+            scope,
             allowedDocIds ?? undefined,
           )
         : this.chunkPolicy.expandContextChunks(
             ranked,
             profile,
             userId,
-            options.scope,
+            scope,
             allowedDocIds ?? undefined,
           );
     const visibleGraphChunks = graphChunks.filter((chunk) =>
@@ -965,6 +1015,7 @@ export class RagRetrievalService {
     departmentIds: string[] = [],
     trustedAdminPrincipal = false,
   ): Promise<RetrievedChunk[]> {
+    assertProjectRetrievalContext(scope, userId, tenantId);
     const normalizedQuery = normalizeQuery(query);
     const profile = retrievalProfileForTaskType('lookup');
     const allowedDocIds = userId
@@ -974,6 +1025,7 @@ export class RagRetrievalService {
           departmentIds,
           tenantId,
           trustedAdminPrincipal,
+          scope?.projectId,
         )
       : null;
     const candidateDepth = allowedDocIds

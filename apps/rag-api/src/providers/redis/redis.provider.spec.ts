@@ -34,6 +34,27 @@ describe('RedisProvider', () => {
     expect(provider.isEnabled()).toBe(false);
   });
 
+  it('conditionally updates the expected value and preserves an expiring TTL', async () => {
+    const client = { eval: jest.fn().mockResolvedValue(1) };
+    const provider = new RedisProvider({ get: jest.fn() } as never);
+    Object.assign(provider, { client, enabled: true });
+
+    await expect(
+      provider.compareAndSetRequired('prefs:key', null, '{"muted":true}', 60),
+    ).resolves.toBe(true);
+    expect(client.eval).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "redis.call('set', KEYS[1], ARGV[3], 'EX', ARGV[4])",
+      ),
+      1,
+      'prefs:key',
+      '1',
+      '',
+      '{"muted":true}',
+      '60',
+    );
+  });
+
   it('returns a monotonic fencing counter for workspace task leases', async () => {
     const client = { incr: jest.fn().mockResolvedValueOnce(4).mockResolvedValueOnce(5) };
     const provider = new RedisProvider({ get: jest.fn() } as never);

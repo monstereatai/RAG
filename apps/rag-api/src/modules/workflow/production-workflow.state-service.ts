@@ -106,6 +106,8 @@ export class ProductionWorkflowStateService {
       revisionHistory: [],
       status: 'running',
       approval: null,
+      approvalActorUserId: null,
+      approvalDecidedAt: null,
       feedback: '',
       supplementalMaterials: '',
       results: {},

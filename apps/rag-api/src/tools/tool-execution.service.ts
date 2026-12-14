@@ -37,6 +37,8 @@ export interface ExecuteRegisteredToolInput<T> extends ToolExecutionContext {
   toolName: string;
   threadId: string;
   runId?: string;
+  taskId?: string;
+  eventMetadata?: Record<string, unknown>;
   actor?: string;
   ownerUserId?: string;
   input?: unknown;
@@ -178,6 +180,7 @@ export class ToolExecutionService {
       tenantId,
       threadId: input.threadId,
       runId: input.runId,
+      taskId: input.taskId,
       eventType: 'tool.call',
       actor,
       target: input.toolName,
@@ -190,6 +193,7 @@ export class ToolExecutionService {
         idempotencyKeyRef: idempotency?.keyRef,
         idempotencyScopeFingerprint: idempotency?.scopeFingerprint,
         idempotencyFingerprint: idempotency?.fingerprint,
+        ...input.eventMetadata,
       },
     });
     if (!decision.allowed) {
@@ -223,6 +227,7 @@ export class ToolExecutionService {
           tenantId,
           threadId: input.threadId,
           runId: input.runId,
+          taskId: input.taskId,
           eventType: 'approval.auto_granted',
           actor: 'tool-policy',
           target: input.toolName,
@@ -233,6 +238,7 @@ export class ToolExecutionService {
               autoApproval === 'internal_artifact'
                 ? '只创建当前用户可见的内部 Artifact。'
                 : '命令限定在当前用户所属的隔离工作区内执行。',
+            ...input.eventMetadata,
           },
         });
       } else {
@@ -244,6 +250,7 @@ export class ToolExecutionService {
           tenantId,
           threadId: input.threadId,
           runId: input.runId,
+          taskId: input.taskId,
           eventType: 'approval.asked',
           actor,
           target: input.toolName,
@@ -251,12 +258,14 @@ export class ToolExecutionService {
             approvalId,
             callId,
             reason: 'Tool Registry 将该操作标记为需要审批。',
+            ...input.eventMetadata,
           },
         });
         await this.events.emit({
           tenantId,
           threadId: input.threadId,
           runId: input.runId,
+          taskId: input.taskId,
           eventType: 'approval.decided',
           actor: approved ? input.approvalGrantedBy!.trim() : actor,
           target: input.toolName,
@@ -265,6 +274,7 @@ export class ToolExecutionService {
             callId,
             outcome: approved ? 'allowed-once' : 'unavailable',
             policy: input.approvalPolicy ?? 'required',
+            ...input.eventMetadata,
           },
         });
         if (!approved) {
@@ -541,6 +551,7 @@ export class ToolExecutionService {
       tenantId: input.tenantId?.trim() || 'legacy',
       threadId: input.threadId,
       runId: input.runId,
+      taskId: input.taskId,
       eventType:
         result.status === 'unknown'
           ? 'tool.unknown'
@@ -558,6 +569,7 @@ export class ToolExecutionService {
         error: result.error,
         outputPreview: result.outputPreview,
         outputArtifactId: result.outputArtifactId,
+        ...input.eventMetadata,
         recovered: result.recovered ?? false,
         idempotencyKeyRef: idempotency?.keyRef,
         idempotencyScopeFingerprint: idempotency?.scopeFingerprint,

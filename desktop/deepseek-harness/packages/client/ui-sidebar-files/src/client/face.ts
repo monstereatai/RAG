@@ -14,7 +14,7 @@ import type { SidebarRightTabDefinition, SidebarRightTabNavigation } from '@deep
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { childPath, locateFile, relativeFileOf, type DirLevel, type FilesStoreInstance } from './store.ts'
-import type { WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types'
+import type { WorkspaceFileSearchResult, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { DirectoryNode } from './directory-node.ts'
 import { FILL_BELOW, FULLSCREEN_QUERY } from './navigator-layout.ts'
@@ -90,6 +90,23 @@ export type WorkspaceFilesListRemote = {
   readonly workspaceFiles: Pick<ClientRemote['workspaceFiles'], 'list'>
 }
 
+/** Search call bound to the authenticated Host Remote. */
+export type SearchWorkspaceFiles = (
+  sessionId: SessionId,
+  query: string,
+  signal: AbortSignal,
+) => Promise<RemoteResult<WorkspaceFileSearchResult>>
+
+/** The Client Remote face required by the workspace search adapter. */
+export type WorkspaceFilesSearchRemote = {
+  readonly workspaceFiles: Pick<ClientRemote['workspaceFiles'], 'search'>
+}
+
+/** Bind recursive Host search to a Session identity. */
+export function createSearch(remote: WorkspaceFilesSearchRemote): SearchWorkspaceFiles {
+  return (sessionId, query, signal) => remote.workspaceFiles.search(sessionId, query, signal)
+}
+
 /**
  * Bind the listing to one Remote face.
  * @param remote - the Client Remote face carrying the `workspaceFiles` namespace.
@@ -105,6 +122,8 @@ export function createList(remote: WorkspaceFilesListRemote): ListWorkspaceDirec
 
 /** The tree's injected business face, as the navigator receives it. */
 export interface FilesInjected {
+  /** Search filenames inside this Session's current workspace. */
+  readonly search: (query: string, signal: AbortSignal) => Promise<RemoteResult<WorkspaceFileSearchResult>>
   /**
    * Register a navigator mounted for one tab in one pane, until the returned
    * release. A pane's records — the store's tree, the scroll offset, the file
@@ -322,6 +341,7 @@ export type PlaceFace = (tabId: TabId, face: FilesInjected) => () => void
 export function filesFace(
   list: ListWorkspaceDirectory,
   watch: WatchWorkspaceDirectory,
+  search: SearchWorkspaceFiles,
   canOpen: HostObservable<(address: string) => boolean>,
   navigationOf: (sessionId: SessionId, tabId: TabId) => HostObservable<SidebarRightTabNavigation>,
 ): (
@@ -512,6 +532,7 @@ export function filesFace(
       for (const home of homes.values()) if (home.pane === pane) answerNavigation(home)
     }
     const face: FilesInjected = {
+      search: (query, signal) => search(sessionId, query, signal),
       attach(paneId, tabId, tabSignal) {
         if (tabSignal.aborted) {
           drop(paneId)

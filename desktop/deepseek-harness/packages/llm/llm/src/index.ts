@@ -13,6 +13,7 @@ import type {
   GenerateOptions,
   RequestMessage,
   LlmConfigurableProvider,
+  LlmConnectionTestResult,
   LlmDiscoveredModel,
   LlmFailure,
   LlmImageRequestPricing,
@@ -27,7 +28,7 @@ import type {
   ToolSchema,
   ToolUpdate,
 } from './types.ts'
-import { freezeMessage } from './message.ts'
+import { createUserMessage, freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
@@ -657,6 +658,82 @@ export class LlmRuntime extends TypertRemoteService {
         },
         { cause: error },
       )
+    }
+  }
+
+  /**
+   * Make one explicitly requested, data-free model call using the active Host
+   * route. The request is deliberately fixed and bounded: it is not a chat
+   * preview, does not include tools or caller text, and never returns model
+   * output to the client. The provider may still charge for this short call.
+   * @param provider - an already configured Host provider route.
+   * @param model - the exact configured model id to probe.
+   * @param signal - caller cancellation supplied by the Remote carrier.
+   * @returns whether the model completed, or a stable failure code.
+   */
+  @Remote('testConnection')
+  async remoteTestConnection(
+    provider: string,
+    model: string,
+    signal: AbortSignal,
+  ): Promise<LlmConnectionTestResult> {
+    if (
+      typeof provider !== 'string' ||
+      provider.trim().length === 0 ||
+      provider.length > 128 ||
+      typeof model !== 'string' ||
+      model.trim().length === 0 ||
+      model.length > 256
+    ) {
+      throw new RemoteError(
+        'llm/model-test-rejected',
+        'A provider and model id are required for the connection test.',
+        {},
+      )
+    }
+
+    const failure = (code: string): LlmConnectionTestResult => ({
+      ok: false,
+      code: /^[A-Z0-9_-]{1,64}$/.test(code) ? code : 'PROVIDER_ERROR',
+    })
+    if (signal.aborted) return failure('ABORTED')
+
+    const deadline = AbortSignal.timeout(15_000)
+    const requestSignal = AbortSignal.any([signal, deadline])
+
+    const cancelled = () => failure(signal.aborted ? 'ABORTED' : 'TIMEOUT')
+    try {
+      for await (const chunk of this.stream({
+        provider,
+        model,
+        system: 'This is a provider connection check. Reply only with OK.',
+        messages: [
+          createUserMessage({
+            content: [{ type: 'text', text: 'Connection check.' }],
+            source: { kind: 'user' },
+          }),
+        ],
+        temperature: 0,
+        maxTokens: 8,
+        signal: requestSignal,
+      })) {
+        if (requestSignal.aborted) return cancelled()
+        if (chunk.type !== 'finish') continue
+        if (chunk.reason.kind === 'stop' || chunk.reason.kind === 'max-tokens') {
+          return { ok: true }
+        }
+        if (chunk.reason.kind === 'error') {
+          return failure(chunk.reason.failure.code)
+        }
+        if (chunk.reason.kind === 'aborted') {
+          return failure('ABORTED')
+        }
+        return failure('UNEXPECTED_FINISH')
+      }
+      return requestSignal.aborted ? cancelled() : failure('NO_TERMINAL_RESPONSE')
+    } catch {
+      if (requestSignal.aborted) return cancelled()
+      return failure('RUNTIME_ERROR')
     }
   }
 

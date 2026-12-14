@@ -21,7 +21,7 @@
  * see instead of rebuilding the whole subtree from a partial descriptor.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { CredentialInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -110,6 +110,12 @@ export interface ProviderEditorProps {
   onBusyChange?: (busy: boolean) => void
 }
 
+type ModelTestState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'running' }
+  | { readonly kind: 'connected' }
+  | { readonly kind: 'failed'; readonly message: string }
+
 /** A user-section subtree as a plain draft object (absent → empty). */
 function draftAt(
   schema: SettingsSchemaOperations,
@@ -182,8 +188,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const [keyDraft, setKeyDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
+  const [modelTestBusy, setModelTestBusy] = useState(false)
+  const [modelTestState, setModelTestState] = useState<ModelTestState>({ kind: 'idle' })
+  const [modelTestId, setModelTestId] = useState('')
+  const modelTestController = useRef<AbortController | null>(null)
   const { onBusyChange } = props
-  useEffect(() => { onBusyChange?.(busy || listBusy) }, [busy, listBusy, onBusyChange])
+  useEffect(() => { onBusyChange?.(busy || listBusy || modelTestBusy) }, [busy, listBusy, modelTestBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
   // A settings success advances both retry baselines immediately. Keeping the
   // derived fields in the draft prevents a pushed namespace refresh from
@@ -195,7 +205,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const root = useMemo(() => schema.rehydrate(namespace.schema), [namespace.schema, schema])
   const node = useMemo(() => schema.nodeAtPath(root, settingsPath), [root, schema, settingsPath])
   const fallback = schema.getPath(namespace.value, settingsPath)
-  const disabled = props.readOnly || busy
+  const disabled = props.readOnly || busy || modelTestBusy
   const layout = layoutOf(namespace.ns)
   const keyRef = refFor(schema, namespace, settingsPath, props.provider)
   // The same schema read the create card makes, so the choices offered here
@@ -258,6 +268,53 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     ...probeBaseURL === undefined ? {} : { baseURL: probeBaseURL },
     ...probeApi === undefined ? {} : { api: probeApi },
     ...keyValue.length === 0 ? {} : { apiKey: keyValue },
+  }
+  const savedModelIds = useMemo(() => {
+    const profile = schema.getPath(namespace.value, settingsPath)
+    const savedModels = modelDrafts(schema.getPath(profile, ['models']))
+    return [...new Set(savedModels.flatMap((model) => {
+      const id = model['id']
+      return typeof id === 'string' && id.trim().length > 0 ? [id.trim()] : []
+    }))]
+  }, [namespace.value, schema, settingsPath])
+  const hasUnsavedChanges = pathOps(settingsPath, committedOriginal, draft).length > 0 || keyDraft.length > 0
+  useEffect(() => {
+    setModelTestId(current => savedModelIds.includes(current) ? current : savedModelIds[0] ?? '')
+    setModelTestState({ kind: 'idle' })
+  }, [props.provider, savedModelIds])
+  useEffect(() => {
+    modelTestController.current?.abort()
+    modelTestController.current = null
+    setModelTestBusy(false)
+    setModelTestState({ kind: 'idle' })
+    return () => {
+      const wasTesting = modelTestController.current !== null
+      modelTestController.current?.abort()
+      modelTestController.current = null
+      if (wasTesting) onBusyChange?.(false)
+    }
+  }, [props.provider, modelTestId, hasUnsavedChanges, onBusyChange])
+  const testModelConnection = async (): Promise<void> => {
+    if (operations.testConnection === undefined || modelTestId.length === 0 || hasUnsavedChanges) return
+    modelTestController.current?.abort()
+    const controller = new AbortController()
+    modelTestController.current = controller
+    setModelTestBusy(true)
+    setModelTestState({ kind: 'running' })
+    try {
+      const outcome = await operations.testConnection(props.provider, modelTestId, controller.signal)
+      if (controller.signal.aborted) return
+      setModelTestState(outcome.kind === 'connected'
+        ? { kind: 'connected' }
+        : { kind: 'failed', message: outcome.message })
+    } catch {
+      if (!controller.signal.aborted) setModelTestState({ kind: 'failed', message: t('modelTestFailed') })
+    } finally {
+      if (modelTestController.current === controller) {
+        modelTestController.current = null
+        setModelTestBusy(false)
+      }
+    }
   }
   /**
    * The write for this card, or a failure message. Every edit travels as
@@ -557,6 +614,40 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       {layout === 'unknown'
         ? <p className={styles['advancedHint']}>{`${t('advancedHint')} (${namespace.ns})`}</p>
         : curatedFields(layout)}
+      {props.credentialOnly === true || operations.testConnection === undefined
+        ? null
+        : (
+          <section className={styles['modelCatalog']} aria-label={t('modelTestTitle')}>
+            <div className={styles['modelCatalogHeading']}>
+              <span className={styles['modelCatalogTitle']}>{t('modelTestTitle')}</span>
+              <span className={styles['modelCatalogMeta']}>{t('modelTestHelp')}</span>
+            </div>
+            <div className={styles['modelTestRow']}>
+              <select
+                className={`${styles['input']} ${styles['selectInput']} ${styles['modelTestSelect']}`}
+                aria-label={t('modelTestModel')}
+                value={modelTestId}
+                disabled={disabled || listBusy || savedModelIds.length === 0}
+                onChange={(event) => { setModelTestId(event.currentTarget.value) }}
+              >
+                {savedModelIds.length === 0 ? <option value="">{t('modelTestNoModel')}</option> : null}
+                {savedModelIds.map(id => <option key={id} value={id}>{id}</option>)}
+              </select>
+              <button
+                type="button"
+                className={styles['linkButton']}
+                disabled={disabled || listBusy || modelTestId.length === 0 || hasUnsavedChanges}
+                title={hasUnsavedChanges ? t('modelTestSaveFirst') : undefined}
+                onClick={() => { void testModelConnection() }}
+              >
+                {modelTestBusy ? t('modelTesting') : t('modelTestAction')}
+              </button>
+            </div>
+            {hasUnsavedChanges ? <p className={styles['modelCatalogMeta']}>{t('modelTestSaveFirst')}</p> : null}
+            {modelTestState.kind === 'connected' ? <p className={styles['success']} role="status">{t('modelTestConnected')}</p> : null}
+            {modelTestState.kind === 'failed' ? <p className={styles['error']} role="alert">{t('modelTestFailed')}: {modelTestState.message}</p> : null}
+          </section>
+        )}
       {failure !== undefined ? <p className={styles['error']}>{failure}</p> : null}
       {props.credentialOnly === true || modelFailure === undefined
         ? null

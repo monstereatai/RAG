@@ -19,11 +19,13 @@ jest.mock('@langchain/mcp-adapters', () => {
   return {
     MultiServerMCPClient: jest.fn().mockImplementation(() => {
       return {
-        getTools: jest
-          .fn()
-          .mockResolvedValue([
-            { name: 'mcp-tool-1', description: 'MCP Tool description' },
-          ]),
+        getTools: jest.fn().mockResolvedValue([
+          {
+            name: 'mcp__server1__search',
+            description: 'MCP Tool description',
+            schema: { shape: {} },
+          },
+        ]),
         close: jest.fn().mockResolvedValue(undefined),
       };
     }),
@@ -88,20 +90,35 @@ describe('McpProvider', () => {
       return undefined;
     });
     (fs.existsSync as jest.Mock).mockReturnValue(true);
-    (fs.readFileSync as jest.Mock).mockReturnValue(
-      'mcpServers:\n  server1:\n    command: node',
-    );
+    (fs.readFileSync as jest.Mock).mockReturnValue(`mcpServers:
+  server1:
+    command: node
+mcpToolPolicies:
+  mcp__server1__search:
+    permission: read
+    risk: low
+    tenantScope: global
+    requiresApproval: false
+    modes: [agentic, production]
+    timeoutMs: 10000`);
 
     const provider = new McpProvider(mockConfigService as ConfigService);
     await provider.onModuleInit();
 
-    expect(provider.getMcpTools()).toEqual([
+    expect(provider.getMcpTools()).toMatchObject([
       {
-        name: 'mcp-tool-1',
+        name: 'mcp__server1__search',
         description: 'MCP Tool description',
         source: 'mcp:server1',
+        policy: {
+          permission: 'read',
+          risk: 'low',
+          tenantScope: 'global',
+          modes: ['agentic', 'production'],
+        },
       },
     ]);
+    expect(provider.hasAgentTool('mcp__server1__search')).toBe(true);
 
     await provider.onModuleDestroy();
   });

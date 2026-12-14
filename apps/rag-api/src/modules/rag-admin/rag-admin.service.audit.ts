@@ -404,6 +404,10 @@ export class RagAdminAuditWorkflow {
           if (expected <= 0) reasons.push('missing_chunks');
           if (indexChecks.postgres.status === 'mismatch')
             reasons.push('metadata_chunk_count_mismatch');
+          if (indexChecks.bm25.status === 'mismatch')
+            reasons.push(
+              indexChecks.bm25.reason ?? 'bm25_chunk_count_mismatch',
+            );
           if (indexChecks.elasticsearch.status === 'mismatch')
             reasons.push(
               indexChecks.elasticsearch.reason ??

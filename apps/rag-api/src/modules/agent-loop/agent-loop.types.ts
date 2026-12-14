@@ -30,6 +30,7 @@ export interface AgentLoopToolAction<
   ownerUserId?: string;
   approvalPolicy?: ToolApprovalPolicy;
   approvalGranted?: boolean;
+  approvalGrantedBy?: string;
   idempotencyKey?: string;
   sideEffect?: boolean;
   /** 仅当后续代码必须读取完整结构化结果时启用；否则状态只接收 ToolExecutionService 的有界结果。 */

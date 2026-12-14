@@ -14,8 +14,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import JSZip from 'jszip';
 import { DataSource } from 'typeorm';
 import { JwtAuthGuard } from '../src/common/guards/jwt-auth.guard';
+import { ServiceTokenGuard } from '../src/common/guards/service-token.guard';
 import type { JwtPayload } from '../src/common/interfaces/api-response.interface';
 import { AddEnterpriseCollaboration1794100000000 } from '../src/migrations/1794100000000-AddEnterpriseCollaboration';
+import { AddBusinessProjectWorkspaces1794300000000 } from '../src/migrations/1794300000000-AddBusinessProjectWorkspaces';
+import { AddEnterpriseWorkspace1794500000000 } from '../src/migrations/1794500000000-AddEnterpriseWorkspace';
+import { enterpriseWorkspaceEntities } from '../src/providers/db/entities/enterprise-workspace.entity';
+import { EmployeeNotificationsController } from '../src/modules/enterprise-collaboration/employee-notifications.controller';
+import { AddEnterpriseAgentRegistry1794400000000 } from '../src/migrations/1794400000000-AddEnterpriseAgentRegistry';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { ApiTokenService } from '../src/modules/auth/api-token.service';
 import { SseTicketService } from '../src/modules/auth/sse-ticket.service';
@@ -25,10 +31,14 @@ import { DomainEventsService } from '../src/modules/domain-events/domain-events.
 import { BusinessProjectsService } from '../src/modules/enterprise-collaboration/business-projects.service';
 import { CollaborationAccessService } from '../src/modules/enterprise-collaboration/collaboration-access.service';
 import { CollaborationGroupsService } from '../src/modules/enterprise-collaboration/collaboration-groups.service';
+import { DocumentPermissionService } from '../src/modules/document/document-permission.service';
 import { EnterpriseAgentRegistry } from '../src/modules/enterprise-collaboration/enterprise-agent.registry';
+import { EnterpriseAgentsAdminController } from '../src/modules/enterprise-collaboration/enterprise-agents-admin.controller';
+import { GroupMessagePrefsService } from '../src/modules/enterprise-collaboration/group-message-prefs.service';
 import {
   BusinessProjectsController,
   CollaborationDirectoryController,
+  CollaborationSearchController,
   CollaborationGroupsController,
 } from '../src/modules/enterprise-collaboration/enterprise-collaboration.controller';
 import { AgentRunsService } from '../src/modules/agent-runs/agent-runs.service';
@@ -78,10 +88,15 @@ import { ConversationEntity } from '../src/providers/db/entities/conversation.en
 import { DomainEventOutboxEntity } from '../src/providers/db/entities/domain-event-outbox.entity';
 import { DomainEventSubscriptionEntity } from '../src/providers/db/entities/domain-event-subscription.entity';
 import {
+  BusinessProjectMembers,
+  BusinessProjects,
   BusinessProjectLinks,
   CollaborationGroupMessages,
   enterpriseCollaborationEntities,
 } from '../src/providers/db/entities/enterprise-collaboration.entity';
+import { DocumentMetaEntity } from '../src/providers/db/entities/document-meta.entity';
+import { DocumentPermissionEntity } from '../src/providers/db/entities/document-permission.entity';
+import { enterpriseAgentRegistryEntities } from '../src/providers/db/entities/enterprise-agent-registry.entity';
 import { GeneratedArtifactEntity } from '../src/providers/db/entities/generated-artifact.entity';
 import { IamMembershipEntity } from '../src/providers/db/entities/iam-membership.entity';
 import { IamMembershipRoleEntity } from '../src/providers/db/entities/iam-membership-role.entity';
@@ -137,11 +152,15 @@ describeIsolated(
       port,
       username: 'postgres',
       database: 'rag_enterprise_http_test',
-      // Existing module tables are bootstrapped in a disposable DB. The six
-      // collaboration schemas opt out of synchronization and use the migration.
+      // Existing module tables are bootstrapped in a disposable DB. Schemas
+      // managed by migrations opt out of synchronization.
       synchronize: true,
       entities: [
         ...enterpriseCollaborationEntities,
+        ...enterpriseAgentRegistryEntities,
+        ...enterpriseWorkspaceEntities,
+        DocumentMetaEntity,
+        DocumentPermissionEntity,
         ScheduledJobEntity,
         JobExecutionEntity,
         KnowledgeBaseProfileEntity,
@@ -161,11 +180,18 @@ describeIsolated(
         DomainEventOutboxEntity,
         DomainEventSubscriptionEntity,
       ],
-      migrations: [AddEnterpriseCollaboration1794100000000],
+      migrations: [
+        AddEnterpriseCollaboration1794100000000,
+        AddBusinessProjectWorkspaces1794300000000,
+        AddEnterpriseAgentRegistry1794400000000,
+        AddEnterpriseWorkspace1794500000000,
+      ],
     });
     const jwt = new JwtService({ secret: 'isolated-collaboration-fixture' });
     let app: INestApplication<App>;
     let redisProvider: RedisProvider | undefined;
+    let documentPermissions: DocumentPermissionService;
+    let messagePrefs: GroupMessagePrefsService;
     let redisQueue: ProductionWorkflowQueueService | undefined;
     let artifactReader: ArtifactsService;
     const sandbox = {
@@ -253,7 +279,11 @@ describeIsolated(
       await iam.ensureMembership('outsider', 'tenant-b', 'admin');
       const guardConfig = new ConfigService({
         nodeEnv: 'test',
-        auth: { enforceIam: true, requireTenantContext: true },
+        auth: {
+          enforceIam: true,
+          requireTenantContext: true,
+          jwtSecret: 'isolated-project-documents-cursor-secret',
+        },
         ...(redisPort > 0
           ? {
               redis: { url: `redis://127.0.0.1:${redisPort}` },
@@ -262,15 +292,25 @@ describeIsolated(
             }
           : {}),
       });
+      const preferenceValues = new Map<string, string>();
       if (redisPort > 0) {
         redisProvider = new RedisProvider(guardConfig);
         redisProvider.onModuleInit();
+        messagePrefs = new GroupMessagePrefsService(redisProvider);
         redisQueue = new ProductionWorkflowQueueService(guardConfig);
         const enqueue = redisQueue.enqueue.bind(redisQueue);
         jest.spyOn(redisQueue, 'enqueue').mockImplementation(async (job) => {
           if (holdCodingDispatch && job.operation === 'coding_task')
             return true;
           if (job.operation === 'followup' && job.threadId === followupThread)
+            return true;
+          // This case verifies atomic acceptance and output ACL pagination. Keep
+          // its dispatch queued so the real worker cannot race the seeded output
+          // fixtures; dispatch/recovery behavior is exercised in dedicated cases.
+          if (
+            job.operation === 'start' &&
+            job.dto.projectId === 'Scoped workflow launch'
+          )
             return true;
           if (
             job.operation === 'followup' &&
@@ -290,6 +330,21 @@ describeIsolated(
           }
           return enqueue(job);
         });
+      } else {
+        messagePrefs = new GroupMessagePrefsService({
+          getRequired: (key: string) =>
+            Promise.resolve(preferenceValues.get(key) ?? null),
+          compareAndSetRequired: (
+            key: string,
+            expected: string | null,
+            value: string,
+          ) => {
+            if ((preferenceValues.get(key) ?? null) !== expected)
+              return Promise.resolve(false);
+            preferenceValues.set(key, value);
+            return Promise.resolve(true);
+          },
+        } as never);
       }
       const events = new DomainEventsService(
         guardConfig,
@@ -317,10 +372,50 @@ describeIsolated(
           passwordHash: 'fixture-unused',
         },
       ]);
-      const agents = new EnterpriseAgentRegistry();
-      const access = new CollaborationAccessService(iam, db, agents);
+      const agents = new EnterpriseAgentRegistry(db);
+      const access = new CollaborationAccessService(iam, db, agents, {
+        resolveFavoriteIds: ({ defaults }: { defaults: ReadonlySet<string> }) =>
+          Promise.resolve(new Set(defaults)),
+      } as never);
       const groups = new CollaborationGroupsService(db, events, access, agents);
-      const projects = new BusinessProjectsService(db, access, groups);
+      const documentAclCache = new Map<string, string>();
+      const documentAclRedis =
+        redisProvider ??
+        ({
+          get: (key: string) =>
+            Promise.resolve(documentAclCache.get(key) ?? null),
+          set: (key: string, value: string) => {
+            documentAclCache.set(key, value);
+            return Promise.resolve();
+          },
+          scan: (pattern: string) =>
+            Promise.resolve(
+              [...documentAclCache.keys()].filter((key) =>
+                pattern === 'doc-acl:*' ? key.startsWith('doc-acl:') : false,
+              ),
+            ),
+          del: (key: string) => {
+            documentAclCache.delete(key);
+            return Promise.resolve();
+          },
+        } as unknown as RedisProvider);
+      documentPermissions = new DocumentPermissionService(
+        db.getRepository(DocumentPermissionEntity),
+        db.getRepository(DocumentMetaEntity),
+        db.getRepository(UserEntity),
+        documentAclRedis,
+        iam,
+        guardConfig,
+        db.getRepository(BusinessProjects),
+        db.getRepository(BusinessProjectMembers),
+      );
+      const projects = new BusinessProjectsService(
+        db,
+        access,
+        groups,
+        documentPermissions,
+        guardConfig,
+      );
       const artifactObjects = new Map([
         [
           'workflow-outputs/demo.png',
@@ -679,8 +774,11 @@ describeIsolated(
           ProjectWorkflowFollowupsController,
           ProjectArtifactVersionsController,
           CollaborationGroupsController,
+          EmployeeNotificationsController,
           BusinessProjectsController,
           CollaborationDirectoryController,
+          CollaborationSearchController,
+          EnterpriseAgentsAdminController,
         ],
         providers: [
           { provide: DataSource, useValue: db },
@@ -714,8 +812,11 @@ describeIsolated(
           },
           { provide: SseTicketService, useValue: {} },
           { provide: IamService, useValue: iam },
+          { provide: EnterpriseAgentRegistry, useValue: agents },
+          ServiceTokenGuard,
           { provide: CollaborationAccessService, useValue: access },
           { provide: CollaborationGroupsService, useValue: groups },
+          { provide: GroupMessagePrefsService, useValue: messagePrefs },
           { provide: BusinessProjectsService, useValue: projects },
           { provide: ArtifactsService, useValue: artifactReader },
           {
@@ -797,6 +898,364 @@ describeIsolated(
       if (db.isInitialized) await db.destroy();
     });
 
+    it('manages private Agent access through service auth and live tenant membership', async () => {
+      const http = request(app.getHttpServer());
+      const serviceAuth = { Authorization: 'Bearer local-rag-service-token' };
+      const agentPath = '/api/v1/rag/admin/enterprise-agents';
+      await http
+        .post(agentPath)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .send({
+          agentId: 'private.integration-assistant',
+          roleFamily: 'data',
+          jobTitle: 'Integration assistant',
+          displayName: 'Integration assistant',
+          aliases: [],
+          visibility: 'private',
+          actorUserId: 'admin-backend',
+          requestId: 'e2e-private-create',
+        })
+        .expect(201);
+      await http
+        .patch(`${agentPath}/private.integration-assistant/enabled`)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .send({ enabled: true, actorUserId: 'admin-backend' })
+        .expect(200);
+
+      const before = await http
+        .get(`${agentPath}/private.integration-assistant/access`)
+        .query({ tenantId: 'tenant-a', limit: 10 })
+        .set(serviceAuth)
+        .expect(200);
+      const beforeBody = before.body as {
+        items: Array<{
+          userId: string;
+          username: string;
+          granted: boolean;
+          active: boolean;
+        }>;
+      };
+      expect(beforeBody.items).toEqual(
+        expect.arrayContaining([
+          { userId: 'owner', username: 'Owner', granted: false, active: true },
+          {
+            userId: 'employee',
+            username: 'Employee',
+            granted: false,
+            active: true,
+          },
+        ]),
+      );
+
+      const grantResponse = await http
+        .patch(`${agentPath}/private.integration-assistant/access/employee`)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .send({
+          granted: true,
+          actorUserId: 'admin-backend',
+          requestId: 'e2e-private-grant',
+        })
+        .expect(200);
+      expect((grantResponse.body as { granted: boolean }).granted).toBe(true);
+      await expect(
+        app.get(EnterpriseAgentRegistry).assertAgentCallable({
+          tenantId: 'tenant-a',
+          userId: 'employee',
+          agentId: 'private.integration-assistant',
+        }),
+      ).resolves.toMatchObject({ agentId: 'private.integration-assistant' });
+      await expect(
+        app.get(EnterpriseAgentRegistry).assertAgentCallable({
+          tenantId: 'tenant-a',
+          userId: 'owner',
+          agentId: 'private.integration-assistant',
+        }),
+      ).rejects.toThrow('not authorized');
+
+      await http
+        .patch(`${agentPath}/private.integration-assistant/access/outsider`)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .send({ granted: true, actorUserId: 'admin-backend' })
+        .expect(404);
+      await db
+        .getRepository(IamMembershipEntity)
+        .update(
+          { tenantId: 'tenant-a', userId: 'employee' },
+          { status: 'suspended' },
+        );
+
+      const afterSuspend = await http
+        .get(`${agentPath}/private.integration-assistant/access`)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .expect(200);
+      const afterSuspendBody = afterSuspend.body as {
+        inactiveGrants: Array<{
+          userId: string;
+          username: string;
+          active: boolean;
+          granted: boolean;
+        }>;
+      };
+      expect(afterSuspendBody.inactiveGrants).toContainEqual({
+        userId: 'employee',
+        username: 'Employee',
+        active: false,
+        granted: true,
+      });
+
+      const revokeResponse = await http
+        .patch(`${agentPath}/private.integration-assistant/access/employee`)
+        .query({ tenantId: 'tenant-a' })
+        .set(serviceAuth)
+        .send({
+          granted: false,
+          actorUserId: 'admin-backend',
+          requestId: 'e2e-private-revoke',
+        })
+        .expect(200);
+      expect((revokeResponse.body as { granted: boolean }).granted).toBe(false);
+      await expect(
+        app.get(EnterpriseAgentRegistry).assertAgentCallable({
+          tenantId: 'tenant-a',
+          userId: 'employee',
+          agentId: 'private.integration-assistant',
+        }),
+      ).rejects.toThrow('not authorized');
+
+      await http
+        .get(`${agentPath}/private.integration-assistant/access`)
+        .query({ tenantId: 'tenant-a', limit: 0 })
+        .set(serviceAuth)
+        .expect(400);
+      await http
+        .get(`${agentPath}/private.integration-assistant/access`)
+        .query({ tenantId: 'tenant-a' })
+        .expect(401);
+      await db
+        .getRepository(IamMembershipEntity)
+        .update(
+          { tenantId: 'tenant-a', userId: 'employee' },
+          { status: 'active' },
+        );
+    });
+
+    it('scopes personal Workspace associations to the requested active enterprise project', async () => {
+      const http = request(app.getHttpServer());
+      const projects = '/api/v1/collaboration/projects';
+      const owner = authorization('owner', 'tenant-a');
+      const outsider = authorization('outsider', 'tenant-b');
+      const first = await http
+        .post(projects)
+        .set('Authorization', owner)
+        .send({ name: 'Workspace project A', type: 'production' })
+        .expect(201);
+      const second = await http
+        .post(projects)
+        .set('Authorization', owner)
+        .send({ name: 'Workspace project B', type: 'production' })
+        .expect(201);
+      const firstId = (first.body as { id: string }).id;
+      const secondId = (second.body as { id: string }).id;
+      const firstWorkspace = '11111111-1111-4111-8111-111111111111';
+      const secondWorkspace = '22222222-2222-4222-8222-222222222222';
+
+      await http
+        .put(`${projects}/${firstId}/workspaces/${firstWorkspace}`)
+        .set('Authorization', owner)
+        .expect(200);
+      await http
+        .put(`${projects}/${secondId}/workspaces/${secondWorkspace}`)
+        .set('Authorization', owner)
+        .expect(200);
+
+      await http
+        .get(`${projects}/workspace-links`)
+        .set('Authorization', owner)
+        .expect(200)
+        .then((response) => {
+          const body = response.body as {
+            items: Array<{ projectAvailable: boolean }>;
+          };
+          expect(body.items).toHaveLength(2);
+          expect(body.items.every((item) => item.projectAvailable)).toBe(true);
+        });
+      await http
+        .get(`${projects}/workspace-links`)
+        .query({ projectId: firstId })
+        .set('Authorization', owner)
+        .expect(200)
+        .then((response) => {
+          expect(response.body).toEqual({
+            items: [
+              expect.objectContaining({
+                workspaceId: firstWorkspace,
+                projectId: firstId,
+                projectName: 'Workspace project A',
+                projectAvailable: true,
+              }),
+            ],
+            nextCursor: null,
+          });
+        });
+      await http
+        .get(`${projects}/workspace-links`)
+        .query({ projectId: firstId })
+        .set('Authorization', outsider)
+        .expect(200, { items: [], nextCursor: null });
+      await http
+        .get(`${projects}/workspace-links`)
+        .query({ projectId: ' ' })
+        .set('Authorization', owner)
+        .expect(400);
+    });
+
+    it('lists project documents through actor ACL and encrypted HTTP pagination', async () => {
+      const http = request(app.getHttpServer());
+      const projects = '/api/v1/collaboration/projects';
+      const owner = authorization('owner', 'tenant-a');
+      const outsider = authorization('outsider', 'tenant-b');
+      const created = await http
+        .post(projects)
+        .set('Authorization', owner)
+        .send({
+          name: `Document catalogue ${randomUUID()}`,
+          type: 'production',
+        })
+        .expect(201);
+      const projectId = (created.body as { id: string }).id;
+      const otherProject = await http
+        .post(projects)
+        .set('Authorization', owner)
+        .send({
+          name: `Other document project ${randomUUID()}`,
+          type: 'production',
+        })
+        .expect(201);
+      const outsideProjectId = (otherProject.body as { id: string }).id;
+      const documentPrefix = randomUUID().replaceAll('-', '');
+      const visibleFirst = `${documentPrefix}a`;
+      const hidden = `${documentPrefix}b`;
+      const visibleSecond = `${documentPrefix}c`;
+      const otherProjectDoc = `${documentPrefix}d`;
+      const otherTenantDoc = `${documentPrefix}e`;
+      await db.getRepository(DocumentMetaEntity).save([
+        {
+          docId: visibleFirst,
+          tenantId: 'tenant-a',
+          projectId,
+          userId: 'employee',
+          filename: 'first.md',
+          title: 'First visible',
+        },
+        {
+          docId: hidden,
+          tenantId: 'tenant-a',
+          projectId,
+          userId: 'employee',
+          filename: 'hidden.md',
+          title: 'Hidden by document ACL',
+        },
+        {
+          docId: visibleSecond,
+          tenantId: 'tenant-a',
+          projectId,
+          userId: 'employee',
+          filename: 'second.md',
+          title: 'Second visible',
+        },
+        {
+          docId: otherProjectDoc,
+          tenantId: 'tenant-a',
+          projectId: outsideProjectId,
+          userId: 'employee',
+          filename: 'other-project.md',
+          title: 'Outside project',
+        },
+        {
+          docId: otherTenantDoc,
+          tenantId: 'tenant-b',
+          projectId,
+          userId: 'outsider',
+          filename: 'other-tenant.md',
+          title: 'Outside tenant',
+        },
+      ]);
+      for (const docId of [
+        visibleFirst,
+        visibleSecond,
+        otherProjectDoc,
+        otherTenantDoc,
+      ]) {
+        await documentPermissions.setPermissions(docId, [
+          { type: 'user', id: 'owner' },
+        ]);
+      }
+
+      const documents = `${projects}/${projectId}/documents`;
+      await http.get(documents).expect(401);
+      const firstPage = await http
+        .get(documents)
+        .query({ limit: 1 })
+        .set('Authorization', owner)
+        .expect(200);
+      const firstPageBody = firstPage.body as {
+        items: Array<{ docId: string; title: string }>;
+        nextCursor: string | null;
+      };
+      expect(firstPageBody.items).toMatchObject([
+        { docId: visibleFirst, title: 'First visible' },
+      ]);
+      const cursor = firstPageBody.nextCursor;
+      expect(cursor).toEqual(expect.any(String));
+      if (!cursor) throw new Error('expected an encrypted continuation cursor');
+      expect(cursor).not.toBe(visibleFirst);
+
+      const secondPage = await http
+        .get(documents)
+        .query({ limit: 1, cursor })
+        .set('Authorization', owner)
+        .expect(200);
+      const secondPageBody = secondPage.body as {
+        items: Array<{ docId: string; title: string }>;
+        nextCursor: string | null;
+      };
+      expect(secondPageBody.items).toMatchObject([
+        { docId: visibleSecond, title: 'Second visible' },
+      ]);
+      expect(secondPageBody.nextCursor).toBeNull();
+      const returnedDocIds = [
+        ...firstPageBody.items,
+        ...secondPageBody.items,
+      ].map((item) => item.docId);
+      expect(returnedDocIds).toEqual([visibleFirst, visibleSecond]);
+      expect(returnedDocIds).not.toContain(hidden);
+      expect(returnedDocIds).not.toContain(otherProjectDoc);
+      expect(returnedDocIds).not.toContain(otherTenantDoc);
+
+      const tamperIndex = Math.floor(cursor.length / 2);
+      const replacement = cursor[tamperIndex] === 'A' ? 'B' : 'A';
+      const tampered =
+        cursor.slice(0, tamperIndex) +
+        replacement +
+        cursor.slice(tamperIndex + 1);
+      await http
+        .get(documents)
+        .query({ limit: 1, cursor: tampered })
+        .set('Authorization', owner)
+        .expect(400);
+      await http
+        .get(`${projects}/${outsideProjectId}/documents`)
+        .query({ limit: 1, cursor })
+        .set('Authorization', owner)
+        .expect(400);
+      await http.get(documents).set('Authorization', outsider).expect(404);
+    });
+
     it('creates groups and projects, persists ordered messages and scopes group links', async () => {
       const http = request(app.getHttpServer());
       const groups = '/api/v1/collaboration/groups';
@@ -810,7 +1269,7 @@ describeIsolated(
         .query({ q: 'Employee' })
         .set('Authorization', owner)
         .expect(200, {
-          items: [{ id: 'employee', username: 'Employee' }],
+          items: [{ kind: 'human', id: 'employee', label: 'Employee' }],
           nextCursor: null,
         });
       await http
@@ -907,6 +1366,49 @@ describeIsolated(
       const message = sent.body as { id: string; sequence: string };
       expect(message.sequence).toBe('1');
       expect((replay.body as { id: string }).id).toBe(message.id);
+      const inbox = '/api/v1/collaboration/notifications';
+      const notifications = await http
+        .get(inbox)
+        .set('Authorization', employee)
+        .expect(200);
+      const notices = (notifications.body as {
+        items: { id: string; messageId: string; readAt: string | null }[];
+      }).items.filter((item) => item.messageId === message.id);
+      expect(notices).toHaveLength(1);
+      expect(notices[0].readAt).toBeNull();
+      const readPath = `${inbox}/${notices[0].id}/read`;
+      await http.patch(readPath).set('Authorization', owner).expect(404);
+      await http.patch(readPath).set('Authorization', employee).expect(200);
+      await http.patch(readPath).set('Authorization', employee).expect(200);
+      const unreadGroups = await http
+        .get(groups)
+        .set('Authorization', owner)
+        .expect(200);
+      const unreadGroupItems = (
+        unreadGroups.body as {
+          items: Array<{ id: string; unreadCount: number; muted: boolean }>;
+        }
+      ).items;
+      expect(unreadGroupItems).toContainEqual(
+        expect.objectContaining({ id: groupId, unreadCount: 1, muted: false }),
+      );
+      await http
+        .patch(`${groups}/${groupId}/message-prefs`)
+        .set('Authorization', owner)
+        .send({ unreadCursor: '1', muted: true })
+        .expect(200);
+      const readGroups = await http
+        .get(groups)
+        .set('Authorization', owner)
+        .expect(200);
+      const readGroupItems = (
+        readGroups.body as {
+          items: Array<{ id: string; unreadCount: number; muted: boolean }>;
+        }
+      ).items;
+      expect(readGroupItems).toContainEqual(
+        expect.objectContaining({ id: groupId, unreadCount: 0, muted: true }),
+      );
       const messageUrl = `${groups}/${groupId}/messages/${message.id}`;
       const original = await http
         .get(messageUrl)
@@ -1988,6 +2490,7 @@ describeIsolated(
         status: 'ready' as const,
         filename: 'original.md',
         sourceText: '产物原文' + '🎮'.repeat(5_000),
+        metadata: JSON.stringify({ version: 2 }),
       };
       await db.getRepository(GeneratedArtifactEntity).insert([
         artifact,
@@ -2018,6 +2521,39 @@ describeIsolated(
           contentType: 'image/png',
         },
       ]);
+      const artifactCenter = await http
+        .get('/api/v1/collaboration/projects/artifacts')
+        .query({ limit: 20 })
+        .set('Authorization', owner)
+        .expect(200);
+      const artifactCenterItems = (
+        artifactCenter.body as { items: Array<Record<string, unknown>> }
+      ).items;
+      expect(artifactCenterItems).toContainEqual(
+        expect.objectContaining({
+          id: artifact.id,
+          projectId: id,
+          projectName: 'Scoped workflow launch',
+          threadId: accepted.threadId,
+          version: 2,
+        }),
+      );
+      expect(artifactCenterItems.map((item) => item.id)).not.toContain(
+        'project-output-private-artifact',
+      );
+      expect(
+        artifactCenterItems.every(
+          (item) => !('sourceText' in item) && !('storageUrl' in item),
+        ),
+      ).toBe(true);
+      await http
+        .get('/api/v1/collaboration/projects/artifacts')
+        .set('Authorization', employee)
+        .expect(200, { items: [], nextCursor: null });
+      await http
+        .get('/api/v1/collaboration/projects/artifacts')
+        .set('Authorization', authorization('outsider', 'tenant-b'))
+        .expect(200, { items: [], nextCursor: null });
       const codingTasks = await http
         .get(`${outputs}/task`)
         .set('Authorization', owner)
@@ -2026,6 +2562,40 @@ describeIsolated(
         items: [expect.objectContaining({ id: task.id })],
         nextCursor: null,
       });
+      const taskSearch = await http
+        .get('/api/v1/collaboration/search/tasks')
+        .query({ q: 'Original coding' })
+        .set('Authorization', owner)
+        .expect(200);
+      expect(taskSearch.body).toEqual({
+        items: [
+          expect.objectContaining({
+            id: task.id,
+            title: task.title,
+            projectId: id,
+            projectName: 'Scoped workflow launch',
+            projectType: 'production',
+          }),
+        ],
+        nextCursor: null,
+      });
+      expect(taskSearch.body.items[0]).not.toHaveProperty('description');
+      expect(taskSearch.body.items[0]).not.toHaveProperty('resultSummary');
+      await http
+        .get('/api/v1/collaboration/search/tasks')
+        .query({ q: 'Original coding' })
+        .set('Authorization', employee)
+        .expect(200, { items: [], nextCursor: null });
+      await http
+        .get('/api/v1/collaboration/search/tasks')
+        .query({ q: 'Original coding' })
+        .set('Authorization', authorization('outsider', 'tenant-b'))
+        .expect(200, { items: [], nextCursor: null });
+      await http
+        .get('/api/v1/collaboration/search/tasks')
+        .query({ q: 'x' })
+        .set('Authorization', owner)
+        .expect(400);
       const artifacts = await http
         .get(`${outputs}/artifact`)
         .query({ limit: 1 })
@@ -4049,7 +4619,17 @@ describeIsolated(
         `/?collaborationProject=${projectId}&saleApproval=${proposed.id}`,
       );
       expect(returned.message.content).toContain(returned.link);
-      await publishReceipt(groupId).expect(201, returned);
+      await publishReceipt(groupId)
+        .expect(201)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            link: returned.link,
+            message: {
+              id: returned.message.id,
+              content: returned.message.content,
+            },
+          });
+        });
       await http
         .get(`${groupBase}/${groupId}/messages`)
         .set('Authorization', owner)
@@ -5359,7 +5939,15 @@ describeIsolated(
           .post(publish)
           .set('Authorization', owner)
           .send({ groupId })
-          .expect(201, shared.body);
+          .expect(201)
+          .expect(({ body }) => {
+            expect(body).toMatchObject({
+              link: (shared.body as { link: string }).link,
+              message: {
+                id: (shared.body as { message: { id: string } }).message.id,
+              },
+            });
+          });
         const { link, message } = shared.body as {
           link: string;
           message: { id: string };
@@ -6381,7 +6969,17 @@ describeIsolated(
         '净销售额 ¥34.00 CNY · 销量 3 · 订单 1',
       );
       expect(card.message.content).toContain('已付客单价 ¥42.00 CNY');
-      await publish({ ...query, groupId }).expect(201, card);
+      await publish({ ...query, groupId })
+        .expect(201)
+        .expect(({ body }) => {
+          expect(body).toMatchObject({
+            link: card.link,
+            message: {
+              id: card.message.id,
+              content: card.message.content,
+            },
+          });
+        });
       const opened = new URL(card.link, 'http://localhost').searchParams;
       await read({
         shopId: opened.get('commerceShop'),

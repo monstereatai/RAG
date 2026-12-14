@@ -68,6 +68,16 @@ export interface BusinessProjectLink {
   createdAt: Date;
 }
 
+/** A user's private link between an enterprise project and a local DSH Workspace. */
+export interface BusinessProjectWorkspaceLink {
+  id: string;
+  tenantId: string;
+  projectId: string;
+  userId: string;
+  workspaceId: string;
+  createdAt: Date;
+}
+
 const id: EntitySchemaColumnOptions = { type: 'varchar', length: 64 };
 const label: EntitySchemaColumnOptions = { type: 'varchar', length: 32 };
 const createdAt: EntitySchemaColumnOptions = {
@@ -162,6 +172,39 @@ export const BusinessProjectLinks = new EntitySchema<BusinessProjectLink>({
   },
 });
 
+export const BusinessProjectWorkspaceLinks =
+  new EntitySchema<BusinessProjectWorkspaceLink>({
+    name: 'BusinessProjectWorkspaceLink',
+    tableName: 'business_project_workspaces',
+    synchronize: false,
+    columns: {
+      ...tenantRecord,
+      projectId: id,
+      userId: id,
+      workspaceId: { ...id, length: 36 },
+    },
+    foreignKeys: [
+      {
+        name: 'FK_business_workspace_project',
+        target: BusinessProjects,
+        columnNames: ['tenantId', 'projectId'],
+        referencedColumnNames: ['tenantId', 'id'],
+        onDelete: 'CASCADE',
+      },
+    ],
+    indices: [
+      {
+        name: 'UQ_business_workspace_user_workspace',
+        columns: ['tenantId', 'userId', 'workspaceId'],
+        unique: true,
+      },
+      {
+        name: 'IDX_business_workspace_project_user',
+        columns: ['tenantId', 'projectId', 'userId'],
+      },
+    ],
+  });
+
 export const enterpriseCollaborationEntities = [
   CollaborationGroups,
   BusinessProjects,
@@ -169,4 +212,5 @@ export const enterpriseCollaborationEntities = [
   BusinessProjectMembers,
   CollaborationGroupMessages,
   BusinessProjectLinks,
+  BusinessProjectWorkspaceLinks,
 ];

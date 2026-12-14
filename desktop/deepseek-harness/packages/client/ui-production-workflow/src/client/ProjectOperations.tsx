@@ -121,9 +121,9 @@ function EvidenceContent({ row, t }: { row: Evidence; t: Translate }) {
     {row.kind === 'log' && row.level && <> · {t('collaboration.ops.level')} <code>{row.level}</code></>}
     {row.kind === 'log' && row.summary && <> · <code style={{ overflowWrap: 'anywhere' }}>{row.summary}</code></>}
     {row.kind === 'log' && row.summaryTruncated && <> · {t('collaboration.ops.summaryLimited')}</>}
-    {row.kind === 'log' && row.traceId && <> · Trace <code>{row.traceId}</code></>}
+    {row.kind === 'log' && row.traceId && <> · {t('collaboration.ops.traceLabel')} <code>{row.traceId}</code></>}
     {row.kind === 'span' && <>
-      {' · Trace '}<code>{row.traceId}</code>{' · Span '}<code>{row.spanId}</code>
+      {' · '}{t('collaboration.ops.traceLabel')} <code>{row.traceId}</code>{' · '}{t('collaboration.ops.spanLabel')} <code>{row.spanId}</code>
       {row.status && <> · <code>{row.status}</code></>}
     </>}
     {row.kind === 'metric' && <> · <code>{row.metric}</code> = <code>{row.value}</code></>}

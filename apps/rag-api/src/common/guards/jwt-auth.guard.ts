@@ -51,7 +51,11 @@ export class JwtAuthGuard implements CanActivate {
       context.getClass(),
     ]);
     if (isPublic) return true;
+    return this.authenticateHttp(context);
+  }
 
+  // Route guards that own authentication must still verify the caller on @Public routes.
+  async authenticateHttp(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<{
       headers: { authorization?: string };
       query?: { ticket?: string };

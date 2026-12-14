@@ -43,7 +43,7 @@ export abstract class RagClientQaBase extends RagClientDocumentsBase {
     file: Express.Multer.File,
     userId: string,
     threadId: string,
-    tenantId: string,
+    tenantId?: string,
   ) {
     const formData = new FormData();
     const fileBytes = new Uint8Array(file.buffer.byteLength);
@@ -55,7 +55,7 @@ export abstract class RagClientQaBase extends RagClientDocumentsBase {
     );
     formData.append("userId", this.mapAdminUserId(userId) ?? userId);
     formData.append("threadId", threadId);
-    formData.append("tenantId", tenantId);
+    if (tenantId?.trim()) formData.append("tenantId", tenantId.trim());
     return this.request<Record<string, unknown>>(
       "/agui/admin/attachments",
       { method: "POST", body: formData },
@@ -64,7 +64,7 @@ export abstract class RagClientQaBase extends RagClientDocumentsBase {
     );
   }
 
-  listQaConversationAttachments(userId: string, threadId: string, tenantId: string) {
+  listQaConversationAttachments(userId: string, threadId: string, tenantId?: string) {
     return this.getJson<Record<string, unknown>[]>(
       `/agui/admin/attachments${this.toQueryString({ userId: this.mapAdminUserId(userId), threadId, tenantId })}`,
     );
@@ -74,14 +74,14 @@ export abstract class RagClientQaBase extends RagClientDocumentsBase {
     attachmentId: string,
     userId: string,
     threadId: string,
-    tenantId: string,
+    tenantId?: string,
   ) {
     return this.deleteJson<Record<string, unknown>>(
       `/agui/admin/attachments/${encodeURIComponent(attachmentId)}${this.toQueryString({ userId: this.mapAdminUserId(userId), threadId, tenantId })}`,
     );
   }
 
-  deleteQaConversationAttachments(userId: string, threadId: string, tenantId: string) {
+  deleteQaConversationAttachments(userId: string, threadId: string, tenantId?: string) {
     return this.deleteJson<Record<string, unknown>>(
       `/agui/admin/attachments${this.toQueryString({ userId: this.mapAdminUserId(userId), threadId, tenantId })}`,
     );

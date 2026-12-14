@@ -62,24 +62,26 @@ export function normalizeRolePresetCatalog(
     return { defaultRolePresetId: DEFAULT_QA_ROLE_PRESET_ID, roles: [] };
   }
   const record = value as Record<string, unknown>;
-  const roles = Array.isArray(record.roles)
-    ? record.roles
-        .map((item) => {
-          if (!item || typeof item !== 'object') return null;
-          const role = item as Record<string, unknown>;
-          const id = typeof role.id === 'string' ? role.id.trim() : '';
-          const name = typeof role.name === 'string' ? role.name.trim() : '';
-          if (!id || !name) return null;
-          return {
+  const roles: QaRolePreset[] = Array.isArray(record.roles)
+    ? record.roles.flatMap((item): QaRolePreset[] => {
+        if (!item || typeof item !== 'object') return [];
+        const role = item as Record<string, unknown>;
+        const id = typeof role.id === 'string' ? role.id.trim() : '';
+        const name = typeof role.name === 'string' ? role.name.trim() : '';
+        if (!id || !name) return [];
+        return [
+          {
             id,
             name,
-            shortName:
-              typeof role.shortName === 'string' ? role.shortName : undefined,
-            summary:
-              typeof role.summary === 'string' ? role.summary : undefined,
-          } satisfies QaRolePreset;
-        })
-        .filter((item): item is QaRolePreset => Boolean(item))
+            ...(typeof role.shortName === 'string'
+              ? { shortName: role.shortName }
+              : {}),
+            ...(typeof role.summary === 'string'
+              ? { summary: role.summary }
+              : {}),
+          },
+        ];
+      })
     : [];
   const defaultRolePresetId =
     typeof record.defaultRolePresetId === 'string' &&

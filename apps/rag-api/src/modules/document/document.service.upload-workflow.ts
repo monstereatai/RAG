@@ -56,6 +56,7 @@ interface DocumentUploadWorkflowContext {
   }) => Promise<string>;
   resolveChunkStrategy: (
     business: GameDocumentMetadata,
+    tenantId?: string,
   ) => Promise<{ chunkSize: number; chunkOverlap: number }>;
   cleanupFailedExternalIndexes: (
     docId: string,
@@ -202,7 +203,10 @@ export class DocumentUploadWorkflow {
         options.businessMetadata,
       );
       if (codeInput) business.documentType = 'code';
-      const strategy = await this.context.resolveChunkStrategy(business);
+      const strategy = await this.context.resolveChunkStrategy(
+        business,
+        options.tenantId,
+      );
       const structuredChunks = await splitHybridDocument({
         docId,
         filename,

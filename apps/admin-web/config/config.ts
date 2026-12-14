@@ -90,6 +90,7 @@ export default defineConfig({
    */
   fastRefresh: true,
   mfsu: false,
+  esbuildMinifyIIFE: true,
   /**
    * @name 路由预加载
    * @description 预加载路由资源，提升页面切换速度

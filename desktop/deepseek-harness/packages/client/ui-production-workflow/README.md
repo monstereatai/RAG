@@ -50,3 +50,15 @@ The package makes no model request and does not change the prompt prefix.
 ## Known Limitations and Deferred Work
 
 - **Generated project targets** — desktop artifact generation currently offers React page packages for frontend and QA tasks and NestJS API packages for backend tasks; Git repository selection and other generated targets are not exposed in this panel.
+
+## Group messages and notifications
+
+Apply the RAG API enterprise workspace migration before using these features. Employee credentials stay in the Host. Mention an active group member to create an inbox item. Muted groups are hidden from the inbox until unmuted. Opening an item checks access again and navigates to the source message.
+
+Attach one file to a text message. The default limit is 20 MiB. Retry in the same composer to send only missing parts. PNG, JPEG and text have inline previews. Other files can be downloaded. Uploads and notifications have no default expiry. The server can lower the limit with `GROUP_ATTACHMENT_MAX_BYTES` or set a positive `GROUP_ATTACHMENT_TTL_SECONDS` for new uploads. Expiry blocks access without deleting stored objects.
+
+## Continuing a group task locally
+
+For a completed private agent reply in a project message, choose **Continue on this device** and select a linked workspace. The client rechecks the link and reply version, then appends the message and reply to a standard DSH draft. Review it before sending. File and terminal access follow local DSH permissions.
+
+Keep the same desktop profile between launches. The Host reuses the Admin and Employee sessions separately. Network failures, rate limits and service outages during refresh preserve the stored credentials. Use **Retry connection** when the service recovers. A rejected refresh or an explicit sign-out still requires valid credentials.

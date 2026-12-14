@@ -161,4 +161,37 @@ describe('createRetrievalFingerprint', () => {
       }),
     ).not.toBe(original);
   });
+
+  it('includes the request project when the execution plan omits its scope', () => {
+    const options: RetrieveOptions = {
+      tenantId: 'tenant-a',
+      scope: { projectId: 'alpha' },
+    };
+    const unscopedPlan = { ...executionPlan, scope: {} };
+
+    expect(
+      createRetrievalFingerprint('预算', 'user-a', options, unscopedPlan),
+    ).not.toBe(
+      createRetrievalFingerprint(
+        '预算',
+        'user-a',
+        {
+          tenantId: 'tenant-a',
+          scope: { projectId: 'beta' },
+        },
+        unscopedPlan,
+      ),
+    );
+  });
+
+  it('rejects conflicting project scopes instead of fingerprinting a wider plan', () => {
+    expect(() =>
+      createRetrievalFingerprint(
+        '预算',
+        'user-a',
+        { scope: { projectId: 'alpha' } },
+        { ...executionPlan, scope: { projectId: 'beta' } },
+      ),
+    ).toThrow('retrieval scope conflict for projectId');
+  });
 });

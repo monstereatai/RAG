@@ -64,3 +64,12 @@ export function TaskCenterLogin({ busy, error, t, onLogin }: TaskCenterLoginProp
 export function TaskCenterLoading({ t }: Pick<TaskCenterLoginProps, 't'>) {
   return <main className={styles.loading} role="status" aria-live="polite">{t('auth.checking')}</main>
 }
+
+export function SessionRetry({ t, retry }: Pick<TaskCenterLoginProps, 't'> & { retry: () => void }) {
+  return <main className={styles.shell}>
+    <div className={styles.card}>
+      <p role="alert">{t('error.session.unavailable')}</p>
+      <button className={styles.submit} type="button" onClick={retry}>{t('auth.retrySession')}</button>
+    </div>
+  </main>
+}

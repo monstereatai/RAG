@@ -5,6 +5,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
 import { RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ListWorkspaceDirectory, WatchWorkspaceDirectory } from '../src/client/face.ts'
+import type { SearchWorkspaceFiles } from '../src/client/face.ts'
 import type { DirLevel } from '../src/client/store.ts'
 import { DirectoryWatches } from './scripted-watch.client.ts'
 
@@ -13,6 +14,7 @@ export interface ScriptedList {
   readonly watch: WatchWorkspaceDirectory
   readonly watches: DirectoryWatches
   readonly list: Mock<ListWorkspaceDirectory>
+  readonly search: Mock<SearchWorkspaceFiles>
   /**
    * Settle the oldest outstanding call and let its store write land.
    * @param result - what the endpoint answers.
@@ -58,6 +60,7 @@ export function scriptedList(): ScriptedList {
     waiters.delete(index)
     return result.promise
   })
+  const search = vi.fn<SearchWorkspaceFiles>(async () => ({ ok: true, value: { items: [], truncated: false } }))
   const land = async (call: PendingList | undefined, result: RemoteResult<DirLevel>): Promise<void> => {
     if (call === undefined) throw new Error('no outstanding listing to settle')
     call.resolve(result)
@@ -67,6 +70,7 @@ export function scriptedList(): ScriptedList {
     watch: watches.watch,
     watches,
     list,
+    search,
     settle: result => land(pending.shift(), result),
     settleLatest: result => land(pending.pop(), result),
     outstanding: () => pending.map(call => call.path),

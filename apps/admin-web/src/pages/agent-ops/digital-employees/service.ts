@@ -17,16 +17,17 @@ export interface EnterpriseAgentVersion {
   agentId: string;
   version: number;
   published: boolean;
-  promptRef: string;
-  modelRef: string;
-  runtimeRef: string;
+  promptRef?: string;
+  modelRef?: string;
+  runtimeRef?: string;
   skillRefs: string[];
   knowledgeBaseRefs: string[];
   toolRefs: string[];
-  approvalPolicyRef: string;
-  budgetPolicyRef: string;
-  evalSuiteRef: string;
+  approvalPolicyRef?: string;
+  budgetPolicyRef?: string;
+  evalSuiteRef?: string;
   frozenAt: string;
+  createdBy?: string;
 }
 
 export interface EnterpriseAgentStatusView {
@@ -50,6 +51,62 @@ export interface EnterpriseAgentListResponse {
   items: EnterpriseAgentListItem[];
 }
 
+export interface EnterpriseAgentVersionsResponse {
+  storage: string;
+  agentId: string;
+  currentVersion: number;
+  items: EnterpriseAgentVersion[];
+}
+
+export interface EnterpriseAgentRollbackResponse {
+  storage: string;
+  agentId: string;
+  sourceVersion: number;
+  version: EnterpriseAgentVersion;
+  definition: EnterpriseAgentDefinition;
+}
+
+export interface EnterpriseAgentProjectBinding {
+  projectId: string;
+  projectName: string;
+  projectType: string;
+  projectStatus: 'active' | 'archived' | string;
+  enabled: boolean;
+  createdBy: string | null;
+  updatedBy: string | null;
+}
+
+export interface EnterpriseAgentProjectBindingsResponse {
+  storage: string;
+  agentId: string;
+  items: EnterpriseAgentProjectBinding[];
+}
+
+export interface EnterpriseAgentAccessMember {
+  userId: string;
+  username: string;
+  granted: boolean;
+  active: boolean;
+}
+
+export interface EnterpriseAgentAccessResponse {
+  storage: string;
+  tenantId: string;
+  agentId: string;
+  items: EnterpriseAgentAccessMember[];
+  inactiveGrants: EnterpriseAgentAccessMember[];
+  nextCursor: string | null;
+}
+
+export interface EnterpriseAgentCreateInput {
+  agentId: string;
+  roleFamily: string;
+  jobTitle: string;
+  displayName: string;
+  aliases: string[];
+  visibility: 'tenant' | 'private';
+}
+
 interface RagClientResult<T> {
   available: boolean;
   status: number | null;
@@ -64,12 +121,26 @@ function unwrapData<T>(payload: unknown): T {
   return payload as T;
 }
 
+function unwrapRagResult<T>(payload: unknown): T {
+  if (payload && typeof payload === 'object' && 'available' in payload) {
+    const response = payload as RagClientResult<unknown>;
+    if (!response.available || response.data == null) {
+      throw new Error(
+        response.error ||
+          `数字员工接口暂不可用（HTTP ${response.status ?? '未知'}）`,
+      );
+    }
+    return unwrapData<T>(response.data);
+  }
+  return unwrapData<T>(payload);
+}
+
 export async function listEnterpriseAgents(params?: {
   q?: string;
   enabledOnly?: boolean;
   tenantId?: string;
 }) {
-  const result = await authRequest<RagClientResult<unknown> | EnterpriseAgentListResponse>(
+  const result = await authRequest<unknown>(
     '/api/admin/agent-ops/enterprise-agents',
     {
       params: {
@@ -79,14 +150,22 @@ export async function listEnterpriseAgents(params?: {
       },
     },
   );
-  if (result && typeof result === 'object' && 'available' in result) {
-    const response = result as RagClientResult<unknown>;
-    if (!response.available || response.data == null) {
-      throw new Error(response.error || `数字员工接口暂不可用（HTTP ${response.status ?? '未知'}）`);
-    }
-    return unwrapData<EnterpriseAgentListResponse>(response.data);
-  }
-  return unwrapData<EnterpriseAgentListResponse>(result);
+  return unwrapRagResult<EnterpriseAgentListResponse>(result);
+}
+
+export async function createEnterpriseAgent(
+  body: EnterpriseAgentCreateInput,
+  tenantId?: string,
+) {
+  const result = await authRequest<unknown>(
+    '/api/admin/agent-ops/enterprise-agents',
+    {
+      method: 'POST',
+      params: { tenantId },
+      data: body,
+    },
+  );
+  return unwrapRagResult<{ definition: EnterpriseAgentDefinition }>(result);
 }
 
 export async function setEnterpriseAgentEnabled(
@@ -94,11 +173,101 @@ export async function setEnterpriseAgentEnabled(
   enabled: boolean,
   tenantId?: string,
 ) {
-  return authRequest(`/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/enabled`, {
-    method: 'PATCH',
-    params: { tenantId },
-    data: { enabled },
-  });
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/enabled`,
+    {
+      method: 'PATCH',
+      params: { tenantId },
+      data: { enabled },
+    },
+  );
+  return unwrapRagResult(result);
+}
+
+export async function listEnterpriseAgentVersions(
+  agentId: string,
+  params?: { tenantId?: string; limit?: number },
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/versions`,
+    {
+      params: {
+        tenantId: params?.tenantId,
+        limit: params?.limit ?? 50,
+      },
+    },
+  );
+  return unwrapRagResult<EnterpriseAgentVersionsResponse>(result);
+}
+
+export async function listEnterpriseAgentProjectBindings(
+  agentId: string,
+  tenantId?: string,
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/project-bindings`,
+    { params: { tenantId } },
+  );
+  return unwrapRagResult<EnterpriseAgentProjectBindingsResponse>(result);
+}
+
+export async function listEnterpriseAgentAccess(
+  agentId: string,
+  params?: {
+    tenantId?: string;
+    q?: string;
+    cursor?: string;
+    limit?: number;
+    signal?: AbortSignal;
+  },
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/access`,
+    {
+      params: {
+        tenantId: params?.tenantId,
+        q: params?.q,
+        cursor: params?.cursor,
+        limit: params?.limit ?? 20,
+      },
+      signal: params?.signal,
+    },
+  );
+  return unwrapRagResult<EnterpriseAgentAccessResponse>(result);
+}
+
+export async function setEnterpriseAgentUserAccess(
+  agentId: string,
+  userId: string,
+  granted: boolean,
+  tenantId?: string,
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/access/${encodeURIComponent(userId)}`,
+    {
+      method: 'PATCH',
+      params: { tenantId },
+      data: { granted },
+    },
+  );
+  return unwrapRagResult(result);
+}
+
+export async function setEnterpriseAgentProjectBinding(
+  agentId: string,
+  projectId: string,
+  enabled: boolean,
+  tenantId?: string,
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/project-bindings/${encodeURIComponent(projectId)}`,
+    {
+      method: 'PATCH',
+      params: { tenantId },
+      data: { enabled },
+    },
+  );
+  return unwrapRagResult(result);
 }
 
 export async function publishEnterpriseAgent(
@@ -106,9 +275,29 @@ export async function publishEnterpriseAgent(
   body: Partial<EnterpriseAgentVersion> = {},
   tenantId?: string,
 ) {
-  return authRequest(`/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/publish`, {
-    method: 'POST',
-    params: { tenantId },
-    data: body,
-  });
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/publish`,
+    {
+      method: 'POST',
+      params: { tenantId },
+      data: body,
+    },
+  );
+  return unwrapRagResult(result);
+}
+
+export async function rollbackEnterpriseAgentVersion(
+  agentId: string,
+  version: number,
+  tenantId?: string,
+) {
+  const result = await authRequest<unknown>(
+    `/api/admin/agent-ops/enterprise-agents/${encodeURIComponent(agentId)}/rollback`,
+    {
+      method: 'POST',
+      params: { tenantId },
+      data: { version },
+    },
+  );
+  return unwrapRagResult<EnterpriseAgentRollbackResponse>(result);
 }

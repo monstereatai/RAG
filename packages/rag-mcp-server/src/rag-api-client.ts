@@ -126,6 +126,26 @@ export class RagApiClient {
     this.token = options.token;
   }
 
+  async workspaceProject(workspaceId: unknown, requested?: string): Promise<string | undefined> {
+    if (workspaceId === undefined) return requested;
+    if (typeof workspaceId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(workspaceId)) {
+      throw new RagMcpError('invalid_args', 'Invalid workspace identity');
+    }
+    const page = await this.request<{ items: Array<{ workspaceId: string; projectId: string; projectAvailable: boolean }>; nextCursor: string | null }>(
+      '/collaboration/projects/workspace-links?workspaceId=' + encodeURIComponent(workspaceId),
+    );
+    if (!Array.isArray(page?.items) || page.nextCursor || page.items.length > 1) {
+      throw new RagMcpError('forbidden', 'Cannot establish a unique project');
+    }
+    if (page.items.length === 0) return requested;
+    const link = page.items[0];
+    if (!link || link.workspaceId !== workspaceId || link.projectAvailable !== true ||
+        typeof link.projectId !== 'string' || !link.projectId.trim() || (requested !== undefined && requested !== link.projectId)) {
+      throw new RagMcpError('forbidden', 'Workspace project unavailable or conflicting');
+    }
+    return link.projectId;
+  }
+
   async health(): Promise<unknown> {
     return this.request<unknown>('/health', { auth: false });
   }
@@ -139,14 +159,19 @@ export class RagApiClient {
     return this.request<SearchResult>(`/debug/chunks?${params.toString()}`);
   }
 
-  async search(query: string, limit: number): Promise<SearchResult> {
+  async search(
+    query: string,
+    limit: number,
+    projectId?: string,
+    knowledgeBaseId?: string,
+  ): Promise<SearchResult> {
     try {
       return await this.request<SearchResult>('/rag/search', {
         method: 'POST',
-        body: { query, limit },
+        body: { query, limit, ...(projectId ? { projectId } : {}), ...(knowledgeBaseId !== undefined ? { knowledgeBaseId } : {}) },
       });
     } catch (error) {
-      if (error instanceof RagMcpError && error.code === 'not_found') {
+      if (knowledgeBaseId === undefined && !projectId && error instanceof RagMcpError && error.code === 'not_found') {
         return this.debugChunks(query, limit);
       }
       throw error;
@@ -159,6 +184,7 @@ export class RagApiClient {
     includeRoadmap?: boolean;
     matchSkill?: boolean;
     skillLimit?: number;
+    projectId?: string;
   }): Promise<ContextResult> {
     return this.request<ContextResult>('/rag/context', {
       method: 'POST',
@@ -166,10 +192,19 @@ export class RagApiClient {
     });
   }
 
-  async ask(input: { query: string; mode: ChatMode; threadId?: string }): Promise<AskResult> {
+  async ask(input: {
+    query: string;
+    mode: ChatMode;
+    threadId?: string;
+    projectId?: string;
+  }): Promise<AskResult> {
+    const { projectId, ...chatInput } = input;
     return this.request<AskResult>('/chat', {
       method: 'POST',
-      body: input,
+      body: {
+        ...chatInput,
+        ...(projectId ? { scope: { projectId } } : {}),
+      },
     });
   }
 

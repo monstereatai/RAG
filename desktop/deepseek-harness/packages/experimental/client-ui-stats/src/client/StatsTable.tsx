@@ -1122,7 +1122,16 @@ function ImagePromptPill({ first, images, loadImage, t }: ImagePromptPillProps):
           <ImageLightbox
             src={lightbox.src}
             alt={lightbox.alt}
-            labels={{ dialog: t('imagePreview.dialog'), close: t('imagePreview.close') }}
+            labels={{
+              dialog: t('imagePreview.dialog'),
+              close: t('imagePreview.close'),
+              download: t('imagePreview.download'),
+              controls: t('imagePreview.zoom.controls'),
+              menu: t('imagePreview.zoom.menu'),
+              out: t('imagePreview.zoom.out'),
+              into: t('imagePreview.zoom.into'),
+              value: percent => t('imagePreview.zoom.value', { percent }),
+            }}
             onClose={closeLightbox}
           />
         </span>

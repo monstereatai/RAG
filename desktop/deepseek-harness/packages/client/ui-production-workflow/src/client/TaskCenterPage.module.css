@@ -132,6 +132,16 @@
 .taskListHeader h3 { margin: 5px 0 0; font-size: 13px; }
 .taskListHeader h3 span, .detailSection h3 span { margin-left: 5px; color: var(--muted); font-size: 10px; font-weight: 500; }
 .taskListActions { display: inline-flex; align-items: center; gap: 14px; }
+.taskScopeSwitch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--line-soft); border-radius: var(--dsw-radius-sm); background: var(--surface); }
+.taskScopeButton, .taskScopeActive { padding: 6px 9px; border: 0; border-radius: var(--dsw-radius-xs); color: var(--muted); background: transparent; font: inherit; font-size: 10px; cursor: pointer; }
+.taskScopeActive { color: var(--text); background: var(--surface-raised, var(--surface)); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+.taskScopeButton:focus-visible, .taskScopeActive:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.taskScopeNote { margin: 10px 0 -3px; color: var(--muted); font-size: 10px; }
+.taskSearch { max-width: 420px; margin: 12px 0 2px; display: flex; gap: 7px; }
+.taskSearchInput { min-width: 0; min-height: 32px; flex: 1; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--dsw-radius-sm); color: var(--ink); background: var(--surface); font-size: 11px; }
+.taskSearchInput:focus-visible, .taskSearchButton:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.taskSearchButton { min-width: 68px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--dsw-radius-sm); color: var(--blue) !important; background: var(--surface); font-size: 10px; font-weight: 500; cursor: pointer; }
+.taskSearchButton:disabled { opacity: .55; cursor: progress; }
 .textButton { padding: 4px 0; display: inline-flex; align-items: center; gap: 5px; border: 0; color: var(--blue) !important; background: transparent; font-size: 10px; font-weight: 500; cursor: pointer; }
 .textButton .icon { width: 13px; height: 13px; }
 .textButton:disabled { opacity: .45; cursor: not-allowed; }

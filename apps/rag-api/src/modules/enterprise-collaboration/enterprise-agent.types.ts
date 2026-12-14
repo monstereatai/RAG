@@ -1,6 +1,6 @@
 /**
  * D01–D05 domain contracts for tenant digital employees.
- * Persistence may later map to enterprise_agent_* tables (migration gated).
+ * Enterprise Agent definitions are owned by the durable enterprise_agent_* registry.
  */
 export type EnterpriseAgentRoleFamily =
   | 'generic'
@@ -23,7 +23,6 @@ export interface EnterpriseAgentDefinition {
   enabled: boolean;
   currentVersion: number;
   avatarUrl?: string;
-  favoriteOf?: string[];
 }
 
 export interface EnterpriseAgentVersionConfig {
@@ -43,6 +42,10 @@ export interface EnterpriseAgentVersionConfig {
   frozenAt: string;
 }
 
+export interface EnterpriseAgentVersionHistoryEntry extends EnterpriseAgentVersionConfig {
+  createdBy: string;
+}
+
 export interface EnterpriseAgentThread {
   tenantId: string;
   employeeUserId: string;
@@ -57,6 +60,7 @@ export interface DirectoryEntry {
   kind: 'human' | 'agent';
   id: string;
   label: string;
+  roleFamily?: EnterpriseAgentRoleFamily;
   jobTitle?: string;
   aliases?: string[];
   orgUnitId?: string;

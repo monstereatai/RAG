@@ -1,11 +1,22 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { EntityManager, Repository } from 'typeorm';
+import {
+  And,
+  EntityManager,
+  type FindOperator,
+  type FindOptionsWhere,
+  In,
+  ILike,
+  LessThan,
+  MoreThanOrEqual,
+  Repository,
+} from 'typeorm';
 import { AgentTaskEntity } from '../../providers/db/entities/agent-task.entity';
 import { type ProductionRole } from '../workflow/production-workflow.state';
 import { dependenciesForProductionRole } from '../workflow/production-workflow.plan';
@@ -14,6 +25,74 @@ import {
   encodeDelegationMetadata,
   narrowDelegationScope,
 } from './delegation-scope';
+
+const DEFAULT_GLOBAL_TASK_PAGE_SIZE = 100;
+const MAX_GLOBAL_TASK_PAGE_SIZE = 100;
+
+interface AgentTaskPageCursor {
+  createdAt: Date;
+}
+
+function decodeTaskPageCursor(cursor: string): AgentTaskPageCursor {
+  if (cursor.length > 512 || !/^[A-Za-z0-9_-]+$/.test(cursor)) {
+    throw new BadRequestException('Invalid task cursor');
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+      createdAt?: unknown;
+    };
+    if (typeof parsed.createdAt !== 'string') {
+      throw new Error('invalid cursor shape');
+    }
+    const createdAt = new Date(parsed.createdAt);
+    if (Number.isNaN(createdAt.getTime()) || createdAt.toISOString() !== parsed.createdAt) {
+      throw new Error('invalid cursor timestamp');
+    }
+    return { createdAt };
+  } catch {
+    throw new BadRequestException('Invalid task cursor');
+  }
+}
+
+function encodeTaskPageCursor(createdAt: Date): string {
+  return Buffer.from(JSON.stringify({ createdAt: createdAt.toISOString() }))
+    .toString('base64url');
+}
+
+function sameTimestampMillisecond(left: Date, right: Date): boolean {
+  return left.getTime() === right.getTime();
+}
+
+function taskSearchPattern(query: string): string | undefined {
+  if (typeof query !== 'string') {
+    throw new BadRequestException('Invalid task search query');
+  }
+  const normalized = query.trim();
+  if (!normalized) return undefined;
+  if (normalized.length > 120) {
+    throw new BadRequestException('Task search query must be at most 120 characters');
+  }
+  return `%${normalized.replace(/[\\%_]/g, '\\$&')}%`;
+}
+
+type TaskWhere = FindOptionsWhere<AgentTaskEntity> | FindOptionsWhere<AgentTaskEntity>[];
+
+function taskSearchWhere(
+  threadIds: readonly string[],
+  pattern: string | undefined,
+  createdAt?: FindOperator<Date>,
+): TaskWhere {
+  const threadScope = { threadId: In([...threadIds]) };
+  if (pattern === undefined) {
+    return createdAt === undefined ? threadScope : { ...threadScope, createdAt };
+  }
+  const timestamp = createdAt === undefined ? {} : { createdAt };
+  return [
+    { ...threadScope, ...timestamp, title: ILike(pattern) },
+    { ...threadScope, ...timestamp, description: ILike(pattern) },
+    { ...threadScope, ...timestamp, resultSummary: ILike(pattern) },
+  ];
+}
 
 @Injectable()
 export class AgentTasksService {
@@ -304,6 +383,72 @@ export class AgentTasksService {
       order: { createdAt: 'ASC' },
       take: 500,
     });
+  }
+
+  async listForThreads(
+    threadIds: readonly string[],
+    cursor?: string,
+    requestedLimit = DEFAULT_GLOBAL_TASK_PAGE_SIZE,
+    query?: string,
+  ) {
+    if (
+      !Number.isInteger(requestedLimit) ||
+      requestedLimit < 1 ||
+      requestedLimit > MAX_GLOBAL_TASK_PAGE_SIZE
+    ) {
+      throw new BadRequestException('Invalid task page size');
+    }
+    const limit = requestedLimit;
+    const boundary = cursor === undefined ? undefined : decodeTaskPageCursor(cursor);
+    const pattern = query === undefined ? undefined : taskSearchPattern(query);
+    if (threadIds.length === 0) return { items: [], nextCursor: null, hasMore: false };
+    const where = taskSearchWhere(
+      threadIds,
+      pattern,
+      boundary === undefined ? undefined : LessThan(boundary.createdAt),
+    );
+    const order = { createdAt: 'DESC' as const, id: 'DESC' as const };
+    const rows = await this.tasks.find({
+      where,
+      order,
+      take: limit + 1,
+    });
+    let hasMore = rows.length > limit;
+    let items = rows.slice(0, limit);
+    const last = items.at(-1);
+    const next = rows[limit];
+    let nextBoundary = last === undefined ? undefined : new Date(last.createdAt.getTime());
+    if (
+      hasMore &&
+      last !== undefined &&
+      next !== undefined &&
+      sameTimestampMillisecond(last.createdAt, next.createdAt)
+    ) {
+      const bucketStart = new Date(last.createdAt.getTime());
+      const bucketEnd = new Date(bucketStart.getTime() + 1);
+      const bucketRows = await this.tasks.find({
+        where: taskSearchWhere(
+          threadIds,
+          pattern,
+          And(MoreThanOrEqual(bucketStart), LessThan(bucketEnd)),
+        ),
+        order,
+      });
+      const seenIds = new Set(items.map((item) => item.id));
+      items = [...items, ...bucketRows.filter((item) => !seenIds.has(item.id))];
+      const older = await this.tasks.find({
+        where: taskSearchWhere(threadIds, pattern, LessThan(bucketStart)),
+        order,
+        take: 1,
+      });
+      hasMore = older.length > 0;
+      nextBoundary = bucketStart;
+    }
+    return {
+      items,
+      nextCursor: hasMore && nextBoundary ? encodeTaskPageCursor(nextBoundary) : null,
+      hasMore,
+    };
   }
 
   async findById(id: string) {

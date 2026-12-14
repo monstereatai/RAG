@@ -2,6 +2,14 @@ import { BadRequestException } from '@nestjs/common';
 import { z } from 'zod';
 
 export const resourceId = z.string().trim().min(1).max(64);
+/** Opaque, generation-bound cursor for reading an authorized document preview. */
+export const documentPreviewCursor = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[A-Za-z0-9_-]+$/);
+/** DSH Workspace ids are generated once as UUIDs and contain no filesystem path. */
+export const workspaceId = z.string().uuid();
 const name = z.string().trim().min(1).max(160);
 const status = z.enum(['active', 'archived']);
 const role = z.enum(['admin', 'member']);
@@ -63,7 +71,7 @@ export const projectResourceType = z.enum([
 ]);
 export type ProjectResourceType = z.infer<typeof projectResourceType>;
 
-const cursor = z
+export const messageSequence = z
   .string()
   .refine(
     (input) =>
@@ -77,6 +85,35 @@ export const resourcePage = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
+export const workspaceLinksPage = resourcePage
+  .omit({ q: true })
+  .extend({ projectId: resourceId.optional(), workspaceId: workspaceId.optional() });
+
+export const projectDocumentsPage = z.object({
+  cursor: z
+    .string()
+    .min(1)
+    .max(512)
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+});
+
+export const collaborationMessageSearch = z
+  .object({
+    q: z.string().trim().min(2).max(160),
+    limit: z.coerce.number().int().min(1).max(20).default(10),
+  })
+  .strict();
+
+export const collaborationTaskSearch = z
+  .object({
+    q: z.string().trim().min(2).max(160),
+    cursor: resourceId.optional(),
+    limit: z.coerce.number().int().min(1).max(20).default(10),
+  })
+  .strict();
+
 export const projectContextRequest = z
   .object({
     query: z.string().trim().min(1).max(500),
@@ -88,17 +125,32 @@ export const projectContextRequest = z
 export type ProjectContextRequest = z.infer<typeof projectContextRequest>;
 
 export const messagePage = z.object({
-  after: cursor.default('0'),
+  after: messageSequence.default('0'),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
-const mention = z
-  .object({
-    userId: resourceId,
-    start: z.number().int().min(0),
-    end: z.number().int().positive(),
-  })
-  .strict();
+const mentionSpan = {
+  start: z.number().int().min(0),
+  end: z.number().int().positive(),
+};
+
+const mention = z.union([
+  z
+    .object({
+      userId: resourceId,
+      ...mentionSpan,
+      kind: z.literal('human').optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('agent'),
+      agentId: resourceId,
+      label: z.string().trim().min(1).max(64),
+      ...mentionSpan,
+    })
+    .strict(),
+]);
 
 export const sendGroupMessage = z
   .object({
@@ -121,7 +173,9 @@ export const sendGroupMessage = z
         start < end &&
         end <= content.length &&
         content[start] === '@' &&
-        content.slice(start + 1, end).trim().length > 0,
+        content.slice(start + 1, end).trim().length > 0 &&
+        (!('agentId' in mentions[index]) ||
+          content.slice(start + 1, end).trim() === mentions[index].label),
     ),
   );
 
@@ -135,7 +189,13 @@ export type GroupMessageEnvelope = {
   senderId: string;
   idempotencyKey: string;
   content: string;
-  mentions: z.infer<typeof mention>[];
+  mentions: Array<
+    | z.infer<typeof mention>
+    | (Extract<z.infer<typeof mention>, { kind: 'agent' }> & {
+        /** Server-pinned immutable Registry version; never accepted from send input. */
+        agentVersion: number;
+      })
+  >;
   replyToMessageId: string | null;
   attachmentRefs: string[];
   projectId: string | null;
@@ -171,3 +231,4 @@ export type CreateGroup = z.infer<typeof createGroup>;
 export type CreateProject = z.infer<typeof createProject>;
 export type SendGroupMessage = z.infer<typeof sendGroupMessage>;
 export type MessagePage = z.infer<typeof messagePage>;
+export type WorkspaceLinksPage = z.infer<typeof workspaceLinksPage>;

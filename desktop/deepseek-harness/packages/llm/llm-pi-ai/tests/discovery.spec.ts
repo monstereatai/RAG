@@ -15,6 +15,7 @@ const touchedEnv: string[] = []
 afterEach(async () => {
   // A no-op when the test never stubbed `fetch`; only 'probe key format'
   // below installs one.
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   for (const name of touchedEnv.splice(0)) Reflect.deleteProperty(process.env, name)
   await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
@@ -377,6 +378,25 @@ describe('draft-provider model discovery', () => {
     // Port 9 is the discard service: nothing accepts a connection there.
     await expect(ctx.llm.discoverModels('llm-pi-ai', { baseURL: 'http://127.0.0.1:9/v1' }))
       .rejects.toMatchObject({ code: 'DISCOVERY_FAILED' })
+  })
+
+  it('aborts a model listing request after its bounded timeout', async () => {
+    const ctx = await harness()
+    vi.useFakeTimers()
+    const fetchRequest = vi.fn((_url: string | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal
+      if (signal === undefined || signal === null) throw new Error('expected a discovery signal')
+      signal.addEventListener('abort', () => {
+        reject(new DOMException('Request aborted', 'AbortError'))
+      }, { once: true })
+    }))
+    vi.stubGlobal('fetch', fetchRequest)
+
+    const pending = ctx.llm.discoverModels('llm-pi-ai', { baseURL: 'https://gateway.example/v1' })
+    const rejected = expect(pending).rejects.toMatchObject({ code: 'DISCOVERY_TIMEOUT' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    await rejected
+    expect(fetchRequest).toHaveBeenCalledOnce()
   })
 
   it.each(['azure-openai-responses', 'openai-codex-responses', 'google-generative-ai'])(

@@ -998,18 +998,44 @@ export class AgentOpsAdminController {
   async listAgentTasks(
     @Query('threadId') threadId: string | undefined,
     @Query('ownerUserId') ownerUserId: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Query('q') query?: string,
   ) {
     if (!ownerUserId?.trim()) {
-      throw new Error('ownerUserId is required for task listing');
+      throw new BadRequestException('ownerUserId is required for task listing');
+    }
+    if (limit !== undefined && !/^[1-9]\d*$/.test(limit)) {
+      throw new BadRequestException('limit must be an integer between 1 and 100');
+    }
+    const pageSize = limit === undefined ? 100 : Number(limit);
+    if (pageSize > 100) {
+      throw new BadRequestException('limit must be an integer between 1 and 100');
+    }
+    if (query !== undefined && typeof query !== 'string') {
+      throw new BadRequestException('Invalid task search query');
+    }
+    const normalizedQuery = query?.trim();
+    if (normalizedQuery && normalizedQuery.length > 120) {
+      throw new BadRequestException('Task search query must be at most 120 characters');
     }
     if (threadId) {
+      if (cursor !== undefined || limit !== undefined) {
+        throw new BadRequestException('pagination is only supported for cross-workflow tasks');
+      }
+      if (normalizedQuery) {
+        throw new BadRequestException('task search is only supported for cross-workflow tasks');
+      }
       await this.workflows.assertOwnedThread(threadId, ownerUserId);
       return this.tasks.list(threadId);
     }
     const workflows = await this.workflows.list(ownerUserId);
-    const ownedThreads = new Set(workflows.map((item) => item.threadId));
-    const tasks = await this.tasks.list();
-    return tasks.filter((task) => ownedThreads.has(task.threadId));
+    const ownedThreadIds = workflows.flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const threadId = (item as Record<string, unknown>).threadId;
+      return typeof threadId === 'string' ? [threadId] : [];
+    });
+    return this.tasks.listForThreads(ownedThreadIds, cursor, pageSize, normalizedQuery);
   }
 
   @Post('tasks/:id/retry')

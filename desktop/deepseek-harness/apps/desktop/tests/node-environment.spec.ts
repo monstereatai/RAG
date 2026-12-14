@@ -1,6 +1,15 @@
 import { delimiter } from 'node:path'
 import { expect, it } from 'vitest'
-import { desktopNodeEnvironment } from '../src/node-environment.ts'
+import { desktopHostEnvironment, desktopNodeEnvironment } from '../src/node-environment.ts'
+
+it('sets the Host development flag from Electron packaging state, not inherited shell values', () => {
+  expect(desktopHostEnvironment({ DSH_DESKTOP_DEV_MODE: '1', HOME: '/user' }, false)).toEqual({
+    DSH_DESKTOP_DEV_MODE: '0', HOME: '/user',
+  })
+  expect(desktopHostEnvironment({ DSH_DESKTOP_DEV_MODE: '0', HOME: '/user' }, true)).toEqual({
+    DSH_DESKTOP_DEV_MODE: '1', HOME: '/user',
+  })
+})
 
 it('keeps private Desktop launchers out of the Host environment inherited by PTC', () => {
   const environment = { PATH: '/user/bin', HOME: '/user' }

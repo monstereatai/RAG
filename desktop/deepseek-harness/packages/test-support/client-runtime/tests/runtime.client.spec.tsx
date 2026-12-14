@@ -15,7 +15,7 @@ import { useSyncExternalStore } from 'react'
 import { createSnapshotStore, defineStore } from '@deepseek-ai/dsh-client-store'
 import { createScope, type SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   PropsRenderSlots, SessionStandardProps, SlotRendererHost,
 } from '@deepseek-ai/dsh-client-ui-slots'
@@ -417,12 +417,12 @@ describe('sessions', () => {
     await expect(runtime.sessions.search('marker', signal))
       .resolves.toEqual({ ok: true, value: { items: [], hasMore: false } })
     runtime.sessions.stubSearch(query => ({
-      items: [{ sessionId: 's1' as SessionId, snippet: `hit: ${query}` }],
+      items: [{ sessionId: 's1' as SessionId, seq: SessionSeq(1), snippet: `hit: ${query}` }],
       hasMore: true,
     }))
     await expect(runtime.sessions.search('marker', signal)).resolves.toEqual({
       ok: true,
-      value: { items: [{ sessionId: 's1', snippet: 'hit: marker' }], hasMore: true },
+      value: { items: [{ sessionId: 's1', seq: 1, snippet: 'hit: marker' }], hasMore: true },
     })
     expect(runtime.sessions.calls).toEqual([
       { method: 'search', args: ['marker', signal] },

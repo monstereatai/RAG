@@ -8,6 +8,7 @@ import { IamService } from '../iam/iam.service';
 import type { ResourcePage } from './collaboration.dto';
 import { buildCollaborationDirectory } from './enterprise-agent-directory';
 import { EnterpriseAgentRegistry } from './enterprise-agent.registry';
+import { EnterpriseAgentFavoritesService } from './enterprise-agent-favorites.service';
 
 export interface CollaborationActor {
   tenantId: string;
@@ -20,6 +21,7 @@ export class CollaborationAccessService {
     private readonly iam: IamService,
     @InjectDataSource() private readonly db: DataSource,
     private readonly agents: EnterpriseAgentRegistry,
+    private readonly agentFavorites: EnterpriseAgentFavoritesService,
   ) {}
 
   async authenticate(user?: JwtPayload): Promise<CollaborationActor> {
@@ -83,20 +85,40 @@ export class CollaborationAccessService {
     const humans = rows
       .slice(0, page.limit)
       .map(({ id, username }) => ({ id, username }));
-    const merged = buildCollaborationDirectory({
+    const [authorizedIds, definitions] = await Promise.all([
+      this.agents.listAuthorizedAgentIds(actor.tenantId, actor.userId),
+      this.agents.listDefinitions(actor.tenantId, { enabledOnly: true }),
+    ]);
+    const authorizedAgentIds = new Set(authorizedIds);
+    const availableAgents = definitions.filter((agent) =>
+      authorizedAgentIds.has(agent.agentId),
+    );
+    const defaults = new Set<string>();
+    const favoriteIds = await this.agentFavorites.resolveFavoriteIds({
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      agentIds: availableAgents.map((agent) => agent.agentId),
+      defaults,
+    });
+    const merged = await buildCollaborationDirectory({
       registry: this.agents,
       tenantId: actor.tenantId,
       userId: actor.userId,
       humans,
+      favoriteIds,
       q: page.q,
     });
     return {
       items: merged.items,
       nextCursor: rows.length > page.limit ? rows[page.limit - 1].id : null,
-      agents: this.agents.listDefinitions(actor.tenantId, {
-        enabledOnly: true,
-        q: page.q,
-      }),
     };
+  }
+
+  setAgentFavorite(
+    actor: CollaborationActor,
+    agentId: string,
+    favorite: boolean,
+  ): Promise<{ agentId: string; favorite: boolean }> {
+    return this.agentFavorites.setFavorite({ ...actor, agentId, favorite });
   }
 }

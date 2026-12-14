@@ -30,6 +30,11 @@ export type ModelDiscoveryOutcome =
   /** The interrogation was refused, with the Host's own diagnostic. */
   | { readonly kind: 'refused'; readonly message: string }
 
+/** What one explicit fixed-prompt model call answered. */
+export type ModelConnectionTestOutcome =
+  | { readonly kind: 'connected' }
+  | { readonly kind: 'refused'; readonly message: string }
+
 /** The Host operations the Models page and its cards invoke. */
 export interface ModelsOperations {
   /**
@@ -64,7 +69,17 @@ export interface ModelsOperations {
    * @param request - endpoint facts as the form currently shows them.
    * @returns the candidates, or the refusal.
    */
-  discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest): Promise<ModelDiscoveryOutcome>
+  discoverModels(
+    settingsNs: string,
+    request: LlmModelDiscoveryRequest,
+    signal?: AbortSignal,
+  ): Promise<ModelDiscoveryOutcome>
+  /** Explicitly call one saved provider/model route with a fixed short prompt. */
+  testConnection?(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<ModelConnectionTestOutcome>
 }
 
 /**
@@ -89,11 +104,19 @@ export function createModelsOperations(ctx: ClientContext): ModelsOperations {
       const { code, message } = response.error
       return code === 'settings/conflict' ? { kind: 'conflict', message } : { kind: 'refused', message }
     },
-    discoverModels: async (settingsNs, request) => {
-      const response = await ctx.remote.llm.discoverModels(settingsNs, request)
+    discoverModels: async (settingsNs, request, signal) => {
+      const response = await ctx.remote.llm.discoverModels(settingsNs, request, signal)
       return response.ok
         ? { kind: 'found', models: response.value }
         : { kind: 'refused', message: response.error.message }
+    },
+    testConnection: async (provider, model, signal) => {
+      const response = await ctx.remote.llm.testConnection(provider, model, signal)
+      if (!response.ok) return { kind: 'refused', message: response.error.message }
+      const result = response.value
+      return result.ok
+        ? { kind: 'connected' }
+        : { kind: 'refused', message: `Model test failed (${result.code}).` }
     },
   }
 }

@@ -1,15 +1,19 @@
-import type { HTMLAttributes } from 'react'
-import { useEffect, useRef } from 'react'
+import type { CSSProperties, HTMLAttributes } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular } from './icons/index.tsx'
+import { ZoomControls } from './ZoomControls.tsx'
+import { DOCUMENT_ZOOM, type DocumentZoomLabels } from './document-zoom.ts'
 import css from './ImageLightbox.module.css'
 
 /** Lightbox strings the owner resolves from its own locale namespace. */
-export interface ImageLightboxLabels {
+export interface ImageLightboxLabels extends DocumentZoomLabels {
   /** Accessible name of the preview dialog. */
   dialog: string
   /** Accessible label of the close control. */
   close: string
+  /** Accessible name of the original-image download link. */
+  download: string
 }
 
 /**
@@ -21,20 +25,28 @@ export interface ImageLightboxLabels {
  *
  * @param props.src - the original image URL.
  * @param props.alt - the image's alt text.
- * @param props.labels - dialog and close-control strings.
+ * @param props.labels - localized dialog, zoom, download, and close-control strings.
  * @param props.contextMenuProps - optional original-image gesture bindings.
+ * @param props.downloadName - optional suggested filename for downloading the original.
  * @param props.onClose - dismiss callback owned by the opener.
  * @returns the modal preview dialog.
  */
-export function ImageLightbox({ src, alt, labels, onClose, contextMenuProps }: {
+export function ImageLightbox({ src, alt, labels, onClose, contextMenuProps, downloadName }: {
   src: string
   alt: string
   labels: ImageLightboxLabels
   onClose: () => void
   contextMenuProps?: Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'> | undefined
+  downloadName?: string | undefined
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef<HTMLButtonElement | null>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const updateZoom = useCallback((value: number): void => {
+    setZoom(Math.min(DOCUMENT_ZOOM.maximum, Math.max(DOCUMENT_ZOOM.minimum, value)))
+  }, [])
+  const controlsActive = useCallback((_active: boolean): void => {}, [])
 
   useEffect(() => {
     restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -43,7 +55,23 @@ export function ImageLightbox({ src, alt, labels, onClose, contextMenuProps }: {
       // A portaled image menu owns Escape and Tab until it returns focus.
       if (event.defaultPrevented || document.activeElement?.closest('[role="menu"]')) return
       if (event.key === 'Escape') { event.stopPropagation(); onClose() }
-      if (event.key === 'Tab') { event.preventDefault(); closeRef.current?.focus() }
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current
+        if (!dialog) return
+        const focusable = [...dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        )].filter((element) => !element.hasAttribute('aria-hidden'))
+        if (focusable.length === 0) return
+        const first = focusable[0]
+        const last = focusable[focusable.length - 1]
+        if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+          event.preventDefault()
+          last?.focus()
+        } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+          event.preventDefault()
+          first?.focus()
+        }
+      }
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
@@ -54,17 +82,35 @@ export function ImageLightbox({ src, alt, labels, onClose, contextMenuProps }: {
 
   return createPortal(
     <div
+      ref={dialogRef}
       className={css.backdrop}
       role="dialog"
       aria-modal="true"
       aria-label={labels.dialog}
     >
-      <div className={css.stage}>
-        <div className={css.mask} aria-hidden="true" onMouseDown={onClose} />
-        <img className={css.image} src={src} alt={alt} {...contextMenuProps} />
+      <div className={css.mask} aria-hidden="true" onMouseDown={onClose} />
+      <div className={css.stage} onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}>
+        <div className={css.imageViewport} onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onClose()
+        }}>
+          <img className={css.image} src={src} alt={alt} style={{ '--image-zoom': zoom } as CSSProperties} {...contextMenuProps} />
+        </div>
+        <a className={css.download} href={src} download={downloadName?.split(/[\\/]/).pop()?.trim() || 'image'}>
+          {labels.download}
+        </a>
         <button ref={closeRef} type="button" className={css.close} aria-label={labels.close} onClick={onClose}>
           <IconCloseOutlineRegular size={16} />
         </button>
+        <ZoomControls
+          className={css.zoomControls}
+          zoom={zoom}
+          labels={labels}
+          visible
+          onZoom={updateZoom}
+          onActiveChange={controlsActive}
+        />
       </div>
     </div>,
     document.body,

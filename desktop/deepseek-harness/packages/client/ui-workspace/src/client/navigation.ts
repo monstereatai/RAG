@@ -18,7 +18,7 @@ import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { DraftInitializationOptions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { RowToast } from './contract/slots.ts'
@@ -36,13 +36,21 @@ export interface StartSessionOptions extends DraftInitializationOptions {
   readonly agentPreset?: string
 }
 
+/** One-shot location supplied by a Session content-search result. */
+export interface WorkspaceSearchTarget {
+  readonly seq: SessionSeq
+  readonly requestId: number
+}
+
 /** Workspace archive and directory operations consumed by Client UI domains. */
 export interface UiWorkspace {
   /**
    * Select a Session and show its Conversation as one UI navigation action.
    * @param target - known Session identity or durable direct-parent subagent address to display.
    */
-  openSession(target: SessionTarget): void
+  openSession(target: SessionTarget, searchSeq?: SessionSeq): void
+  /** Consume the one-shot message location attached to the active Session. */
+  takePendingSearchTarget(sessionId: SessionId): WorkspaceSearchTarget | undefined
   /**
    * Connect a Workspace and open its Session unless a later navigation supersedes it.
    * @param workspaceId - target Workspace.
@@ -175,6 +183,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   )
   private mainReference: SessionReference | undefined
   private restorationNavigation: AbortSignal | undefined
+  private pendingSearchTarget: { readonly sessionId: SessionId; readonly target: WorkspaceSearchTarget } | undefined
+  private nextSearchRequestId = 0
 
   /**
    * @param ctx - Client root Context.
@@ -290,8 +300,15 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     }
   }
 
-  openSession(target: SessionTarget): void {
-    this.replaceMain(target, this.lifetime.signal, 'reveal')
+  openSession(target: SessionTarget, searchSeq?: SessionSeq): void {
+    this.replaceMain(target, this.lifetime.signal, 'reveal', undefined, searchSeq)
+  }
+
+  takePendingSearchTarget(sessionId: SessionId): WorkspaceSearchTarget | undefined {
+    const target = this.pendingSearchTarget
+    if (target === undefined || target.sessionId !== sessionId) return undefined
+    this.pendingSearchTarget = undefined
+    return target.target
   }
 
   openWorkspace(
@@ -525,7 +542,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     signal: AbortSignal,
     panel: 'reveal' | 'preserve',
     beforeOpen?: (sessionId: SessionId) => void,
+    searchSeq?: SessionSeq,
   ): void {
+    this.pendingSearchTarget = undefined
     signal.throwIfAborted()
     const reference = this.sessions.retain(target, { source: 'mainView' })
     try {
@@ -538,11 +557,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       const subagentAddress = typeof target === 'string'
         ? this.sessions.subagentAddress(reference.sessionId)
         : target
+      if (searchSeq !== undefined && typeof target === 'string') {
+        this.pendingSearchTarget = {
+          sessionId: reference.sessionId,
+          target: { seq: searchSeq, requestId: ++this.nextSearchRequestId },
+        }
+      }
       this.selection.set({
         sessionId: reference.sessionId,
         ...(subagentAddress === undefined ? {} : { subagentAddress }),
       })
     } catch (error: unknown) {
+      this.pendingSearchTarget = undefined
       reference.release()
       throw error
     }

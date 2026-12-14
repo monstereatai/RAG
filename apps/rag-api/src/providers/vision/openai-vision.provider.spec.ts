@@ -24,7 +24,10 @@ describe('OpenAiVisionProvider budget integration', () => {
       },
     ),
   };
-  const metricsService = { observeLlmCall: jest.fn() };
+  const metricsService = {
+    observeLlmCall: jest.fn(),
+    observeLlmUsage: jest.fn(),
+  };
   let requestUrl: RequestInfo | URL | undefined;
   let requestSignal: AbortSignal | null | undefined;
 
@@ -98,6 +101,11 @@ describe('OpenAiVisionProvider budget integration', () => {
       expect.any(Number),
       0,
       0,
+    );
+    expect(metricsService.observeLlmUsage).toHaveBeenCalledWith(
+      'openai-compatible',
+      'vision-test-model',
+      { inputTokens: 0, outputTokens: 0 },
     );
   });
 });

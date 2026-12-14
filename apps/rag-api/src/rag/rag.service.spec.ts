@@ -116,10 +116,74 @@ describe('RagService answer and evidence scenarios', () => {
     expect(result.prefetchedFastPath.badCaseMatches).toHaveLength(1);
     expect(result.prefetchedFastPath.evidenceBundle).toMatchObject({
       query: '韦水春是谁',
-      sourcePolicy: 'web_allowed',
+      sourcePolicy: 'local_only',
       assessment: { sufficient: true, evaluatedQuery: '韦水春是谁' },
     });
     expect(result.reason).toContain('Base Case:');
+  });
+
+  it('applies RequestContext project scope to fast-path supplemental sources', async () => {
+    const {
+      service,
+      retrieveBadCaseMatches,
+      obsidianKnowledge,
+      documentPermissionService,
+    } = createService();
+    const obsidianSearch = jest.spyOn(obsidianKnowledge, 'search');
+    const executionPlan = {
+      planVersion: 2 as const,
+      sourcePolicy: 'local_only' as const,
+      queries: [],
+      profile: {
+        intent: 'lookup' as const,
+        candidateDepth: 8,
+        finalTopK: 4,
+        neighborWindow: 0,
+        sameSectionLimit: 0,
+        contextCharacterBudget: 3_500,
+        maxChunksPerDocument: 2,
+      },
+      useGraph: false,
+      scope: { projectId: 'project-1' },
+      scopeRestricted: true,
+      reasonCode: 'internal_evidence_required' as const,
+    };
+    const requestContext = {
+      requestId: 'request-1',
+      userId: 'user-1',
+      tenantId: 'tenant-1',
+      threadId: 'thread-1',
+      query: 'project question',
+      mode: 'simple' as const,
+      queryPlan: {} as never,
+      executionPlan,
+      sourcePolicy: 'local_only' as const,
+      scope: { projectId: 'project-1' },
+      deadlineAt: Date.now() + 10_000,
+      budget: {
+        maxSteps: 1,
+        maxToolCalls: 1,
+        remainingSteps: 1,
+        remainingToolCalls: 1,
+      },
+    };
+    await service.assessFastPath('project question', 'user-1', {
+      requestContext,
+    });
+    await service.answer('project question', [], 'user-1', [], undefined, {
+      requestContext,
+    });
+
+    expect(retrieveBadCaseMatches).not.toHaveBeenCalled();
+    expect(obsidianSearch).not.toHaveBeenCalled();
+    expect(documentPermissionService.getAllowedDocIds).toHaveBeenCalledWith(
+      'user-1',
+      [],
+      [],
+      'tenant-1',
+      undefined,
+      'project-1',
+    );
   });
 
   it('skips exact Bad Case direct answers for explicitly scoped Simple requests', async () => {
@@ -148,6 +212,7 @@ describe('RagService answer and evidence scenarios', () => {
       undefined,
       {
         governedDirectAnswer: true,
+        tenantId: 'tenant-1',
         scope: { projectId: 'project-a' },
       },
     );
@@ -273,6 +338,7 @@ describe('RagService answer and evidence scenarios', () => {
       [],
       'tenant-1',
       undefined,
+      'game-a',
     );
     expect(result.mappedDocIds).toEqual(new Set(['source-doc', 'blocked-doc']));
     expect(result.sourceNotePaths).toEqual(
@@ -409,14 +475,13 @@ describe('RagService answer and evidence scenarios', () => {
       references: [],
       retrievalSufficient: false,
       retrievalReason:
-        '没有检索到候选片段；Obsidian 未命中；联网搜索和模型回答均不可用，已进入安全降级',
+        '没有检索到候选片段；联网搜索和模型回答均不可用，已进入安全降级',
     });
     expect(llmInvoke).not.toHaveBeenCalled();
   });
 
   it('does not use a source-note summary when its raw document has no accessible chunks', async () => {
-    const { service, obsidianKnowledge, obsidianAssessHitsMock, llmInvoke } =
-      createService();
+    const { service, obsidianKnowledge, llmInvoke } = createService();
     (obsidianKnowledge.search as jest.Mock).mockResolvedValue([
       {
         path: 'notes/restricted-source.md',
@@ -450,7 +515,6 @@ describe('RagService answer and evidence scenarios', () => {
     expect(result.retrievalSufficient).toBe(false);
     expect(result.references).toEqual([]);
     expect(result.obsidianHits).toEqual([]);
-    expect(obsidianAssessHitsMock).toHaveBeenCalledWith(expect.any(String), []);
     expect(llmInvoke).not.toHaveBeenCalled();
   });
 
@@ -633,7 +697,14 @@ describe('RagService answer and evidence scenarios', () => {
       },
     ]);
 
-    const result = await service.answer('活动什么时候开放？');
+    const result = await service.answer(
+      '活动什么时候开放？',
+      [],
+      undefined,
+      [],
+      undefined,
+      { sourcePolicy: 'web_allowed' },
+    );
     expect(result).toMatchObject({
       retrievalSufficient: true,
       references: [
@@ -670,7 +741,7 @@ describe('RagService answer and evidence scenarios', () => {
       references: [],
       retrievalSufficient: false,
       retrievalReason:
-        '没有检索到候选片段；Obsidian 未命中；联网搜索和模型回答均不可用，已进入安全降级',
+        '没有检索到候选片段；联网搜索和模型回答均不可用，已进入安全降级',
     });
     expect(llmInvoke).not.toHaveBeenCalled();
   });

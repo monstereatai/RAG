@@ -539,7 +539,11 @@ describe('capacity spellings', () => {
 
 describe('endpoint interrogation', () => {
   it.each([[undefined], [[]], [['text']]])('renders catalog input inheritance for a stored declaration of %j', async (input) => {
-    const discover = vi.fn(() => Promise.resolve(ok([
+    const discover = vi.fn((
+      _settingsNs: string,
+      _request: { provider?: string; baseURL?: string },
+      _signal?: AbortSignal,
+    ) => Promise.resolve(ok([
       { id: 'vision', inputModalities: ['text', 'image'] },
     ])))
     const model = { id: 'vision', ...input === undefined ? {} : { input } }
@@ -549,7 +553,9 @@ describe('endpoint interrogation', () => {
     const types = within(screen.getByRole('group', { name: `${en.modelInputTypes} 1` }))
     await waitFor(() => { expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).disabled).toBe(false) })
     expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(input?.length !== 1)
-    expect(discover).toHaveBeenCalledExactlyOnceWith('llm-pi-ai', { provider: 'openai' })
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(discover.mock.calls[0]?.slice(0, 2)).toEqual(['llm-pi-ai', { provider: 'openai' }])
+    expect(discover.mock.calls[0]?.[2]).toBeInstanceOf(AbortSignal)
     fireEvent.click(screen.getByText(en.apply))
     await waitFor(() => { expect(screen.queryByRole('button', { name: en.apply })).toBeNull() })
     expect(mutate).not.toHaveBeenCalled()
@@ -1043,7 +1049,7 @@ describe('hand-declared providers', () => {
     await mountSection({ providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } })
     openEditor('openai')
     fireEvent.click(screen.getByText(en.customized))
-    expect(fields()).toEqual([en.keyInput, en.baseUrl])
+    expect(fields()).toEqual([en.keyInput, en.baseUrl, en.modelTestModel])
     cleanup()
 
     // A hand-declared route named its own protocol at creation, so editing it
@@ -1053,7 +1059,7 @@ describe('hand-declared providers', () => {
       declaredRoutes: ['acme-gateway'],
     })
     openEditor('acme-gateway')
-    expect(fields()).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi])
+    expect(fields()).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi, en.modelTestModel])
   })
 
   it('renames a declared route and falls back to its id when the name is cleared', async () => {
@@ -1770,7 +1776,9 @@ describe('API key field', () => {
     // a round trip to be told what the field already says.
     expect(buttonNamed(en.fetchModels).disabled).toBe(true)
     expect(buttonNamed(en.fetchModels).title).toBe(en.keyIllegalCharacters)
-    expect(discover).toHaveBeenCalledExactlyOnceWith('llm-pi-ai', { provider: 'openai' })
+    expect(discover).toHaveBeenCalledTimes(1)
+    expect(discover.mock.calls[0]?.slice(0, 2)).toEqual(['llm-pi-ai', { provider: 'openai' }])
+    expect(discover.mock.calls[0]?.[2]).toBeInstanceOf(AbortSignal)
   })
 
   it('carries the trimmed key into an interrogation, not the padded draft', async () => {

@@ -18,7 +18,7 @@
  * rows the user can still fill in by hand.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-api-remotes/client'
 import { AnimatedRows, Button, IconPlusOutlineRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -155,6 +155,9 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const { models, onChange, probe, operations, t, disabled, onBusyChange } = props
   const { catalogProvider } = props
   const [busy, setBusy] = useState(false)
+  const discoveryGeneration = useRef(0)
+  const discoveryController = useRef<AbortController | null>(null)
+  const manualCatalogGeneration = useRef<number | undefined>(undefined)
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [inheritedCatalog, setInheritedCatalog] = useState<{
@@ -162,14 +165,38 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     models: readonly LlmDiscoveredModel[]
   } | undefined>(undefined)
   useEffect(() => {
+    setBusy(false)
+    setFailure(undefined)
+    return () => {
+      discoveryGeneration.current += 1
+      discoveryController.current?.abort()
+      discoveryController.current = null
+    }
+  }, [probe.settingsNs, probe.provider, probe.baseURL, probe.api, probe.apiKey])
+  useEffect(() => {
     if (catalogProvider === undefined) return
     let current = true
-    void operations.discoverModels(probe.settingsNs, { provider: catalogProvider }).then((answer) => {
-      if (!current) return
+    const generation = discoveryGeneration.current
+    const controller = new AbortController()
+    void operations.discoverModels(probe.settingsNs, { provider: catalogProvider }, controller.signal).then((answer) => {
+      if (
+        !current || controller.signal.aborted ||
+        (manualCatalogGeneration.current !== undefined && manualCatalogGeneration.current >= generation)
+      ) return
       setInheritedCatalog({ provider: catalogProvider, models: answer.kind === 'found' ? answer.models : [] })
       setFailure(answer.kind === 'refused' ? answer.message : undefined)
+    }).catch((error: unknown) => {
+      if (
+        current && !controller.signal.aborted &&
+        (manualCatalogGeneration.current === undefined || manualCatalogGeneration.current < generation)
+      ) {
+        setFailure(error instanceof Error ? error.message : String(error))
+      }
     })
-    return () => { current = false }
+    return () => {
+      current = false
+      controller.abort()
+    }
   }, [catalogProvider, operations, probe.settingsNs])
   const catalog = inheritedCatalog?.provider === catalogProvider ? inheritedCatalog?.models : undefined
   const inputDefaults = useMemo(() => new Map(catalog?.map(model => [model.id, model.inputModalities])), [catalog])
@@ -207,6 +234,12 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   }
 
   const fetchModels = async (): Promise<void> => {
+    discoveryController.current?.abort()
+    const controller = new AbortController()
+    discoveryController.current = controller
+    const generation = ++discoveryGeneration.current
+    const isCurrent = (): boolean =>
+      generation === discoveryGeneration.current && !controller.signal.aborted
     setBusy(true)
     setFailure(undefined)
     try {
@@ -215,23 +248,32 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         ...probe.baseURL === undefined || probe.baseURL.length === 0 ? {} : { baseURL: probe.baseURL },
         ...probe.api === undefined ? {} : { api: probe.api },
         ...probe.apiKey === undefined ? {} : { apiKey: probe.apiKey },
-      })
+      }, controller.signal)
+      if (!isCurrent()) return
       if (answer.kind === 'refused') {
         setFailure(answer.message)
         return
       }
       const found = answer.models
-      if (catalogProvider !== undefined) setInheritedCatalog({ provider: catalogProvider, models: found })
       if (found.length === 0) {
         setFailure(t('fetchEmpty'))
         return
+      }
+      if (catalogProvider !== undefined) {
+        manualCatalogGeneration.current = generation
+        setInheritedCatalog({ provider: catalogProvider, models: found })
       }
       setCandidateQuery('')
       setFlipped(new Set())
       // A listing may repeat an id; the picker and the list hold each model once.
       setCandidates([...new Map(found.map(model => [model.id, model])).values()])
+    } catch (error: unknown) {
+      if (isCurrent()) setFailure(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      if (generation === discoveryGeneration.current) {
+        discoveryController.current = null
+        setBusy(false)
+      }
     }
   }
 
@@ -311,6 +353,7 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
       <div className={styles['modelListHead']}>
         <div className={styles['modelCatalogHeading']}>
           <span className={styles['modelCatalogTitle']}>{t('models')}</span>
+          <span className={styles['modelCatalogMeta']}>{t('fetchModelsHelp')}</span>
           {props.overridden === undefined
             ? null
             : (

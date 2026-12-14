@@ -40,9 +40,17 @@ interface Draft {
   name: string
   url: string
   token: string
+  requiresBearer: boolean
 }
 
-const EMPTY_DRAFT: Draft = { id: '', name: '', url: '', token: '' }
+const EMPTY_DRAFT: Draft = { id: '', name: '', url: '', token: '', requiresBearer: false }
+const RAG_MCP_TEMPLATE: Draft = {
+  id: 'rag-knowledge',
+  name: 'RAG Knowledge',
+  url: 'http://127.0.0.1:3104/mcp',
+  token: '',
+  requiresBearer: true,
+}
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/
 
 /** Accept HTTPS endpoints and loopback-only HTTP without URL-embedded credentials. */
@@ -208,10 +216,10 @@ function ConnectorEditor({ face, t }: {
     setBusy('add')
     setError('')
     try {
-      const requiresBearer = draft.token.length > 0
+      const requiresBearer = draft.requiresBearer || draft.token.length > 0
       const next = [...connectors, { id, name, url, requiresBearer, enabled: true }]
       await persist(next)
-      if (requiresBearer) {
+      if (draft.token.length > 0) {
         const saved = (await face.list()).find(connector => connector.id === id)
         if (saved === undefined) throw new Error(t('saveFailed'))
         await face.setCredential(saved.credentialRef, draft.token)
@@ -290,7 +298,16 @@ function ConnectorEditor({ face, t }: {
         ))}
       </div>
       <form className={styles.add} onSubmit={(event) => { void submit(event) }}>
-        <h3>{t('addTitle')}</h3>
+        <div className={styles.addHeader}>
+          <h3>{t('addTitle')}</h3>
+          <button
+            type="button"
+            disabled={busy !== null || connectors.some(connector => connector.id === RAG_MCP_TEMPLATE.id)}
+            onClick={() => { setDraft({ ...RAG_MCP_TEMPLATE }); setError('') }}
+          >
+            {t('useRagTemplate')}
+          </button>
+        </div>
         <div className={styles.fields}>
           <label><span>{t('name')}</span><input required maxLength={80} value={draft.name} onChange={(event) => { setDraft(current => ({ ...current, name: event.currentTarget.value })) }} /></label>
           <label><span>{t('id')}</span><input required pattern="[a-z0-9][a-z0-9_-]{0,31}" maxLength={32} value={draft.id} onChange={(event) => { setDraft(current => ({ ...current, id: event.currentTarget.value })) }} /></label>
@@ -298,6 +315,10 @@ function ConnectorEditor({ face, t }: {
           <label className={styles.wide}><span>{t('token')}</span><input type="password" autoComplete="new-password" value={draft.token} onChange={(event) => { setDraft(current => ({ ...current, token: event.currentTarget.value })) }} /></label>
         </div>
         <p className={styles.hint}>{t('endpointHint')} {t('tokenHint')}</p>
+        {draft.requiresBearer ? <p className={styles.hint}>{t('ragTemplateHint')}</p> : null}
+        {connectors.some(connector => connector.id === RAG_MCP_TEMPLATE.id)
+          ? <p className={styles.hint}>{t('ragTemplateExists')}</p>
+          : null}
         <button type="submit" disabled={busy !== null}>{busy === 'add' ? t('adding') : t('add')}</button>
       </form>
     </div>

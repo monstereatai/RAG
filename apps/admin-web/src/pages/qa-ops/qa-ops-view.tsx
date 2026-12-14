@@ -30,6 +30,7 @@ import {
   Space,
   Switch,
   Tag,
+  type InputRef,
 } from 'antd';
 import React from 'react';
 import { ModulePage, qaNav } from '@/components/AdminShell';
@@ -359,7 +360,7 @@ export function QaOpsView(props: QaOpsController) {
   const scopedSearchSelection =
     searchSelection?.threadId === threadId ? searchSelection : undefined;
   const [moduleNavKey, setModuleNavKey] = React.useState('new');
-  const conversationSearchRef = React.useRef<{ focus: () => void } | null>(null);
+  const conversationSearchRef = React.useRef<InputRef | null>(null);
   const conversationPanelRef = React.useRef<HTMLElement>(null);
   const searchRequestId = React.useRef(0);
   const historicalSearchRequestId = React.useRef(0);

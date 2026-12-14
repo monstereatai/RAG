@@ -6,7 +6,10 @@ export class AgentOpsApiClient {
   private readonly accessTokenRef: CredentialRef
   private readonly refreshTokenRef: CredentialRef
   private refreshInFlight: Promise<boolean> | undefined
+  private developmentLoginInFlight: Promise<boolean> | undefined
   private authGeneration = 0
+  private signedOut = false
+  private authSession = new AbortController()
   private credentialWrite = Promise.resolve()
 
   constructor(
@@ -14,6 +17,7 @@ export class AgentOpsApiClient {
     private readonly config: Config,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly authProtocol: 'admin' | 'rag' = 'admin',
+    private readonly developmentAutoLogin = false,
   ) {
     this.accessTokenRef = credentialRef(config.accessTokenRef)
     this.refreshTokenRef = credentialRef(config.refreshTokenRef)
@@ -59,14 +63,95 @@ export class AgentOpsApiClient {
     return this.request(path, { method: 'DELETE', signal }) as Promise<T>
   }
 
+  async *streamSse(
+    path: string,
+    query: Readonly<Record<string, string>>,
+    signal: AbortSignal,
+  ): AsyncIterable<ServerSentEvent> {
+    if (this.authProtocol !== 'rag') throw new Error('E_AGENT_OPS_SSE_REQUIRES_RAG_AUTH')
+    const session = this.authSession.signal
+    let retryAfterRefresh = true
+    while (true) {
+      signal.throwIfAborted()
+      session.throwIfAborted()
+      const accessToken = await this.accessTokenForRequest()
+      session.throwIfAborted()
+      signal.throwIfAborted()
+      const baseUrl = `${this.config.apiBaseUrl.replace(/\/+$/, '')}/`
+      const base = new URL(baseUrl)
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)
+      if (base.username || base.password || (base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback))) {
+        throw new Error('企业协作接口需要 HTTPS 或本机开发地址')
+      }
+      const url = new URL(path.replace(/^\/+/, ''), baseUrl)
+      for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+      const idle = new AbortController()
+      const request = AbortSignal.any([signal, session, idle.signal])
+      // RAG sends a heartbeat every 2.5s. Only complete events renew the deadline.
+      const deadline = setTimeout(() => { idle.abort(new Error('E_AGENT_OPS_SSE_TIMEOUT')) }, this.config.timeoutMs)
+      try {
+        const response = await this.fetchImpl(url, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${accessToken}`, Accept: 'text/event-stream' },
+          redirect: 'error',
+          signal: request,
+        })
+        request.throwIfAborted()
+        if (!response.ok || response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream' || !response.body) {
+          clearTimeout(deadline)
+          await response.body?.cancel().catch(() => undefined)
+          request.throwIfAborted()
+          if (response.status === 401 && retryAfterRefresh) {
+            const recovered = await this.refreshAccessToken() || await this.developmentLogin()
+            if (recovered) {
+              retryAfterRefresh = false
+              continue
+            }
+          }
+          if (!response.ok) throw new Error(`E_AGENT_OPS_HTTP_${response.status}`)
+          throw new Error('E_AGENT_OPS_INVALID_SSE_RESPONSE')
+        }
+        deadline.refresh()
+        yield { type: 'open', data: '' }
+        for await (const event of readServerSentEvents(response.body)) {
+          request.throwIfAborted()
+          deadline.refresh()
+          yield event
+        }
+        return
+      } catch (error) {
+        request.throwIfAborted()
+        throw error
+      } finally {
+        clearTimeout(deadline)
+        idle.abort()
+      }
+    }
+  }
+
   async session(): Promise<{ configured: boolean }> {
+    if (this.signedOut) return { configured: false }
+    const generation = this.authGeneration
     const accessToken = await this.context.credentials.resolve(this.accessTokenRef)
+    if (generation !== this.authGeneration) return { configured: false }
     if (accessToken && !isExpiring(accessToken.value)) return { configured: true }
-    return { configured: await this.refreshAccessToken() }
+    if (await this.refreshAccessToken()) return { configured: true }
+    return { configured: await this.developmentLogin() }
+  }
+
+  private changeSession(): number {
+    this.authSession.abort(new Error('E_AGENT_OPS_SESSION_CHANGED'))
+    this.authSession = new AbortController()
+    return ++this.authGeneration
   }
 
   async login(username: string, password: string): Promise<void> {
-    const generation = ++this.authGeneration
+    const generation = this.changeSession()
+    await this.authenticate(username, password, generation)
+    if (generation === this.authGeneration) this.signedOut = false
+  }
+
+  private async authenticate(username: string, password: string, generation: number): Promise<void> {
     const result = await this.request('auth/login', {
       method: 'POST',
       body: { username, password },
@@ -75,7 +160,11 @@ export class AgentOpsApiClient {
   }
 
   async logout(): Promise<void> {
-    const generation = ++this.authGeneration
+    this.signedOut = true
+    await this.clearCredentials(this.changeSession())
+  }
+
+  private async clearCredentials(generation: number): Promise<void> {
     await this.writeCredentials(generation, async () => {
       await Promise.all([
         this.context.credentials.unset(this.accessTokenRef),
@@ -91,6 +180,7 @@ export class AgentOpsApiClient {
     retryAfterRefresh = true,
     timeoutMs = this.config.timeoutMs,
   ): Promise<unknown> {
+    const session = authenticated ? this.authSession.signal : undefined
     const accessToken = authenticated ? await this.accessTokenForRequest() : undefined
 
     const baseUrl = `${this.config.apiBaseUrl.replace(/\/+$/, '')}/`
@@ -103,10 +193,15 @@ export class AgentOpsApiClient {
     }
     const url = new URL(path.replace(/^\/+/, ''), baseUrl)
     const timeout = new AbortController()
-    const timeoutHandle = setTimeout(() => timeout.abort(new Error('E_AGENT_OPS_TIMEOUT')), timeoutMs)
-    const signal = input.signal === undefined ? timeout.signal : AbortSignal.any([input.signal, timeout.signal])
+    const timeoutHandle = setTimeout(() => { timeout.abort(new Error('E_AGENT_OPS_TIMEOUT')) }, timeoutMs)
+    const signals = [timeout.signal]
+    if (input.signal) signals.push(input.signal)
+    if (session) signals.push(session)
+    const signal = AbortSignal.any(signals)
+
 
     try {
+      signal.throwIfAborted()
       const response = await this.fetchImpl(url, {
         method: input.method,
         headers: {
@@ -118,14 +213,27 @@ export class AgentOpsApiClient {
         ...(this.authProtocol === 'rag' ? { redirect: 'error' as const } : {}),
         signal,
       })
-      if (response.ok && input.readResponse) return await input.readResponse(response)
+      signal.throwIfAborted()
+      if (response.ok && input.readResponse) {
+        const result = await input.readResponse(response)
+        signal.throwIfAborted()
+        return result
+      }
       const text = await response.text()
+      signal.throwIfAborted()
       let payload: unknown = text
       if (text) {
         try { payload = JSON.parse(text) as unknown } catch { payload = text }
       }
-      if (response.status === 401 && authenticated && retryAfterRefresh && await this.refreshAccessToken()) {
-        return this.request(path, input, authenticated, false, timeoutMs)
+      // Admin's PermissionGuard also uses 401 for an authenticated user missing a role.
+      if (authenticated && this.authProtocol === 'admin' && (response.status === 403 || (
+        response.status === 401 && typeof payload === 'object'
+        && payload !== null && 'message' in payload && payload.message === '您没有访问该接口的权限'
+      ))) throw new Error('E_AGENT_OPS_FORBIDDEN')
+      if (response.status === 401 && authenticated && retryAfterRefresh) {
+        const recovered = await this.refreshAccessToken() || await this.developmentLogin()
+        signal.throwIfAborted()
+        if (recovered) return await this.request(path, input, authenticated, false, timeoutMs)
       }
       if (!response.ok) {
         const errorCode = response.status === 401
@@ -140,13 +248,47 @@ export class AgentOpsApiClient {
   }
 
   private async accessTokenForRequest(): Promise<string> {
+    if (this.signedOut) throw new Error('E_AGENT_OPS_SESSION_MISSING')
+    const session = this.authSession.signal
     const token = await this.context.credentials.resolve(this.accessTokenRef)
+    session.throwIfAborted()
     if (token && !isExpiring(token.value)) return token.value
     if (await this.refreshAccessToken()) {
       const refreshed = await this.context.credentials.resolve(this.accessTokenRef)
       if (refreshed) return refreshed.value
     }
+    if (await this.developmentLogin()) {
+      const authenticated = await this.context.credentials.resolve(this.accessTokenRef)
+      if (authenticated) return authenticated.value
+    }
     throw new Error('E_AGENT_OPS_SESSION_MISSING')
+  }
+
+  private developmentLogin(): Promise<boolean> {
+    if (this.signedOut || !this.developmentAutoLogin
+      || !this.config.developmentUsernameRef
+      || !this.config.developmentPasswordRef) return Promise.resolve(false)
+    this.developmentLoginInFlight ??= this.performDevelopmentLogin(this.config.developmentUsernameRef, this.config.developmentPasswordRef)
+      .finally(() => { this.developmentLoginInFlight = undefined })
+    return this.developmentLoginInFlight
+  }
+
+  private async performDevelopmentLogin(usernameRef: string, passwordRef: string): Promise<boolean> {
+    const generation = this.authGeneration
+    try {
+      const [username, password] = await Promise.all([
+        this.context.credentials.resolve(credentialRef(usernameRef)),
+        this.context.credentials.resolve(credentialRef(passwordRef)),
+      ])
+      if (!username || !password
+        || username.source !== 'file' || password.source !== 'file'
+        || username.value === '' || password.value === '') return false
+      if (generation !== this.authGeneration) return false
+      await this.authenticate(username.value, password.value, generation)
+      return this.authGeneration === generation
+    } catch {
+      return false
+    }
   }
 
   private refreshAccessToken(): Promise<boolean> {
@@ -157,15 +299,19 @@ export class AgentOpsApiClient {
   private async performRefresh(): Promise<boolean> {
     const generation = this.authGeneration
     const refreshToken = await this.context.credentials.resolve(this.refreshTokenRef)
-    if (!refreshToken) return false
+    if (!refreshToken || generation !== this.authGeneration) return false
     try {
       const response = this.authProtocol === 'rag'
         ? await this.request('auth/refresh', { method: 'POST', body: { refreshToken: refreshToken.value } }, false)
-        : await this.request(`auth/refresh?refresh_token=${encodeURIComponent(refreshToken.value)}`, { method: 'GET' }, false)
+        : await this.request('auth/refresh', { method: 'POST', body: { refresh_token: refreshToken.value } }, false)
       await this.saveTokens(response, generation)
       return this.authGeneration === generation
-    } catch {
-      if (this.authGeneration === generation) await this.logout()
+    } catch (cause) {
+      if (this.authGeneration !== generation) return false
+      if (!(cause instanceof Error) || cause.message !== 'E_AGENT_OPS_SESSION_EXPIRED') {
+        throw new Error('E_AGENT_OPS_SESSION_UNAVAILABLE')
+      }
+      await this.clearCredentials(this.changeSession())
       return false
     }
   }
@@ -235,4 +381,56 @@ function isExpiring(token: string): boolean {
   } catch {
     return true
   }
+}
+
+interface ServerSentEvent {
+  type: string
+  data: string
+  id?: string
+}
+
+async function* readServerSentEvents(body: ReadableStream<Uint8Array>): AsyncIterable<ServerSentEvent> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let complete = false
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += decoder.decode(value, { stream: !done })
+      let boundary = /\r\n\r\n|\n\n|\r\r/.exec(buffer)
+      while (boundary !== null) {
+        const frame = parseServerSentEvent(buffer.slice(0, boundary.index))
+        buffer = buffer.slice(boundary.index + boundary[0].length)
+        if (frame !== undefined) yield frame
+        boundary = /\r\n\r\n|\n\n|\r\r/.exec(buffer)
+      }
+      if (done) {
+        complete = true
+        break
+      }
+    }
+    buffer += decoder.decode()
+    const finalFrame = parseServerSentEvent(buffer)
+    if (finalFrame !== undefined) yield finalFrame
+  } finally {
+    if (!complete) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+function parseServerSentEvent(frame: string): ServerSentEvent | undefined {
+  let type = 'message'
+  let id: string | undefined
+  const data: string[] = []
+  for (const line of frame.split(/\r\n|\n|\r/)) {
+    if (!line || line.startsWith(':')) continue
+    const separator = line.indexOf(':')
+    const field = separator < 0 ? line : line.slice(0, separator)
+    const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '')
+    if (field === 'event') type = value
+    else if (field === 'data') data.push(value)
+    else if (field === 'id' && !value.includes('\0')) id = value
+  }
+  return data.length === 0 ? undefined : { type, data: data.join('\n'), ...(id === undefined ? {} : { id }) }
 }

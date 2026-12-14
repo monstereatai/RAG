@@ -110,6 +110,7 @@ export class RagObsidianService {
           options.departmentIds ?? [],
           options.tenantId,
           options.trustedAdminPrincipal,
+          options.scope?.projectId,
         )
       : null;
     const eligibleEntries = new Map<string, Bm25PersistedEntry>();

@@ -14,7 +14,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
 import type { RemoteAccessBinding, RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { remoteMethods, type PeerId, type PeerScope, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -208,12 +208,15 @@ describe('Session Controller access', () => {
     await ctx.plugin(TypertGatewayService)
     guestPolicy(ctx, SEARCH_CALLS, SEARCHES_SHARED)
     const hits: SessionSearchValue = {
-      items: [{ sessionId: PRIVATE, snippet: 'private hit' }, { sessionId: SHARED, snippet: 'shared hit' }],
+      items: [
+        { sessionId: PRIVATE, seq: SessionSeq(2), snippet: 'private hit' },
+        { sessionId: SHARED, seq: SessionSeq(4), snippet: 'shared hit' },
+      ],
       hasMore: true,
     }
     vi.spyOn(ApiSessionList.prototype, 'search').mockResolvedValue(hits)
     await expect(guestCall(ctx, 'search', { request: { query: 'hit' } })).resolves.toEqual({
-      items: [{ sessionId: SHARED, snippet: 'shared hit' }],
+      items: [{ sessionId: SHARED, seq: SessionSeq(4), snippet: 'shared hit' }],
       hasMore: true,
     })
     await expect(as(OWNER, 'search').sessionController.search({ query: 'hit' }, new AbortController().signal)).resolves.toEqual(hits)

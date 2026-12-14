@@ -10,7 +10,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import type {
   SessionStatusSnapshot,
 } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 
@@ -78,6 +78,8 @@ export interface GroupNode {
   label: string
   /** Total visible sessions in the group. */
   sessionCount: number
+  /** Visible members awaiting input, including members hidden by folding. */
+  pendingCount?: number
   expanded: boolean
   /** The group contains the selected session (active folder tint; supplied here so the renderer never scans). */
   containsCurrent: boolean
@@ -100,6 +102,8 @@ export interface SearchResultNode {
   /** In the registry-global archive set: shown grayed and not openable. */
   archived: boolean
   snippet?: string
+  /** Sequence of the matching message; absent only for local metadata matches. */
+  seq?: SessionSeq
 }
 
 /** Bounded merged search projection plus the refine-query hint bit. */
@@ -449,6 +453,8 @@ export function deriveGroups(
       createdAt: g.createdAt,
       label: g.label,
       sessionCount: g.sessions.length,
+      pendingCount: g.sessions.reduce((count, session) =>
+        visiblePendingKind(statuses.get(session.id)?.pendingInteraction?.kind) === undefined ? count : count + 1, 0),
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
@@ -606,7 +612,7 @@ export function deriveSearchResults(
           : { pendingInteraction }),
         completed: status?.completionUnread === true,
         archived: archived.has(summary.id),
-        ...match === undefined ? {} : { snippet: match.snippet },
+        ...match === undefined ? {} : { snippet: match.snippet, seq: match.seq },
       }
     }),
     hasMore: content.hasMore || ordered.length > limit,

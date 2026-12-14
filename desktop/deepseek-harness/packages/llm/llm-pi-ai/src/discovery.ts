@@ -57,6 +57,9 @@ const ANTHROPIC_MODEL_LIMIT = 1000
  */
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
+/** Upper bound for one provider model-list request, including its response body. */
+const MODEL_DISCOVERY_TIMEOUT_MS = 15_000
+
 /** Capacity fields nested by enriched model-directory replies. */
 interface ListingLimit {
   context?: unknown
@@ -313,51 +316,64 @@ export async function discoverModels(
   const stored = storedProfile?.()
   const supplied = request.apiKey ?? await stored?.resolveApiKey()
   const apiKey = supplied === undefined ? undefined : usableProbeKey(supplied)
-  let response: Response
-  try {
-    const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
-    headers.set('accept', 'application/json')
-    if (api === 'anthropic-messages') {
-      headers.set('anthropic-version', ANTHROPIC_VERSION)
-      if (apiKey !== undefined) headers.set('x-api-key', apiKey)
-    } else if (apiKey !== undefined) {
-      headers.set('authorization', `Bearer ${apiKey}`)
-    }
-    for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
-    response = await fetch(url, {
-      method: 'GET',
-      headers,
-      ...request.signal === undefined ? {} : { signal: request.signal },
-    })
-  } catch (error: unknown) {
+  const timeoutController = new AbortController()
+  const timeoutId = setTimeout(() => { timeoutController.abort() }, MODEL_DISCOVERY_TIMEOUT_MS)
+  const signal = request.signal === undefined
+    ? timeoutController.signal
+    : AbortSignal.any([request.signal, timeoutController.signal])
+  const requestError = (error: unknown): LlmError => {
     if (request.signal?.aborted) {
-      throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+      return new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
     }
-    throw new LlmError(`could not reach ${url}`, 'DISCOVERY_FAILED', { cause: error })
-  }
-  if (!response.ok) {
-    throw new LlmError(
-      `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? '; check the API key' : ''}`,
-      'DISCOVERY_FAILED',
-    )
-  }
-  let text: string
-  try {
-    text = await readBounded(response, url)
-  } catch (error: unknown) {
-    // Cancellation during the body read rejects with the abort reason, which
-    // may be any value; the caller gets the same coded failure it would have
-    // for a cancellation before the request went out.
-    if (request.signal?.aborted) {
-      throw new LlmError('model discovery aborted by caller', 'ABORTED', { cause: error })
+    if (timeoutController.signal.aborted) {
+      return new LlmError(
+        `model discovery exceeded ${MODEL_DISCOVERY_TIMEOUT_MS} ms`,
+        'DISCOVERY_TIMEOUT',
+        { cause: error },
+      )
     }
-    throw error
+    return new LlmError(`could not reach ${url}`, 'DISCOVERY_FAILED', { cause: error })
   }
-  let body: unknown
   try {
-    body = JSON.parse(text)
-  } catch (error: unknown) {
-    throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
+    let response: Response
+    try {
+      const headers = new Headers(stored?.headers === undefined ? undefined : Object.entries(stored.headers))
+      headers.set('accept', 'application/json')
+      if (api === 'anthropic-messages') {
+        headers.set('anthropic-version', ANTHROPIC_VERSION)
+        if (apiKey !== undefined) headers.set('x-api-key', apiKey)
+      } else if (apiKey !== undefined) {
+        headers.set('authorization', `Bearer ${apiKey}`)
+      }
+      for (const [name, value] of Object.entries(attributionHeaders())) headers.set(name, value)
+      response = await fetch(url, { method: 'GET', headers, signal })
+    } catch (error: unknown) {
+      throw requestError(error)
+    }
+    if (!response.ok) {
+      throw new LlmError(
+        `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? '; check the API key' : ''}`,
+        'DISCOVERY_FAILED',
+      )
+    }
+    let text: string
+    try {
+      text = await readBounded(response, url)
+    } catch (error: unknown) {
+      // Cancellation during the body read rejects with the abort reason, which
+      // may be any value; the caller gets the same coded failure it would have
+      // for cancellation before the request went out, or a distinct timeout.
+      if (request.signal?.aborted || timeoutController.signal.aborted) throw requestError(error)
+      throw error
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch (error: unknown) {
+      throw new LlmError(`${url} did not answer with JSON`, 'DISCOVERY_FAILED', { cause: error })
+    }
+    return readListing(body)
+  } finally {
+    clearTimeout(timeoutId)
   }
-  return readListing(body)
 }

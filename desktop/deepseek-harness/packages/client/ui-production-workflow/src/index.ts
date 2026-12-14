@@ -14,12 +14,14 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export const name = '@deepseek-ai/dsh-client-ui-production-workflow'
-export const inject = ['credentials', 'typert'] as const
+export const inject = ['credentials', 'typert', 'profileContext'] as const
 export const Config = Schema.object({
   apiBaseUrl: Schema.string().default('http://localhost:3001/api'),
   collaborationApiBaseUrl: Schema.string().default('http://localhost:3000/api/v1'),
   accessTokenRef: Schema.string().default('WORKBUDDY_ADMIN_ACCESS_TOKEN'),
   refreshTokenRef: Schema.string().default('WORKBUDDY_ADMIN_REFRESH_TOKEN'),
+  developmentUsernameRef: Schema.string().default('WORKBUDDY_ADMIN_DEV_USERNAME'),
+  developmentPasswordRef: Schema.string().default('WORKBUDDY_ADMIN_DEV_PASSWORD'),
   timeoutMs: Schema.natural().min(1).default(15_000),
   workflowStartTimeoutMs: Schema.natural().min(1).default(70_000),
 })

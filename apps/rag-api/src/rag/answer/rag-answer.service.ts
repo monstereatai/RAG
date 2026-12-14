@@ -39,6 +39,8 @@ import { RagGroundedAnswerService } from './rag-grounded-answer.service';
 import {
   hasExplicitDocumentScope,
   isSupplementalEvidenceRestricted,
+  resolveRetrievalScope,
+  resolveRetrievalTenantId,
 } from '../retrieval/scope-policy';
 
 type RagAnswerHistory = Array<{ role: 'human' | 'ai'; content: string }>;
@@ -84,6 +86,12 @@ interface PreparedAnswerEvidence extends CoreAnswerEvidence {
   generationMemory: RagAnswerMemory;
   obsidianChunks: RetrievedChunk[];
   evidenceChunks: RetrievedChunk[];
+}
+
+function distinctReasons(...reasons: string[]): string {
+  return [
+    ...new Set(reasons.map((reason) => reason.trim()).filter(Boolean)),
+  ].join('；');
 }
 
 @Injectable()
@@ -289,16 +297,21 @@ export class RagAnswerService {
     onToken: ((token: string) => void) | undefined,
     retrieveOptions: RetrieveOptions,
   ): RagAnswerContext {
+    const scopedRetrieveOptions: RetrieveOptions = {
+      ...retrieveOptions,
+      tenantId: resolveRetrievalTenantId(retrieveOptions),
+      scope: resolveRetrievalScope(retrieveOptions),
+    };
     const profile =
-      retrieveOptions.profile ??
+      scopedRetrieveOptions.profile ??
       retrievalProfileForTaskType(
-        retrieveOptions.queryPlan?.taskType ?? 'lookup',
+        scopedRetrieveOptions.queryPlan?.taskType ?? 'lookup',
       );
     // 保持完整 Hybrid 检索；旧 adaptiveVectorSearch 参数仅用于调用兼容。
     const initialRetrieveOptions: RetrieveOptions = {
-      ...retrieveOptions,
+      ...scopedRetrieveOptions,
       profile,
-      vectorSearch: retrieveOptions.vectorSearch !== false,
+      vectorSearch: scopedRetrieveOptions.vectorSearch !== false,
     };
 
     return {
@@ -309,12 +322,12 @@ export class RagAnswerService {
       userId,
       memoryMessages,
       onToken,
-      retrieveOptions,
+      retrieveOptions: scopedRetrieveOptions,
       initialRetrieveOptions,
       hasPlannedAnswerRequirements: Boolean(
-        retrieveOptions.queryPlan?.subQueries.length,
+        scopedRetrieveOptions.queryPlan?.subQueries.length,
       ),
-      prefetchedFastPath: retrieveOptions.prefetchedFastPath,
+      prefetchedFastPath: scopedRetrieveOptions.prefetchedFastPath,
     };
   }
 
@@ -728,9 +741,14 @@ export class RagAnswerService {
       }
     }
 
+    const noEvidenceReason = distinctReasons(
+      '没有检索到候选片段',
+      evidence.obsidianGate.reason,
+    );
+
     const webFallback = await this.fallbackService.answerWithWebFallback(
       context.query,
-      `没有检索到候选片段；${evidence.obsidianGate.reason}`,
+      noEvidenceReason,
       context.history,
       evidence.generationMemory,
       context.onToken,
@@ -758,7 +776,7 @@ export class RagAnswerService {
         ? `没有检索到本地证据；${evidence.obsidianGate.reason}；已通过 Bocha 联网搜索补充 ${webFallback.references.length} 条来源`
         : modelFallback
           ? '没有检索到本地证据；联网搜索不可用，已使用模型通用能力回答'
-          : `没有检索到候选片段；${evidence.obsidianGate.reason}；联网搜索和模型回答均不可用，已进入安全降级`,
+          : `${noEvidenceReason}；联网搜索和模型回答均不可用，已进入安全降级`,
       obsidianPaths: evidence.obsidianHits.map((hit) => hit.path),
       obsidianHits: evidence.obsidianHits,
       retrievalDiagnostics: evidence.retrieval.diagnostics,
@@ -792,9 +810,14 @@ export class RagAnswerService {
       }
     }
 
+    const insufficientReason = distinctReasons(
+      evidence.retrievalGate.reason,
+      evidence.obsidianGate.reason,
+    );
+
     const webFallback = await this.fallbackService.answerWithWebFallback(
       context.query,
-      `${evidence.retrievalGate.reason}；${evidence.obsidianGate.reason}`,
+      insufficientReason,
       context.history,
       evidence.generationMemory,
       context.onToken,
@@ -809,8 +832,8 @@ export class RagAnswerService {
       references: webFallback?.references ?? [],
       retrievalSufficient: Boolean(webFallback),
       retrievalReason: webFallback
-        ? `${evidence.retrievalGate.reason}；${evidence.obsidianGate.reason}；已通过 Bocha 联网搜索补充 ${webFallback.references.length} 条来源`
-        : `${evidence.retrievalGate.reason}；${evidence.obsidianGate.reason}；联网搜索不可用，已进入安全降级`,
+        ? `${insufficientReason}；已通过 Bocha 联网搜索补充 ${webFallback.references.length} 条来源`
+        : `${insufficientReason}；联网搜索不可用，已进入安全降级`,
       obsidianPaths: evidence.obsidianHits.map((hit) => hit.path),
       obsidianHits: evidence.obsidianHits,
       retrievalDiagnostics: evidence.retrieval.diagnostics,

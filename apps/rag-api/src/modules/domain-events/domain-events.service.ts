@@ -19,6 +19,7 @@ const CONVERSATION_CACHE_INVALIDATE_EVENT = 'conversation.cache_invalidate';
 const CONVERSATION_TURN_COMPLETED_EVENT = 'conversation.turn.completed';
 const CONVERSATION_MEMORY_PERSIST_EVENT = 'conversation.memory.persist';
 const CONVERSATION_DELETED_EVENT = 'conversation.deleted';
+export const GROUP_AGENT_EVENT = 'collaboration.agent.dispatch';
 export const OPERATIONS_INCIDENT_INVESTIGATION_EVENT =
   'operations.incident.investigation_requested';
 
@@ -431,6 +432,7 @@ export class DomainEventsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (
+      row.eventType === GROUP_AGENT_EVENT ||
       row.eventType === OPERATIONS_INCIDENT_INVESTIGATION_EVENT ||
       this.internalHandlers.has(row.eventType)
     ) {

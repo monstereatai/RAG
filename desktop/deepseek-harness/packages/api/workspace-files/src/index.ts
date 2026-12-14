@@ -37,6 +37,7 @@ import type {
   WorkspaceDirectoryListing,
   WorkspaceFileBytes,
   WorkspaceFileRange,
+  WorkspaceFileSearchResult,
   WorkspaceFileStat,
   WorkspaceFileText,
   WorkspaceFileWatchFrame,
@@ -94,6 +95,8 @@ interface Page {
 
 /** The byte text never carries: its presence marks a page as binary. */
 const NUL = String.fromCharCode(0)
+const MAX_SEARCH_ENTRIES = 10_000
+const MAX_SEARCH_RESULTS = 200
 
 /** Refuse anything the wire schema admits as a number but a window cannot use: only safe integers index a file. */
 function integerAtLeast(value: number, min: number, name: string): number {
@@ -326,6 +329,71 @@ export class WorkspaceFiles extends TypertRemoteService {
       entries: children.slice(0, this.config.maxEntries).map(directoryEntry),
       truncated: children.length > this.config.maxEntries,
     }
+  }
+
+  /**
+   * Search regular-file names recursively inside the Session workspace.
+   * Symlinks are omitted so a search cannot escape the authorized root or loop
+   * through linked directories. The scan and result caps bound large trees.
+   * @param workspaceFileScope - header-derived workspace root for the Session identity on the wire.
+   * @param query - literal, case-insensitive basename substring.
+   * @param signal - caller cancellation.
+   * @returns workspace-relative paths and whether the bounded scan was cut short.
+   */
+  @Remote
+  async search(
+    workspaceFileScope: WorkspaceFileScope,
+    query: string,
+    signal: AbortSignal,
+  ): Promise<WorkspaceFileSearchResult> {
+    const needle = typeof query === 'string' ? query.trim() : ''
+    if (needle.length === 0 || Buffer.byteLength(needle, 'utf8') > 256) {
+      throw new RemoteError('gateway/bad-request', 'query must contain 1 to 256 UTF-8 bytes', {})
+    }
+    const { workspaceRoot } = workspaceFileScope
+    const root = await this.ctx.fs.resolve(workspaceRoot, { signal })
+    const pending: Array<{ readonly target: FsTarget; readonly path: string }> = [{ target: root, path: '' }]
+    const visited = new Set([root.targetKey])
+    const items: WorkspaceFileSearchResult['items'][number][] = []
+    const lowerNeedle = needle.toLowerCase()
+    let scanned = 0
+    let truncated = false
+    let cursor = 0
+    while (cursor < pending.length) {
+      signal.throwIfAborted()
+      if (scanned >= MAX_SEARCH_ENTRIES || items.length >= MAX_SEARCH_RESULTS) {
+        truncated = true
+        break
+      }
+      const directory = pending[cursor]
+      if (directory === undefined) break
+      cursor++
+      const children = await this.ctx.fs.listDir(directory.target, signal)
+      for (const child of children) {
+        signal.throwIfAborted()
+        if (scanned >= MAX_SEARCH_ENTRIES || items.length >= MAX_SEARCH_RESULTS) {
+          truncated = true
+          break
+        }
+        scanned++
+        const path = directory.path === '' ? child.name : `${directory.path}/${child.name}`
+        const entry = await this.ctx.fs.lstat(path, { cwd: workspaceRoot }, signal)
+        if (entry === undefined || entry.type === 'symlink' || entry.type === 'other') continue
+        if (!this.ctx.fs.contains(root, child.target)) continue
+        if (entry.type === 'directory' && child.type === 'directory') {
+          if (!visited.has(child.target.targetKey)) {
+            visited.add(child.target.targetKey)
+            pending.push({ target: child.target, path })
+          }
+          continue
+        }
+        if (entry.type === 'file' && child.type === 'file' && child.name.toLowerCase().includes(lowerNeedle)) {
+          items.push({ path, name: child.name, ...child.size === undefined ? {} : { size: child.size } })
+        }
+      }
+      if (truncated) break
+    }
+    return { items, truncated }
   }
 
   /**

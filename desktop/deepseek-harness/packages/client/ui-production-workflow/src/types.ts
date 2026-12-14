@@ -6,6 +6,22 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue }
 
+/** Client-safe frames emitted by the Host while following group messages. */
+export type CollaborationMessageStreamFrame =
+  | { type: 'open' }
+  | { type: 'messages'; page: JsonValue }
+  | { type: 'closed' }
+
+/** A human mention keeps the existing envelope; Agent mentions use a typed target and visible label. */
+export type CollaborationMessageMention =
+  | { userId: string; start: number; end: number; kind?: 'human' }
+  | { kind: 'agent'; agentId: string; agentVersion?: number; label: string; start: number; end: number }
+
+/** Mentions submitted by Desktop; the server alone assigns the immutable version snapshot. */
+export type CollaborationMessageMentionInput =
+  | { userId: string; start: number; end: number; kind?: 'human' }
+  | { kind: 'agent'; agentId: string; label: string; start: number; end: number }
+
 /** A role supported by a production workflow. */
 export type ProductionRole = 'product' | 'design' | 'frontend' | 'backend' | 'qa' | 'operations'
 

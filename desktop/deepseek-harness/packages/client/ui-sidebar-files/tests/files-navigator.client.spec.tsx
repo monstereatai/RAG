@@ -88,6 +88,73 @@ describe('FileNavigator beside a preview', () => {
     expect(scrolled).toHaveBeenCalledTimes(1)
   })
 
+  it('searches across the workspace, filters file types, and opens the selected result', async () => {
+    const h = mountNavigator(A)
+    await revealSrc(h)
+    h.script.search.mockResolvedValueOnce({ ok: true, value: { items: [
+      { path: 'src/Report.ts', name: 'Report.ts', size: 12 },
+      { path: 'docs/report.pdf', name: 'report.pdf', size: 24 },
+      { path: 'assets/report.png', name: 'report.png', size: 36 },
+    ], truncated: true } })
+
+    fireEvent.change(h.view.getByRole('searchbox', { name: zh['search.label'] }), { target: { value: ' report ' } })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+    expect(h.script.search).toHaveBeenLastCalledWith(SESSION, 'report', expect.any(AbortSignal))
+    expect(h.view.getByRole('button', { name: 'Report.ts' })).toBeTruthy()
+    expect(h.view.getByRole('button', { name: 'report.pdf' })).toBeTruthy()
+    expect(h.view.getByRole('button', { name: 'report.png' })).toBeTruthy()
+    expect(h.view.getByText(zh['search.truncated'])).toBeTruthy()
+
+    fireEvent.change(h.view.getByRole('combobox', { name: zh['search.filter'] }), { target: { value: 'pdf' } })
+    expect(h.view.getByRole('button', { name: 'report.pdf' })).toBeTruthy()
+    expect(h.view.queryByRole('button', { name: 'Report.ts' })).toBeNull()
+    expect(h.view.queryByRole('button', { name: 'report.png' })).toBeNull()
+    fireEvent.click(h.view.getByRole('button', { name: 'report.pdf' }))
+    expect(h.onOpen).toHaveBeenCalledExactlyOnceWith(sessionFileAddress(SESSION, 'docs/report.pdf'))
+  })
+
+  it('aborts superseded workspace searches and presents request failures', async () => {
+    const h = mountNavigator(A)
+    await revealSrc(h)
+    const first = Promise.withResolvers<Awaited<ReturnType<typeof h.script.search>>>()
+    let firstSignal: AbortSignal | undefined
+    h.script.search.mockImplementationOnce((_session, _query, signal) => {
+      firstSignal = signal
+      return first.promise
+    })
+    h.script.search.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/bad-request', 'invalid query', {}) })
+    const input = h.view.getByRole('searchbox', { name: zh['search.label'] })
+
+    fireEvent.change(input, { target: { value: 'first' } })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+    fireEvent.change(input, { target: { value: 'second' } })
+    expect(firstSignal?.aborted).toBe(true)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+    expect(h.view.getByRole('alert').textContent).toContain('invalid query')
+
+    await act(async () => { first.resolve({ ok: true, value: { items: [{ path: 'stale.ts', name: 'stale.ts' }], truncated: false } }) })
+    expect(h.view.queryByRole('button', { name: 'stale.ts' })).toBeNull()
+  })
+
+  it('aborts an in-flight search when the navigator unmounts', async () => {
+    const h = mountNavigator(A)
+    await revealSrc(h)
+    let requestSignal: AbortSignal | undefined
+    const pending = Promise.withResolvers<Awaited<ReturnType<typeof h.script.search>>>()
+    h.script.search.mockImplementationOnce((_session, _query, signal) => {
+      requestSignal = signal
+      return pending.promise
+    })
+    fireEvent.change(h.view.getByRole('searchbox', { name: zh['search.label'] }), { target: { value: 'report' } })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+    expect(requestSignal?.aborted).toBe(false)
+
+    h.view.unmount()
+    expect(requestSignal?.aborted).toBe(true)
+    pending.resolve({ ok: true, value: { items: [{ path: 'stale.ts', name: 'stale.ts' }], truncated: false } })
+    await act(async () => { await Promise.resolve() })
+  })
+
   it('keeps the tree, its width and its scroll when another file\'s tab of the pane remounts it', async () => {
     const h = mountNavigator(A)
     await revealSrc(h)

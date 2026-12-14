@@ -42,15 +42,11 @@ function createCoordinator(options?: { redisEnabled?: boolean }) {
 }
 
 describe('DocumentIndexCoordinator', () => {
-  it('waits for all primary index groups after a synchronous Milvus failure', async () => {
-    const {
-      coordinator,
-      vectorStoreProvider,
-      ragService,
-      elasticsearchProvider,
-    } = createCoordinator();
-    vectorStoreProvider.insert.mockImplementation(() => {
-      throw new Error('milvus unavailable');
+  it('waits for Elasticsearch writes after a synchronous BM25 failure', async () => {
+    const { coordinator, ragService, elasticsearchProvider } =
+      createCoordinator();
+    ragService.indexChunks.mockImplementation(() => {
+      throw new Error('BM25 unavailable');
     });
     let resolveDocumentIndex!: () => void;
     elasticsearchProvider.indexDocument.mockImplementation(
@@ -85,13 +81,13 @@ describe('DocumentIndexCoordinator', () => {
       });
 
     expect(ragService.indexChunks).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
     expect(elasticsearchProvider.indexChunks).toHaveBeenCalledTimes(1);
     expect(elasticsearchProvider.indexDocument).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
     expect(settled).toBe(false);
 
     resolveDocumentIndex();
-    await expect(writePromise).rejects.toThrow('milvus unavailable');
+    await expect(writePromise).rejects.toThrow('BM25 unavailable');
     expect(settled).toBe(true);
   });
 

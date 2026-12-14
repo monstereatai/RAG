@@ -2,6 +2,8 @@ import { DocumentChunkEntity } from '../../providers/db/entities/document-chunk.
 import { DocumentMetaEntity } from '../../providers/db/entities/document-meta.entity';
 import { DocumentTaskService } from './document-task.service';
 import { DocumentService } from './document.service';
+import { IsNull } from 'typeorm';
+import type { GameDocumentMetadata } from './document-profile.util';
 
 function createService() {
   const metaUpdate = jest.fn().mockResolvedValue({ affected: 1 });
@@ -33,6 +35,7 @@ function createService() {
         ),
       },
     },
+    knowledgeBaseProfileRepo: { findOne: jest.fn() },
     docChunkRepo: { delete: jest.fn().mockResolvedValue(undefined) },
     factConflictRepo: { delete: jest.fn().mockResolvedValue(undefined) },
     resourceRepo: { update: jest.fn().mockResolvedValue(undefined) },
@@ -298,5 +301,110 @@ describe('DocumentService retrieval descriptions', () => {
       reason: 'Redis/BullMQ 不可用，无法取消排队任务。',
     });
     expect(mocks.taskRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('prefers the uploading tenant profile for chunk strategy', async () => {
+    const { service, mocks } = createService();
+    mocks.knowledgeBaseProfileRepo.findOne.mockResolvedValue({
+      chunkSize: 900,
+      chunkOverlap: 100,
+    });
+    const resolve = (
+      service as unknown as {
+        resolveChunkStrategy: (
+          business: GameDocumentMetadata,
+          tenantId?: string,
+        ) => Promise<{ chunkSize: number; chunkOverlap: number }>;
+      }
+    ).resolveChunkStrategy.bind(service);
+
+    await expect(
+      resolve(
+        {
+          projectId: 'project-a',
+          documentType: 'general',
+        } as GameDocumentMetadata,
+        ' tenant-a ',
+      ),
+    ).resolves.toEqual({ chunkSize: 900, chunkOverlap: 100 });
+    expect(mocks.knowledgeBaseProfileRepo.findOne.mock.calls).toHaveLength(1);
+    expect(mocks.knowledgeBaseProfileRepo.findOne).toHaveBeenCalledWith({
+      where: {
+        key: 'project-a',
+        status: 'enabled',
+        workspaceId: 'default',
+        tenantId: 'tenant-a',
+      },
+    });
+  });
+
+  it('falls back only to an explicitly global profile when no tenant override exists', async () => {
+    const { service, mocks } = createService();
+    mocks.knowledgeBaseProfileRepo.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ chunkSize: 700, chunkOverlap: 80 });
+    const resolve = (
+      service as unknown as {
+        resolveChunkStrategy: (
+          business: GameDocumentMetadata,
+          tenantId?: string,
+        ) => Promise<{ chunkSize: number; chunkOverlap: number }>;
+      }
+    ).resolveChunkStrategy.bind(service);
+
+    await expect(
+      resolve(
+        {
+          projectId: 'project-a',
+          documentType: 'general',
+        } as GameDocumentMetadata,
+        'tenant-a',
+      ),
+    ).resolves.toEqual({ chunkSize: 700, chunkOverlap: 80 });
+    expect(mocks.knowledgeBaseProfileRepo.findOne).toHaveBeenNthCalledWith(1, {
+      where: {
+        key: 'project-a',
+        status: 'enabled',
+        workspaceId: 'default',
+        tenantId: 'tenant-a',
+      },
+    });
+    expect(mocks.knowledgeBaseProfileRepo.findOne).toHaveBeenNthCalledWith(2, {
+      where: {
+        key: 'project-a',
+        status: 'enabled',
+        workspaceId: 'default',
+        tenantId: IsNull(),
+      },
+    });
+  });
+
+  it('does not use tenant-owned chunk profiles for an upload without tenant context', async () => {
+    const { service, mocks } = createService();
+    mocks.knowledgeBaseProfileRepo.findOne.mockResolvedValue(null);
+    const resolve = (
+      service as unknown as {
+        resolveChunkStrategy: (
+          business: GameDocumentMetadata,
+          tenantId?: string,
+        ) => Promise<{ chunkSize: number; chunkOverlap: number }>;
+      }
+    ).resolveChunkStrategy.bind(service);
+
+    await expect(
+      resolve({
+        projectId: 'project-a',
+        documentType: 'general',
+      } as GameDocumentMetadata),
+    ).resolves.toMatchObject({ chunkSize: 500, chunkOverlap: 75 });
+    expect(mocks.knowledgeBaseProfileRepo.findOne).toHaveBeenCalledWith({
+      where: {
+        key: 'project-a',
+        status: 'enabled',
+        workspaceId: 'default',
+        tenantId: IsNull(),
+      },
+    });
+    expect(mocks.knowledgeBaseProfileRepo.findOne).toHaveBeenCalledTimes(2);
   });
 });

@@ -506,6 +506,17 @@
   gap: 12px;
 }
 
+.modelTestRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modelTestSelect {
+  min-width: 0;
+  flex: 1;
+}
+
 .modelEntry {
   container: model-row / inline-size;
   position: relative;
@@ -855,6 +866,13 @@ select.input {
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-state-error-primary);
+}
+
+.success {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-success-primary);
 }
 
 .deleteDialog {

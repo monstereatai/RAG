@@ -322,6 +322,8 @@ export interface PerformanceUsageInjected {
 
 /** Business callbacks injected into the Chat view. */
 export interface ChatViewInjected {
+  /** One-shot message location supplied by Workspace search navigation. */
+  readonly searchTarget?: { readonly seq: SessionSeq; readonly requestId: number }
   /** File preparation and failure callbacks owned by the file-drag plugin. */
   readonly fileDrag: FileDragActions
   /** Resolve the reference against this Session and its current path base when the gesture begins. */

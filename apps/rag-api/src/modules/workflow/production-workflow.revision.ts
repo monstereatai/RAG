@@ -163,6 +163,7 @@ export class ProductionWorkflowRevision {
     current: ProductionWorkflowStateType,
     dto: ResumeProductionWorkflowDto,
     userId: string,
+    approvalActorUserId = userId,
   ) {
     const lockKey = `production:workflow:rejection:${threadId}`;
     const lockToken = randomUUID();
@@ -205,6 +206,7 @@ export class ProductionWorkflowRevision {
         current,
         dto,
         userId,
+        approvalActorUserId,
       );
     } finally {
       this.context.rejectionOperations.delete(threadId);
@@ -258,11 +260,17 @@ export class ProductionWorkflowRevision {
     current: ProductionWorkflowStateType,
     dto: ResumeProductionWorkflowDto,
     userId: string,
+    approvalActorUserId = userId,
   ) {
     const feedback = dto.feedback?.trim() ?? '';
     if (!feedback)
       throw new BadRequestException('rejection feedback is required');
     const continuingRejection = current.approval === 'rejected';
+    const decisionActorUserId = continuingRejection
+      ? (current.approvalActorUserId ?? approvalActorUserId)
+      : approvalActorUserId;
+    const decisionAt =
+      current.approvalDecidedAt ?? new Date().toISOString();
     if (continuingRejection && feedback !== current.feedback) {
       throw new Error('rejection feedback must match the pending decision');
     }
@@ -325,6 +333,8 @@ export class ProductionWorkflowRevision {
       await this.context.app.updateState(this.context.events.config(threadId), {
         status: 'pending_approval',
         approval: 'rejected',
+        approvalActorUserId: decisionActorUserId,
+        approvalDecidedAt: decisionAt,
         feedback,
         rerunRoles: rejectedRoles,
         staleRoles,
@@ -373,6 +383,8 @@ export class ProductionWorkflowRevision {
     await this.context.app.updateState(this.context.events.config(threadId), {
       status: 'revision_required',
       approval: null,
+      approvalActorUserId: decisionActorUserId,
+      approvalDecidedAt: decisionAt,
       feedback,
       pendingApprovalRoles: [],
       rerunRoles: rejectedRoles,
@@ -420,6 +432,8 @@ export class ProductionWorkflowRevision {
         revision: revision.revision,
         nextRevision,
         feedback: revision.feedback,
+        approvalActorUserId: state.approvalActorUserId ?? userId,
+        approvalDecidedAt: state.approvalDecidedAt,
         rejectedRoles: revision.rejectedRoles,
         staleRoles: revision.staleRoles,
       },

@@ -137,6 +137,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'workspaceFiles/list': 'owner-only', // owner Workspace file access
   'workspaceFiles/read': 'owner-only', // owner Workspace file access
   'workspaceFiles/readBytes': 'owner-only', // owner Workspace file access
+  'workspaceFiles/search': 'owner-only', // owner Workspace file search
   'workspaceFiles/stat': 'owner-only', // owner Workspace file access
   'pluginManager/cancelInstall': 'owner-only', // owner plugin management
   'pluginManager/inspect': 'owner-only', // owner plugin management
@@ -213,6 +214,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'userQuestions/answer': 'owner-only', // owner answers a pending question
   'userQuestions/attachWait': 'owner-only', // owner answers a pending question
   'llm/discoverModels': 'owner-only', // owner discovers models
+  'llm/testConnection': 'owner-only', // owner spends provider quota with a fixed model request
   'agentPresets/list': 'owner-only', // owner agent presets
   'agentPresets/read': 'owner-only', // owner agent presets
   'agentPresets/select': 'owner-only', // owner agent presets

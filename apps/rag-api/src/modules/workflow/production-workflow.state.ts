@@ -272,6 +272,15 @@ export const ProductionWorkflowState = Annotation.Root({
     reducer: (_previous, next) => next,
     default: () => null,
   }),
+  /** Tenant project editor who made the latest human approval decision. */
+  approvalActorUserId: Annotation<string | null>({
+    reducer: (_previous, next) => next,
+    default: () => null,
+  }),
+  approvalDecidedAt: Annotation<string | null>({
+    reducer: (_previous, next) => next,
+    default: () => null,
+  }),
   feedback: Annotation<string>({
     reducer: (_previous, next) => next,
     default: () => '',

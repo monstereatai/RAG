@@ -2,7 +2,11 @@
  * E14.01 — pin / mute / unread cursor via Redis (no schema migration).
  */
 
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { RedisProvider } from '../../providers/redis/redis.provider';
 
 export interface GroupMessagePrefs {
@@ -10,10 +14,31 @@ export interface GroupMessagePrefs {
   muted: boolean;
   unreadCursor?: string;
   updatedAt: string;
+  available: boolean;
 }
 
 const PREFS_TTL_SECONDS = 365 * 24 * 60 * 60;
 const MAX_PINNED = 50;
+const MAX_MESSAGE_SEQUENCE = 9_223_372_036_854_775_807n;
+
+function validMessageSequence(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^(0|[1-9][0-9]{0,18})$/.test(value) &&
+    BigInt(value) <= MAX_MESSAGE_SEQUENCE
+  );
+}
+
+function maxMessageSequence(
+  current: string | undefined,
+  requested: string | undefined,
+): string | undefined {
+  if (!validMessageSequence(current)) {
+    return validMessageSequence(requested) ? requested : undefined;
+  }
+  if (!validMessageSequence(requested)) return current;
+  return BigInt(requested) > BigInt(current) ? requested : current;
+}
 
 @Injectable()
 export class GroupMessagePrefsService {
@@ -28,14 +53,26 @@ export class GroupMessagePrefsService {
     userId: string,
     groupId: string,
   ): Promise<GroupMessagePrefs> {
-    const raw = await this.redis.get(this.key(tenantId, userId, groupId));
-    if (!raw) {
-      return {
-        pinnedMessageIds: [],
-        muted: false,
-        updatedAt: new Date(0).toISOString(),
-      };
+    let raw: string | null;
+    try {
+      raw = await this.redis.getRequired(this.key(tenantId, userId, groupId));
+    } catch {
+      return this.empty(false);
     }
+    return this.decode(raw);
+  }
+
+  private empty(available: boolean): GroupMessagePrefs {
+    return {
+      pinnedMessageIds: [],
+      muted: false,
+      updatedAt: new Date(0).toISOString(),
+      available,
+    };
+  }
+
+  private decode(raw: string | null): GroupMessagePrefs {
+    if (!raw) return this.empty(true);
     try {
       const parsed = JSON.parse(raw) as GroupMessagePrefs;
       return {
@@ -43,18 +80,14 @@ export class GroupMessagePrefsService {
           ? parsed.pinnedMessageIds.slice(0, MAX_PINNED)
           : [],
         muted: !!parsed.muted,
-        unreadCursor:
-          typeof parsed.unreadCursor === 'string'
-            ? parsed.unreadCursor
-            : undefined,
+        unreadCursor: validMessageSequence(parsed.unreadCursor)
+          ? parsed.unreadCursor
+          : undefined,
         updatedAt: parsed.updatedAt || new Date(0).toISOString(),
+        available: true,
       };
     } catch {
-      return {
-        pinnedMessageIds: [],
-        muted: false,
-        updatedAt: new Date(0).toISOString(),
-      };
+      return this.empty(true);
     }
   }
 
@@ -69,29 +102,48 @@ export class GroupMessagePrefsService {
       unreadCursor?: string | null;
     },
   ): Promise<GroupMessagePrefs> {
-    const current = await this.get(tenantId, userId, groupId);
-    let pinned = [...current.pinnedMessageIds];
-    if (patch.pinMessageId && !pinned.includes(patch.pinMessageId)) {
-      pinned = [...pinned, patch.pinMessageId].slice(-MAX_PINNED);
+    const key = this.key(tenantId, userId, groupId);
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      let raw: string | null;
+      try {
+        raw = await this.redis.getRequired(key);
+      } catch {
+        throw new ServiceUnavailableException('群消息偏好暂不可用，请稍后重试');
+      }
+      const current = this.decode(raw);
+      let pinned = [...current.pinnedMessageIds];
+      if (patch.pinMessageId && !pinned.includes(patch.pinMessageId)) {
+        pinned = [...pinned, patch.pinMessageId].slice(-MAX_PINNED);
+      }
+      if (patch.unpinMessageId) {
+        pinned = pinned.filter((id) => id !== patch.unpinMessageId);
+      }
+      const next: GroupMessagePrefs = {
+        pinnedMessageIds: pinned,
+        muted: patch.muted ?? current.muted,
+        unreadCursor: maxMessageSequence(
+          current.unreadCursor,
+          patch.unreadCursor === null
+            ? undefined
+            : (patch.unreadCursor ?? current.unreadCursor),
+        ),
+        updatedAt: new Date().toISOString(),
+        available: true,
+      };
+      let saved: boolean;
+      try {
+        saved = await this.redis.compareAndSetRequired(
+          key,
+          raw,
+          JSON.stringify(next),
+          PREFS_TTL_SECONDS,
+        );
+      } catch {
+        throw new ServiceUnavailableException('群消息偏好暂不可用，请稍后重试');
+      }
+      if (saved) return next;
     }
-    if (patch.unpinMessageId) {
-      pinned = pinned.filter((id) => id !== patch.unpinMessageId);
-    }
-    const next: GroupMessagePrefs = {
-      pinnedMessageIds: pinned,
-      muted: patch.muted ?? current.muted,
-      unreadCursor:
-        patch.unreadCursor === null
-          ? undefined
-          : (patch.unreadCursor ?? current.unreadCursor),
-      updatedAt: new Date().toISOString(),
-    };
-    await this.redis.set(
-      this.key(tenantId, userId, groupId),
-      JSON.stringify(next),
-      PREFS_TTL_SECONDS,
-    );
-    return next;
+    throw new ConflictException('群消息偏好已被其他设备更新，请重试');
   }
 }
 

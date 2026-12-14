@@ -10,6 +10,7 @@ export type McpConnectorsLocaleKey =
   | 'credentialSet' | 'credentialUnset' | 'tokenSaved' | 'tokenSaveFailed'
   | 'clearToken' | 'tokenHint' | 'endpointHint' | 'empty'
   | 'httpOnlyLoopback' | 'bearerRequired' | 'readOnlyCredential'
+  | 'useRagTemplate' | 'ragTemplateHint' | 'ragTemplateExists'
 
 /** English dictionary. */
 export const en: Record<McpConnectorsLocaleKey, string> = {
@@ -55,6 +56,9 @@ export const en: Record<McpConnectorsLocaleKey, string> = {
   httpOnlyLoopback: 'Remote MCP servers must use HTTPS.',
   bearerRequired: 'This connector needs a token before it can connect.',
   readOnlyCredential: 'The credential source does not accept edits.',
+  useRagTemplate: 'Use RAG MCP template',
+  ragTemplateHint: 'Local default: http://127.0.0.1:3104/mcp. For a remote service, replace it with the HTTPS URL supplied by your administrator. Add the connector first, then store your own RAG token in Host credentials.',
+  ragTemplateExists: 'A RAG MCP connector with this ID already exists.',
 }
 
 /** Simplified Chinese dictionary. */
@@ -101,6 +105,9 @@ export const zh: Record<McpConnectorsLocaleKey, string> = {
   httpOnlyLoopback: '远程 MCP 服务必须使用 HTTPS。',
   bearerRequired: '此连接器需要先配置令牌。',
   readOnlyCredential: '当前凭据来源不接受修改。',
+  useRagTemplate: '使用 RAG MCP 模板',
+  ragTemplateHint: '本地默认地址为 http://127.0.0.1:3104/mcp。远程服务请替换为管理员提供的 HTTPS 地址。先添加连接器，再把个人 RAG 令牌保存到 Host 凭据库。',
+  ragTemplateExists: '已存在同 ID 的 RAG MCP 连接器。',
 }
 
 /** Japanese dictionary. */
@@ -147,6 +154,9 @@ export const ja = {
   httpOnlyLoopback: 'リモート MCP サーバーには HTTPS が必要です。',
   bearerRequired: '接続にはトークンが必要です。',
   readOnlyCredential: 'この資格情報ソースは編集できません。',
+  useRagTemplate: 'RAG MCP テンプレートを使う',
+  ragTemplateHint: 'ローカルの既定値は http://127.0.0.1:3104/mcp です。リモートでは管理者から提供された HTTPS URL に置き換えてください。接続器を追加してから、個人の RAG トークンを Host に保存します。',
+  ragTemplateExists: '同じ ID の RAG MCP 接続器が既にあります。',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary. */
@@ -166,6 +176,9 @@ export const es = {
   endpointHint: 'Usa HTTPS para servidores remotos. HTTP solo se permite en este equipo.',
   empty: 'Aún no hay conectores.', httpOnlyLoopback: 'Los servidores MCP remotos deben usar HTTPS.',
   bearerRequired: 'Este conector necesita un token.', readOnlyCredential: 'El origen de credenciales no permite cambios.',
+  useRagTemplate: 'Usar plantilla RAG MCP',
+  ragTemplateHint: 'Dirección local predeterminada: http://127.0.0.1:3104/mcp. Para un servicio remoto, usa la URL HTTPS del administrador. Añade el conector y guarda tu propio token RAG en Host.',
+  ragTemplateExists: 'Ya existe un conector RAG MCP con este ID.',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary. */
@@ -185,6 +198,9 @@ export const fr = {
   endpointHint: 'Utilisez HTTPS à distance. HTTP est autorisé uniquement sur cet ordinateur.',
   empty: 'Aucun connecteur.', httpOnlyLoopback: 'Les serveurs MCP distants doivent utiliser HTTPS.',
   bearerRequired: 'Ce connecteur nécessite un jeton.', readOnlyCredential: 'La source des identifiants est en lecture seule.',
+  useRagTemplate: 'Utiliser le modèle RAG MCP',
+  ragTemplateHint: 'Adresse locale par défaut : http://127.0.0.1:3104/mcp. Pour un service distant, utilisez l’URL HTTPS fournie par votre administrateur. Ajoutez le connecteur, puis stockez votre jeton RAG personnel dans Host.',
+  ragTemplateExists: 'Un connecteur RAG MCP avec cet ID existe déjà.',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary. */
@@ -204,6 +220,9 @@ export const de = {
   endpointHint: 'Für entfernte Server HTTPS verwenden. HTTP ist nur auf diesem Computer erlaubt.',
   empty: 'Noch keine Connectoren.', httpOnlyLoopback: 'Entfernte MCP-Server müssen HTTPS verwenden.',
   bearerRequired: 'Dieser Connector benötigt ein Token.', readOnlyCredential: 'Diese Zugangsdatenquelle akzeptiert keine Änderungen.',
+  useRagTemplate: 'RAG-MCP-Vorlage verwenden',
+  ragTemplateHint: 'Lokaler Standard: http://127.0.0.1:3104/mcp. Für einen entfernten Dienst die HTTPS-URL des Administrators verwenden. Connector hinzufügen und danach das persönliche RAG-Token in Host speichern.',
+  ragTemplateExists: 'Ein RAG-MCP-Connector mit dieser ID ist bereits vorhanden.',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary. */
@@ -223,6 +242,9 @@ export const ru = {
   endpointHint: 'Для удалённых серверов используйте HTTPS. HTTP разрешён только на этом компьютере.',
   empty: 'Коннекторов пока нет.', httpOnlyLoopback: 'Удалённые MCP-серверы должны использовать HTTPS.',
   bearerRequired: 'Этому коннектору нужен токен.', readOnlyCredential: 'Источник учётных данных не принимает изменения.',
+  useRagTemplate: 'Использовать шаблон RAG MCP',
+  ragTemplateHint: 'Локальный адрес по умолчанию: http://127.0.0.1:3104/mcp. Для удалённого сервиса замените его на HTTPS-адрес администратора. Добавьте коннектор, затем сохраните личный токен RAG в Host.',
+  ragTemplateExists: 'Коннектор RAG MCP с таким ID уже существует.',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary. */
@@ -242,4 +264,7 @@ export const pt = {
   endpointHint: 'Use HTTPS para servidores remotos. HTTP só é permitido neste computador.',
   empty: 'Ainda não há conectores.', httpOnlyLoopback: 'Servidores MCP remotos precisam usar HTTPS.',
   bearerRequired: 'Este conector precisa de um token.', readOnlyCredential: 'A origem da credencial não aceita alterações.',
+  useRagTemplate: 'Usar modelo RAG MCP',
+  ragTemplateHint: 'Endereço local padrão: http://127.0.0.1:3104/mcp. Para um serviço remoto, use a URL HTTPS fornecida pelo administrador. Adicione o conector e salve seu token RAG pessoal no Host.',
+  ragTemplateExists: 'Já existe um conector RAG MCP com este ID.',
 } satisfies Record<keyof typeof en, string>

@@ -250,8 +250,10 @@ export function apply(ctx: Context): void {
         if (binding === undefined) throw new Error(`ui-chat: unknown session "${sessionId}"`)
         const session = binding.session
         const chat = chatSource(binding)
+        const searchTarget = ctx.uiWorkspace.takePendingSearchTarget(sessionId)
         return {
           ...nodeSources(binding),
+          ...(searchTarget === undefined ? {} : { searchTarget }),
           fileDrag: ctx.fileDrag.actions,
           hooks: { presentation, interactionIds: ctx.uiConversation.interactions },
           dispatchInteraction: gesture => ctx.uiConversation.interactions.dispatch(sessionId, gesture),

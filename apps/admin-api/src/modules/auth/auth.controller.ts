@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Query, UseGuards, Request, HttpCode, HttpStatus } from '@nestjs/common';
+import { Body, Controller, Post, Get, Query, UseGuards, Request, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { LocalAuthGuard } from './local-auth.guard';
@@ -31,12 +31,25 @@ export class AuthController {
   }
 
   @RequireLogin(false)
-  @Get('refresh')
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
   @AuditLog('auth', 'refresh')
-  @ApiOperation({ summary: '刷新 Token', description: '使用 refresh_token 获取新的 access_token' })
+  @ApiOperation({ summary: '刷新 Token', description: '通过请求体中的 refresh_token 获取新的 access_token' })
+  @ApiBody({ type: RefreshTokenDto })
   @ApiResponse({ status: 200, description: '刷新成功', type: LoginVo })
   @ApiResponse({ status: 401, description: 'refresh_token 失效' })
-  async refresh(@Query() refreshTokenDto: RefreshTokenDto) {
+  async refreshPost(@Body() refreshTokenDto: RefreshTokenDto) {
+    return this.authService.refreshToken(refreshTokenDto.refresh_token);
+  }
+
+  /** Compatibility route for existing Admin web clients; new clients must use POST body. */
+  @RequireLogin(false)
+  @Get('refresh')
+  @AuditLog('auth', 'refresh')
+  @ApiOperation({ summary: '兼容刷新 Token', description: '兼容旧客户端通过查询参数刷新 Token；新客户端请使用 POST' })
+  @ApiResponse({ status: 200, description: '刷新成功', type: LoginVo })
+  @ApiResponse({ status: 401, description: 'refresh_token 失效' })
+  async refreshLegacy(@Query() refreshTokenDto: RefreshTokenDto) {
     return this.authService.refreshToken(refreshTokenDto.refresh_token);
   }
 }

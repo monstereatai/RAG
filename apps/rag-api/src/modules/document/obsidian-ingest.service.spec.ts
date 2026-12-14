@@ -105,6 +105,7 @@ describe('ObsidianIngestService', () => {
     documentChunkRepo.find.mockResolvedValue([
       {
         content: safeContent,
+        chunkType: 'leaf',
         chunkIndex: 0,
         sectionId: null,
         sourceStart: null,
@@ -212,7 +213,7 @@ describe('ObsidianIngestService', () => {
     });
 
     expect(documentChunkRepo.find).toHaveBeenCalledWith({
-      where: { docId: 'doc-1', userId: 'user-1' },
+      where: { docId: 'doc-1', userId: 'user-1', chunkType: 'leaf' },
       order: { chunkIndex: 'ASC' },
     });
     expect(obsidianKnowledge.writeSource).toHaveBeenCalledWith(

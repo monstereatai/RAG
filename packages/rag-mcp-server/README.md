@@ -13,11 +13,11 @@
 
 HTTP transport 采用无会话模式，地址为 `POST/GET/DELETE /mcp`。每个请求都必须带当前调用者的 RAG JWT 或 API Token：服务先向 RAG 后端验证 `/auth/profile`，再将原 Bearer Token 逐请求透传；租户、IAM 与 API scope 仍由 RAG 后端校验。服务不使用本机 CLI token、环境中的静态 MCP token 或用户名密码作为远程调用身份。
 
-默认只监听 `127.0.0.1:3100`。团队网络使用时，将服务放在 TLS 反向代理之后，并显式设置监听地址：
+默认只监听 `127.0.0.1:3104`，避开 RAG API 常用的 `3100` 端口。原有部署可继续通过 `RAG_MCP_HTTP_PORT` 显式使用旧端口。团队网络使用时，将服务放在 TLS 反向代理之后，并显式设置监听地址：
 
 ```bash
 cd /Users/monster/Documents/GitHub/code/RAG/packages/rag-mcp-server
-RAG_MCP_HTTP_HOST=0.0.0.0 RAG_MCP_HTTP_PORT=3100 pnpm run start:http
+RAG_MCP_HTTP_HOST=0.0.0.0 RAG_MCP_HTTP_PORT=3104 pnpm run start:http
 ```
 
 客户端连接 `https://<your-domain>/mcp`，每次请求在 `Authorization` Header 中携带为该用户签发的最小权限 API Token。通过 Admin 中的 API Token 管理能力创建和撤销 Token；不要把 Token 放进 URL、日志、仓库或共享的 MCP 服务环境变量。
@@ -210,6 +210,12 @@ MCP 工具不会直接写入本机目录。目录写入由浏览器在用户明�
 后端会先路由到领域，再按领域执行 `researcher / analyst / writer / critic / editor` 的子集，并返回每个阶段的耗时和置信度。
 
 边界：MCP 不是替代 RAG 后端，也不是替代 Admin 后台。它只是 Agent 调用项目能力的协议入口。
+
+### 在项目内检索指定知识库
+
+调用 `rag_search` 时可同时传入 `projectId` 和 `knowledgeBaseId`。例如 `{"query":"发布流程","projectId":"project-a","knowledgeBaseId":"kb-a"}`。仅传知识库 ID 会被拒绝。项目搜索不会回退到无范围的调试接口。
+
+租户管理员须同时拥有项目成员资格。在 `/collaboration/projects/:projectId/knowledge-bases` 下通过 POST 创建知识库，通过 `PUT /:kb` 设置 `enabled`，通过 `PUT /:kb/documents/:docId` 提交当前 `indexGeneration`。文档重新索引后需关联新代次。检索结果仍受文档 ACL 限制。
 
 ### 页面答得出，但 `rag_search` 搜不到
 

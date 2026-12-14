@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { createService } from '../rag.service.test-utils';
 import type {
   RetrievalDiagnostics,
@@ -37,6 +37,228 @@ const plan = (
   profile: retrievalProfileForTaskType('lookup'),
   useGraph: false,
   reasonCode: 'internal_evidence_required',
+});
+
+const missingProjectContexts: Array<{
+  name: string;
+  tenantId?: string;
+  userId?: string;
+}> = [
+  { name: 'user', tenantId: 'tenant-1' },
+  { name: 'tenant', userId: 'user-1' },
+];
+
+describe('RagRetrievalService project scope authorization', () => {
+  it.each(missingProjectContexts)(
+    'rejects project retrieval with missing $name before recall',
+    async ({ tenantId, userId }) => {
+      const { retrievalService, indexService, documentPermissionService } =
+        createService();
+      const localSearch = jest.spyOn(indexService, 'searchLocalBm25');
+
+      await expect(
+        retrievalService.retrieveDetailed(
+          'project question',
+          {
+            ...(tenantId ? { tenantId } : {}),
+            scope: { projectId: 'project-1' },
+          },
+          userId,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(documentPermissionService.getAllowedDocIds).not.toHaveBeenCalled();
+      expect(localSearch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects an empty project id instead of widening the retrieval scope', async () => {
+    const { retrievalService, indexService } = createService();
+    const localSearch = jest.spyOn(indexService, 'searchLocalBm25');
+
+    await expect(
+      retrievalService.retrieveDetailed(
+        'project question',
+        { tenantId: 'tenant-1', scope: { projectId: '  ' } },
+        'user-1',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(localSearch).not.toHaveBeenCalled();
+  });
+
+  it('enforces project identity from an execution plan before planned queries start', async () => {
+    const { retrievalService } = createService();
+    const retrieve = jest.spyOn(retrievalService, 'retrieveDetailed');
+
+    await expect(
+      retrievalService.retrieveByPlan(
+        {
+          ...plan([{ text: 'question', kind: 'original', weight: 1 }]),
+          scope: { projectId: 'project-1' },
+        },
+        { tenantId: 'tenant-1' },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(retrieve).not.toHaveBeenCalled();
+  });
+
+  it('does not let an empty execution-plan scope erase the requested project', async () => {
+    const { retrievalService, indexService, documentPermissionService } =
+      createService();
+    const localSearch = jest.spyOn(indexService, 'searchLocalBm25');
+
+    await expect(
+      retrievalService.retrieveDetailed('project question', {
+        tenantId: 'tenant-1',
+        scope: { projectId: 'project-1' },
+        executionPlan: { ...plan([]), scope: {} },
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(documentPermissionService.getAllowedDocIds).not.toHaveBeenCalled();
+    expect(localSearch).not.toHaveBeenCalled();
+  });
+
+  it('intersects the KB with live ACLs before candidate ranking', async () => {
+    const { retrievalService, indexService, documentPermissionService } =
+      createService();
+    const search = jest.spyOn(indexService, 'searchLocalBm25');
+    const acl = new Set(['other', 'shared']);
+    documentPermissionService.getAllowedDocIds.mockResolvedValue(acl);
+    const options = {
+      tenantId: 'tenant-1',
+      scope: { projectId: 'project-1' },
+      knowledgeBaseDocIds: new Set(['forbidden', 'shared']),
+    };
+    await retrievalService.retrieveDetailed('query', options, 'user-1');
+    expect(search.mock.calls[0]?.[3]).toEqual(new Set(['shared']));
+    expect(acl.size).toBe(2);
+    documentPermissionService.getAllowedDocIds.mockResolvedValue(null);
+    await expect(
+      retrievalService.retrieveDetailed('query', options, 'user-1'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses RequestContext tenant identity for project ACL checks', async () => {
+    const { retrievalService, documentPermissionService } = createService();
+    const requestPlan = plan([]);
+    await retrievalService.retrieveDetailed(
+      'project question',
+      {
+        requestContext: {
+          requestId: 'request-1',
+          userId: 'user-1',
+          tenantId: 'tenant-1',
+          threadId: 'thread-1',
+          query: 'project question',
+          mode: 'simple',
+          queryPlan: {} as never,
+          executionPlan: { ...requestPlan, scope: { projectId: 'project-1' } },
+          sourcePolicy: 'local_only',
+          scope: { projectId: 'project-1' },
+          deadlineAt: Date.now() + 10_000,
+          budget: {
+            maxSteps: 1,
+            maxToolCalls: 1,
+            remainingSteps: 1,
+            remainingToolCalls: 1,
+          },
+        },
+      },
+      'user-1',
+    );
+
+    expect(documentPermissionService.getAllowedDocIds).toHaveBeenCalledWith(
+      'user-1',
+      [],
+      [],
+      'tenant-1',
+      undefined,
+      'project-1',
+    );
+  });
+
+  it('preserves the requested project when a planned retrieval starts', async () => {
+    const { retrievalService, documentPermissionService } = createService();
+    const retrieve = jest
+      .spyOn(retrievalService, 'retrieveDetailed')
+      .mockImplementation(() =>
+        Promise.resolve({
+          chunks: [chunk('project-result')],
+          diagnostics,
+          profile: retrievalProfileForTaskType('lookup'),
+          vectorSource: 'none',
+          rerankApplied: false,
+        }),
+      );
+
+    await retrievalService.retrieveByPlan(
+      {
+        ...plan([{ text: 'question', kind: 'original', weight: 1 }]),
+        scope: {},
+      },
+      {
+        tenantId: 'tenant-1',
+        scope: { projectId: 'project-1' },
+        rankingQuery: 'question',
+        skipRerank: true,
+      },
+      'user-1',
+    );
+
+    const plannedOptions = retrieve.mock.calls[0]?.[1];
+    expect(plannedOptions?.scope).toEqual({ projectId: 'project-1' });
+    expect(plannedOptions?.executionPlan?.scope).toEqual({
+      projectId: 'project-1',
+    });
+    expect(documentPermissionService.getAllowedDocIds).toHaveBeenCalledWith(
+      'user-1',
+      [],
+      [],
+      'tenant-1',
+      undefined,
+      'project-1',
+    );
+  });
+
+  it('rejects conflicting request and execution-plan project scopes', async () => {
+    const { retrievalService, indexService } = createService();
+    const localSearch = jest.spyOn(indexService, 'searchLocalBm25');
+
+    await expect(
+      retrievalService.retrieveDetailed(
+        'project question',
+        {
+          tenantId: 'tenant-1',
+          scope: { projectId: 'project-1' },
+          executionPlan: { ...plan([]), scope: { projectId: 'project-2' } },
+        },
+        'user-1',
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(localSearch).not.toHaveBeenCalled();
+  });
+
+  it('enforces project identity on the BM25-only fallback path', async () => {
+    const { retrievalService, indexService } = createService();
+    const localSearch = jest.spyOn(indexService, 'searchLocalBm25');
+
+    await expect(
+      retrievalService.retrieveBm25Only(
+        'project question',
+        undefined,
+        { projectId: 'project-1' },
+        false,
+        'tenant-1',
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(localSearch).not.toHaveBeenCalled();
+  });
 });
 
 describe('RagRetrievalService rerank boundary', () => {

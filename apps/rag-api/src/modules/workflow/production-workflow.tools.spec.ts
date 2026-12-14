@@ -51,6 +51,45 @@ describe('ProductionWorkflowTools', () => {
     expect(PRODUCTION_ROLE_TOOL_POLICIES.frontend.maxCalls).toBe(1);
   });
 
+  it('scopes role evidence retrieval to the authenticated tenant and project', async () => {
+    const retrieveDetailed = jest.fn().mockResolvedValue({ chunks: [] });
+    const run = jest.fn(
+      async (input: {
+        decide: (state: Record<string, never>) => {
+          execute: (signal: AbortSignal) => Promise<unknown>;
+        };
+      }) => {
+        const decision = input.decide({});
+        await decision.execute(new AbortController().signal);
+        return {
+          status: 'completed',
+          output: { retrieval: { chunks: [] } },
+        };
+      },
+    );
+    const service = new ProductionWorkflowTools(
+      { retrieveDetailed } as never,
+      { decide: jest.fn().mockReturnValue({ allowed: true }) },
+      { run } as never,
+    );
+
+    await service.gather('frontend', {
+      projectId: 'project-1',
+      tenantId: 'tenant-1',
+      brief: '检查活动页面埋点方案',
+      userId: 'user-1',
+    });
+
+    expect(retrieveDetailed).toHaveBeenCalledWith(
+      expect.stringContaining('检查活动页面埋点方案'),
+      expect.objectContaining({
+        tenantId: 'tenant-1',
+        scope: { projectId: 'project-1', role: 'frontend' },
+      }),
+      'user-1',
+    );
+  });
+
   it('degrades without inventing evidence when retrieval fails', async () => {
     const service = new ProductionWorkflowTools(
       {

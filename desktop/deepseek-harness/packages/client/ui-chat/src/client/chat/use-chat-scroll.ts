@@ -31,7 +31,9 @@ interface ChatScrollState extends ChatReadingState {
   readonly listRef: RefObject<HTMLDivElement>
   readonly columnRef: RefObject<HTMLDivElement>
   readonly busyTurn: number | null
+  readonly searchTargetMissing: boolean
   readonly navigateToTurn: ChatNavigation['navigateToTurn']
+  readonly navigateToSeq: ChatNavigation['navigateToSeq']
   readonly loadEarlier: ChatNavigation['loadEarlier']
   readonly returnToBottom: () => void
   readonly motion: FlowMotionRows
@@ -54,7 +56,7 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   const navigationInput = useMemo(() => ({
     firstSeq, loadingOlder, hasMore, loadOlder, loadThrough,
   }), [firstSeq, loadingOlder, hasMore, loadOlder, loadThrough])
-  const { navigation, busyTurn } = useChatNavigation(viewport, reading, navigationInput)
+  const { navigation, busyTurn, searchTargetMissing } = useChatNavigation(viewport, reading, navigationInput)
   const content = useRef<{ input: ChatScrollInput; applied: ChatScrollInput | null; opened: boolean }>({
     input, applied: null, opened: false,
   })
@@ -179,8 +181,9 @@ export function useChatScroll(input: ChatScrollInput): ChatScrollState {
   }, [navigation, reading, cancelPendingFollow])
 
   return {
-    listRef, columnRef, ...state, busyTurn, motion: viewport.motion,
+    listRef, columnRef, ...state, busyTurn, searchTargetMissing, motion: viewport.motion,
     navigateToTurn: navigation.navigateToTurn,
+    navigateToSeq: navigation.navigateToSeq,
     loadEarlier: navigation.loadEarlier,
     returnToBottom,
   }

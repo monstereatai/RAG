@@ -1,47 +1,43 @@
-import { TokenTextSplitter } from '@langchain/textsplitters';
+import { Tiktoken } from 'js-tiktoken/lite';
+import cl100kBase from 'js-tiktoken/ranks/cl100k_base';
 
-const TOKEN_ENCODING = 'cl100k_base';
-const tokenSplitters = new Map<string, TokenTextSplitter>();
+const tokenizer = new Tiktoken(cl100kBase);
 
-function getTokenSplitter(
-  chunkSize: number,
-  chunkOverlap = 0,
-): TokenTextSplitter {
-  const key = `${chunkSize}:${chunkOverlap}`;
-  let splitter = tokenSplitters.get(key);
-  if (!splitter) {
-    splitter = new TokenTextSplitter({
-      chunkSize,
-      chunkOverlap,
-      encodingName: TOKEN_ENCODING,
-      disallowedSpecial: [],
-    });
-    tokenSplitters.set(key, splitter);
-  }
-  return splitter;
+function encodeText(text: string): number[] {
+  return tokenizer.encode(text, [], []);
 }
 
-export async function countTextTokens(text: string): Promise<number> {
-  if (!text) return 0;
-  return (await getTokenSplitter(1).splitText(text)).length;
+export function countTextTokens(text: string): Promise<number> {
+  if (!text) return Promise.resolve(0);
+  return Promise.resolve(encodeText(text).length);
 }
 
-async function fitsTokenBudget(text: string, budget: number): Promise<boolean> {
-  if (!text) return true;
-  if (budget <= 0) return false;
-  return (await getTokenSplitter(budget).splitText(text)).length === 1;
+function fitsTokenBudget(text: string, budget: number): Promise<boolean> {
+  if (!text) return Promise.resolve(true);
+  if (budget <= 0) return Promise.resolve(false);
+  return Promise.resolve(encodeText(text).length <= budget);
 }
 
-async function splitByTokenBudget(
+function splitByTokenBudget(
   text: string,
   budget: number,
   overlap = 0,
 ): Promise<string[]> {
-  if (!text) return [];
-  return getTokenSplitter(
-    Math.max(1, budget),
-    Math.min(overlap, Math.max(0, budget - 1)),
-  ).splitText(text);
+  if (!text) return Promise.resolve([]);
+  const chunkSize = Math.max(1, budget);
+  const chunkOverlap = Math.min(overlap, Math.max(0, budget - 1));
+  const tokens = encodeText(text);
+  const chunks: string[] = [];
+  let start = 0;
+
+  while (start < tokens.length) {
+    const end = Math.min(start + chunkSize, tokens.length);
+    chunks.push(tokenizer.decode(tokens.slice(start, end)));
+    if (end === tokens.length) break;
+    start = end - chunkOverlap;
+  }
+
+  return Promise.resolve(chunks);
 }
 
 interface Section {

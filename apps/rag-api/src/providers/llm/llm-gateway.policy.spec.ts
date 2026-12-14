@@ -8,6 +8,7 @@ describe('LlmGatewayPolicy', () => {
           'llm.provider': 'qwen',
           'llm.gateway.fallbackEnabled': true,
           'llm.gateway.fallbackProvider': 'deepseek',
+          'llm.deepseek.apiKey': 'test-deepseek-key',
           LLM_REASONING_TIMEOUT_MS: 45000,
           LLM_REASONING_MAX_TOKENS: 3000,
           LLM_REASONING_MAX_COST_USD: 0.03,

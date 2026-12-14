@@ -721,7 +721,7 @@ function LoadedMarkdownImage({ src, alt, destination, preview }: {
       {...contextMenuProps}
       aria-label={alt ? `${preview.labels.open}: ${alt}` : preview.labels.open}
       onClick={() => { setOpen(true) }}>{img}</button>
-    {open && <ImageLightbox src={src} alt={alt} labels={preview.labels} onClose={close} contextMenuProps={contextMenuProps} />}
+    {open && <ImageLightbox src={src} alt={alt} downloadName={exportName} labels={preview.labels} onClose={close} contextMenuProps={contextMenuProps} />}
   </>
 }
 

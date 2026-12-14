@@ -30,7 +30,9 @@ import { AgentRunEntity } from './entities/agent-run.entity';
 import { AgentActionEntity } from './entities/agent-action.entity';
 import { AgentSopEntity } from './entities/agent-sop.entity';
 import { AgentCollaborationMessageEntity } from './entities/agent-collaboration-message.entity';
+import { enterpriseWorkspaceEntities } from './entities/enterprise-workspace.entity';
 import { enterpriseCollaborationEntities } from './entities/enterprise-collaboration.entity';
+import { enterpriseAgentRegistryEntities } from './entities/enterprise-agent-registry.entity';
 import { ArtifactDependencyEntity } from './entities/artifact-dependency.entity';
 import { DecisionRecordEntity } from './entities/decision-record.entity';
 import { AgentTaskEntity } from './entities/agent-task.entity';
@@ -91,6 +93,8 @@ import {
           url,
           entities: [
             ...enterpriseCollaborationEntities,
+            ...enterpriseWorkspaceEntities,
+            ...enterpriseAgentRegistryEntities,
             UserEntity,
             ConversationEntity,
             MessageEntity,
