@@ -1,3 +1,4 @@
+import { currentTools } from './delivery/runtime';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash } from 'node:crypto';
 import {
@@ -138,11 +139,14 @@ export class ProductionWorkflowRoleSupport {
   ) {
     this.context.state.assertLeaseOwned(state.threadId);
     const startedAt = Date.now();
+    const allowedToolNames = await currentTools(state, this.context.plugins, ['artifact_generate']);
+    this.context.state.assertLeaseOwned(state.threadId);
     const authorization = this.context.toolPolicy?.decide('artifact_generate', {
+      tenantId: state.tenantId,
       mode: 'production',
       role: result.role,
       pluginKeys: state.pluginKeys,
-      allowedToolNames: state.pluginTools,
+      allowedToolNames,
     });
     if (authorization && !authorization.allowed) {
       result.toolExecutions.push({
@@ -180,7 +184,7 @@ export class ProductionWorkflowRoleSupport {
             role: result.role,
             actor: result.role,
             pluginKeys: state.pluginKeys,
-            allowedToolNames: state.pluginTools,
+            allowedToolNames,
             input: {
               title: `${state.projectId}-${result.role}-交付物`,
               size: sourceText.length,

@@ -1,12 +1,10 @@
+import { normalizeProductionRoles } from './production-workflow.plan';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProductionWorkflowStateType } from './production-workflow.state';
 import { StartProductionWorkflowDto } from './production-workflow.dto';
-import {
-  buildProductionExecutionBatches,
-  normalizeProductionRoles,
-} from './production-workflow.plan';
+import { scheduleProduction } from './delivery/scheduler';
 import type { ProductionWorkflowJob } from './production-workflow-queue.service';
 import type { EntityManager } from 'typeorm';
 import { ProductionWorkflowCancelledError } from './production-workflow.shared';
@@ -46,12 +44,8 @@ export class ProductionWorkflowStateService {
         dto.collaborationProjectId,
       );
     }
-    const selectedRoles = normalizeProductionRoles(dto.roles);
     const processType = dto.processType ?? 'sequential';
-    const executionBatches = buildProductionExecutionBatches(
-      selectedRoles,
-      processType,
-    );
+    const { selectedRoles, executionBatches } = scheduleProduction(dto.roles, processType);
     const composition = this.context.plugins
       ? await this.context.plugins.resolve(
           dto.pluginKeys,

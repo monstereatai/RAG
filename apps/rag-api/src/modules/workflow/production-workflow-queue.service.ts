@@ -1,5 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
-import { type FollowupWorkflowDispatchInput, workerSettings } from './workflow-dispatch-contract';
+import {
+  type FollowupWorkflowDispatchInput,
+  workerSettings,
+} from './workflow-dispatch-contract';
 import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
 import { AgentRunsService } from '../agent-runs/agent-runs.service';
@@ -54,8 +57,8 @@ function getRateLimitRetryDelay(
     const requestedDelay = Number.isFinite(seconds)
       ? seconds * 1_000
       : Number.isFinite(retryAt)
-        ? retryAt - Date.now()
-        : undefined;
+      ? retryAt - Date.now()
+      : undefined;
     const fallbackDelay = Math.min(
       RATE_LIMIT_RETRY_DELAY_MS * 2 ** Math.max(0, attemptsMade - 1),
       MAX_RATE_LIMIT_RETRY_DELAY_MS,
@@ -138,6 +141,16 @@ export type ProductionWorkflowJob =
       orchestrationParentRunId?: string;
       taskId: string;
       role: string;
+    }
+  | {
+      id: string;
+      operation: 'delivery_attempt';
+      threadId: string;
+      userId: string;
+      tenantId?: string;
+      attemptId: string;
+      specDigest: string;
+      orchestrationParentRunId?: string;
     };
 
 export interface ProductionWorkflowJobAttempt {
@@ -161,6 +174,10 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
   ) => Promise<void>;
   private codingTaskProcessor?: (
     job: Extract<ProductionWorkflowJob, { operation: 'coding_task' }>,
+    attempt: ProductionWorkflowJobAttempt,
+  ) => Promise<void>;
+  private deliveryProcessor?: (
+    job: Extract<ProductionWorkflowJob, { operation: 'delivery_attempt' }>,
     attempt: ProductionWorkflowJobAttempt,
   ) => Promise<void>;
 
@@ -200,93 +217,97 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
     });
     const workerPolicy = workerSettings(process.env);
     if (workerPolicy.enabled) {
-    this.worker = new Worker(
-      PRODUCTION_WORKFLOW_QUEUE,
-      async (job) => {
-        const processor =
-          job.data.operation === 'coding_task'
-            ? this.codingTaskProcessor
-            : this.processor;
-        if (!processor) {
-          throw new Error(
+      this.worker = new Worker(
+        PRODUCTION_WORKFLOW_QUEUE,
+        async (job) => {
+          const processor =
             job.data.operation === 'coding_task'
-              ? 'coding task processor is not registered'
-              : 'production workflow processor is not registered',
-          );
-        }
-        const attempt = {
-          attempt: job.attemptsMade + 1,
-          finalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
-        };
-        const orchestrationParentRunId =
-          job.data.orchestrationParentRunId?.trim();
-        let usageWrites = Promise.resolve();
-        try {
-          const process = () => processor(job.data, attempt);
-          const processWithRequestBudget = () =>
-            this.llmProvider
-              ? this.llmProvider.runWithRequestBudget(process)
-              : process();
-          if (orchestrationParentRunId) {
-            const agentRuns = this.agentRuns;
-            const llmProvider = this.llmProvider;
-            if (!agentRuns || !llmProvider) {
-              throw new Error(
-                'V2 child usage tracking dependencies unavailable',
-              );
-            }
-            const childRun = await agentRuns.findLatestByThread(
-              job.data.threadId,
-              job.data.tenantId,
+              ? this.codingTaskProcessor
+              : job.data.operation === 'delivery_attempt'
+              ? this.deliveryProcessor
+              : this.processor;
+          if (!processor) {
+            throw new Error(
+              job.data.operation === 'coding_task'
+                ? 'coding task processor is not registered'
+                : job.data.operation === 'delivery_attempt'
+                ? 'delivery processor is not registered'
+                : 'production workflow processor is not registered',
             );
-            if (
-              !childRun ||
-              childRun.orchestrationParentRunId !== orchestrationParentRunId
-            ) {
-              throw new Error(
-                `V2 child run scope mismatch threadId=${job.data.threadId}`,
-              );
-            }
-            await llmProvider.runWithUsage((usage) => {
-              usageWrites = usageWrites.then(() =>
-                agentRuns.recordV2ChildModelUsage(
-                  childRun.id,
-                  orchestrationParentRunId,
-                  usage,
-                ),
-              );
-            }, processWithRequestBudget);
-          } else {
-            await processWithRequestBudget();
           }
-          await usageWrites;
-        } catch (error) {
-          if (error instanceof LlmRequestBudgetExceededError) job.discard();
-          throw error;
-        } finally {
-          await usageWrites;
-        }
-      },
-      {
-        connection,
-        concurrency: workerPolicy.concurrency,
-        settings: { backoffStrategy: productionWorkflowBackoff },
-      },
-    );
-    this.worker.on('failed', (job, error) => {
-      this.logger.error(
-        JSON.stringify({
-          event: 'production_workflow.dead_letter',
-          jobId: job?.id ?? null,
-          threadId: job?.data.threadId ?? null,
-          userId: job?.data.userId ?? null,
-          tenantId: job?.data.tenantId ?? null,
-          operation: job?.data.operation ?? null,
-          attemptsMade: job?.attemptsMade ?? null,
-          error: error.message.slice(0, 500),
-        }),
+          const attempt = {
+            attempt: job.attemptsMade + 1,
+            finalAttempt: job.attemptsMade + 1 >= (job.opts.attempts ?? 1),
+          };
+          const orchestrationParentRunId =
+            job.data.orchestrationParentRunId?.trim();
+          let usageWrites = Promise.resolve();
+          try {
+            const process = () => processor(job.data, attempt);
+            const processWithRequestBudget = () =>
+              this.llmProvider
+                ? this.llmProvider.runWithRequestBudget(process)
+                : process();
+            if (orchestrationParentRunId) {
+              const agentRuns = this.agentRuns;
+              const llmProvider = this.llmProvider;
+              if (!agentRuns || !llmProvider) {
+                throw new Error(
+                  'V2 child usage tracking dependencies unavailable',
+                );
+              }
+              const childRun = await agentRuns.findLatestByThread(
+                job.data.threadId,
+                job.data.tenantId,
+              );
+              if (
+                !childRun ||
+                childRun.orchestrationParentRunId !== orchestrationParentRunId
+              ) {
+                throw new Error(
+                  `V2 child run scope mismatch threadId=${job.data.threadId}`,
+                );
+              }
+              await llmProvider.runWithUsage((usage) => {
+                usageWrites = usageWrites.then(() =>
+                  agentRuns.recordV2ChildModelUsage(
+                    childRun.id,
+                    orchestrationParentRunId,
+                    usage,
+                  ),
+                );
+              }, processWithRequestBudget);
+            } else {
+              await processWithRequestBudget();
+            }
+            await usageWrites;
+          } catch (error) {
+            if (error instanceof LlmRequestBudgetExceededError) job.discard();
+            throw error;
+          } finally {
+            await usageWrites;
+          }
+        },
+        {
+          connection,
+          concurrency: workerPolicy.concurrency,
+          settings: { backoffStrategy: productionWorkflowBackoff },
+        },
       );
-    });
+      this.worker.on('failed', (job, error) => {
+        this.logger.error(
+          JSON.stringify({
+            event: 'production_workflow.dead_letter',
+            jobId: job?.id ?? null,
+            threadId: job?.data.threadId ?? null,
+            userId: job?.data.userId ?? null,
+            tenantId: job?.data.tenantId ?? null,
+            operation: job?.data.operation ?? null,
+            attemptsMade: job?.attemptsMade ?? null,
+            error: error.message.slice(0, 500),
+          }),
+        );
+      });
     }
   }
 
@@ -309,6 +330,18 @@ export class ProductionWorkflowQueueService implements OnModuleDestroy {
       throw new Error('coding task processor is already registered');
     }
     this.codingTaskProcessor = processor;
+  }
+
+  registerDeliveryProcessor(
+    processor: (
+      job: Extract<ProductionWorkflowJob, { operation: 'delivery_attempt' }>,
+      attempt: ProductionWorkflowJobAttempt,
+    ) => Promise<void>,
+  ): void {
+    if (this.deliveryProcessor) {
+      throw new Error('delivery processor is already registered');
+    }
+    this.deliveryProcessor = processor;
   }
 
   isEnabled(): boolean {

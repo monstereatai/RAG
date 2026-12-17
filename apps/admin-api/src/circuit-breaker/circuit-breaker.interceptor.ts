@@ -30,6 +30,13 @@ export function resolveRequestTimeoutMs(
   }
   const agentOpsReadPath = [path, requestPath].find(candidate => candidate.includes('/agent-ops/'));
   if (
+    request.method === 'POST' &&
+    agentOpsReadPath &&
+    /\/agent-ops\/workflows\/[^/?]+\/delivery(?:\/(?:spec(?:\/approve)?|coding\/(?:start|cancel)|review|rework))\/?$/.test(agentOpsReadPath)
+  ) {
+    return WORKFLOW_START_TIMEOUT_MS;
+  }
+  if (
     request.method === 'POST' && agentOpsReadPath &&
     /\/agent-ops\/workflows\/[^/?]+\/workspace\/coding-tasks\/[^/?]+\/resume\/?$/.test(agentOpsReadPath)
   ) {
@@ -43,7 +50,7 @@ export function resolveRequestTimeoutMs(
       return PRODUCTION_ARTIFACT_OR_TASK_READ_TIMEOUT_MS;
     }
     if (
-      /\/agent-ops\/workflows(?:\/[^/?]+)?(?:\/(?:artifacts|coding-context))?\/?$/.test(agentOpsReadPath) ||
+      /\/agent-ops\/workflows(?:\/[^/?]+)?(?:\/(?:artifacts|coding-context|delivery))?\/?$/.test(agentOpsReadPath) ||
       /\/agent-ops\/(?:tasks|runtime-events(?:\/metrics)?)\/?$/.test(agentOpsReadPath)
     ) {
       return PRODUCTION_WORKFLOW_READ_TIMEOUT_MS;

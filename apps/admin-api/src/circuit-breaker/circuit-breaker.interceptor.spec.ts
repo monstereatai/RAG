@@ -25,6 +25,7 @@ describe('resolveRequestTimeoutMs', () => {
       '/api/admin/agent-ops/workflows/thread-1',
       '/api/admin/agent-ops/workflows/thread-1/artifacts',
       '/api/admin/agent-ops/workflows/thread-1/coding-context',
+      '/api/admin/agent-ops/workflows/thread-1/delivery',
       '/api/admin/agent-ops/tasks',
       '/api/admin/agent-ops/runtime-events',
       '/api/admin/agent-ops/runtime-events/metrics',
@@ -33,6 +34,36 @@ describe('resolveRequestTimeoutMs', () => {
     for (const path of paths) {
       expect(resolveRequestTimeoutMs(path, { method: 'GET', path })).toBe(15_000);
     }
+  });
+
+  it('gives delivery writes the production workflow write budget instead of the default timeout', () => {
+    const paths = [
+      '/api/admin/agent-ops/workflows/thread-1/delivery/spec',
+      '/api/admin/agent-ops/workflows/thread-1/delivery/spec/approve',
+      '/api/admin/agent-ops/workflows/thread-1/delivery/coding/start',
+      '/api/admin/agent-ops/workflows/thread-1/delivery/coding/cancel',
+      '/api/admin/agent-ops/workflows/thread-1/delivery/review',
+      '/api/admin/agent-ops/workflows/thread-1/delivery/rework',
+    ];
+
+    for (const path of paths) {
+      expect(resolveRequestTimeoutMs(path, { method: 'POST', path })).toBe(65_000);
+    }
+  });
+
+  it('does not apply the delivery write budget to unrelated workflow POSTs', () => {
+    expect(
+      resolveRequestTimeoutMs(
+        '/api/admin/agent-ops/workflows/thread-1/delivery',
+        { method: 'POST', path: '/api/admin/agent-ops/workflows/thread-1/delivery' },
+      ),
+    ).toBe(5_000);
+    expect(
+      resolveRequestTimeoutMs(
+        '/api/admin/agent-ops/workflows/thread-1/delivery-note',
+        { method: 'POST', path: '/api/admin/agent-ops/workflows/thread-1/delivery-note' },
+      ),
+    ).toBe(5_000);
   });
 
   it('keeps the Admin timeout above upstream budgets for artifact and coding-task reads', () => {

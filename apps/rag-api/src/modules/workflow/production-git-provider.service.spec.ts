@@ -187,8 +187,12 @@ describe('ProductionGitProviderService', () => {
                 id: (page - 1) * 100 + index + 1,
                 name: `repo-${(page - 1) * 100 + index + 1}`,
                 full_name: `team/repo-${(page - 1) * 100 + index + 1}`,
-                html_url: `https://github.com/team/repo-${(page - 1) * 100 + index + 1}`,
-                clone_url: `https://github.com/team/repo-${(page - 1) * 100 + index + 1}.git`,
+                html_url: `https://github.com/team/repo-${
+                  (page - 1) * 100 + index + 1
+                }`,
+                clone_url: `https://github.com/team/repo-${
+                  (page - 1) * 100 + index + 1
+                }.git`,
                 default_branch: 'main',
                 private: false,
               }))
@@ -275,6 +279,125 @@ describe('ProductionGitProviderService', () => {
     expect(requestUrl).toContain('https://gitlab.com/api/v4/projects?');
     expect(new Headers(requestOptions?.headers).get('Authorization')).toBe(
       'Bearer gitlab-token',
+    );
+  });
+
+  it('creates a GitHub PR idempotently and maps an existing open PR', async () => {
+    values.GITHUB_TOKEN = 'secret-token';
+    const repository = {
+      id: '42',
+      provider: 'github' as const,
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://github.com/team/web',
+      cloneUrl: 'https://github.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    const created = {
+      number: 7,
+      html_url: 'https://github.com/team/web/pull/7',
+      state: 'open',
+      merged: false,
+      mergeable: true,
+      head: { ref: 'codex/delivery-thread-1-a1', sha: 'd'.repeat(40) },
+      base: { ref: 'main' },
+      updated_at: '2026-12-17T00:00:00Z',
+    };
+    const fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(new Response('[]', { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(created), { status: 201 }),
+      );
+    const pr = await service.createPullRequest({
+      repository,
+      headBranch: 'codex/delivery-thread-1-a1',
+      baseBranch: 'main',
+      title: 'Delivery candidate',
+      body: 'Spec digest',
+    });
+    expect(pr).toMatchObject({
+      provider: 'github',
+      number: 7,
+      url: 'https://github.com/team/web/pull/7',
+      state: 'open',
+      merged: false,
+      mergeable: true,
+      conflict: false,
+      headSha: 'd'.repeat(40),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [listUrl] = fetchMock.mock.calls[0] ?? [];
+    expect(String(listUrl)).toContain(
+      'head=team%3Acodex%2Fdelivery-thread-1-a1',
+    );
+    const [postUrl, postOptions] = fetchMock.mock.calls[1] ?? [];
+    expect(String(postUrl)).toBe('https://api.github.com/repos/team/web/pulls');
+    expect(postOptions?.method).toBe('POST');
+    expect(JSON.parse(String(postOptions?.body))).toMatchObject({
+      head: 'codex/delivery-thread-1-a1',
+      base: 'main',
+    });
+
+    jest.restoreAllMocks();
+    const existingMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify([created]), { status: 200 }),
+      );
+    const again = await service.createPullRequest({
+      repository,
+      headBranch: 'codex/delivery-thread-1-a1',
+      baseBranch: 'main',
+      title: 'Delivery candidate',
+      body: 'Spec digest',
+    });
+    expect(again.number).toBe(7);
+    expect(existingMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('detects GitLab merge conflicts and validates refreshed MR state', async () => {
+    values.GITLAB_ACCESS_TOKEN = 'gitlab-token';
+    values.GITLAB_ENABLED = 'true';
+    const repository = {
+      id: '42',
+      provider: 'gitlab' as const,
+      name: 'web',
+      fullName: 'team/web',
+      description: null,
+      webUrl: 'https://gitlab.com/team/web',
+      cloneUrl: 'https://gitlab.com/team/web.git',
+      defaultBranch: 'main',
+      private: true,
+    };
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          iid: 9,
+          web_url: 'https://gitlab.com/team/web/-/merge_requests/9',
+          state: 'opened',
+          has_conflicts: true,
+          source_branch: 'codex/delivery-thread-1-a1',
+          target_branch: 'main',
+        }),
+        { status: 200 },
+      ),
+    );
+    const pr = await service.refreshPullRequest(repository, 9, {
+      headBranch: 'codex/delivery-thread-1-a1',
+      baseBranch: 'main',
+    });
+    expect(pr).toMatchObject({
+      provider: 'gitlab',
+      number: 9,
+      conflict: true,
+      mergeable: false,
+      state: 'open',
+    });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
+      '/projects/42/merge_requests/9',
     );
   });
 });

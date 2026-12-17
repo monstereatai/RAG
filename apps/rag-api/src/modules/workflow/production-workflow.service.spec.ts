@@ -302,6 +302,11 @@ describe('ProductionWorkflowService', () => {
     );
 
     expect(state.status).toBe('completed');
+    expect(state.delivery).toMatchObject({
+      codeDeliveryStatus: 'awaiting_spec',
+      changes: [{ changeId: state.threadId, revision: 1, workerCount: 1,
+        responsibilities: ['frontend', 'backend'] }],
+    });
     expect(state.requiresApproval).toBe(false);
     expect(state.approvalMode).toBe('auto');
     expect(invoke).toHaveBeenCalledTimes(6);
@@ -582,6 +587,50 @@ describe('ProductionWorkflowService', () => {
 
     expect(resumed.status).toBe('completed');
     expect(invoke).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(['sequential', 'hierarchical'] as const)('pauses %s when retrieval is denied', async (processType) => {
+    const { service, gather, invoke, createArtifact } = createService();
+    gather.mockResolvedValueOnce({
+      evidence: [],
+      executions: [{ tool: 'product_knowledge_search', status: 'blocked', durationMs: 1, evidenceCount: 0 }],
+    });
+    const state = await service.start({
+      projectId: 'blocked', brief: '验证工具撤权后的工作流暂停与错误保留', roles: ['product'], processType,
+    }, 'user-1');
+    expect(state.status).toBe('revision_required');
+    expect(state.results.product?.issues[0]).toContain('product_knowledge_search');
+    expect(invoke).not.toHaveBeenCalled();
+    expect(createArtifact).not.toHaveBeenCalled();
+  });
+
+  it('holds a role when its artifact cannot be saved', async () => {
+    const { service, createArtifact } = createService();
+    createArtifact.mockRejectedValueOnce(new Error('unavailable'));
+    const state = await service.start({
+      projectId: 'save', brief: '验证交接产物写入失败后的恢复流程', roles: ['product'],
+    }, 'user-1');
+    expect(state.status).toBe('revision_required');
+    expect(state.results.product?.readyForApproval).toBe(false);
+  });
+
+  it('locks the approved handoff and the execution scope into one Spec', async () => {
+    const { service } = createService();
+    const state = await service.start({
+      projectId: 'version', brief: '验证需求版本、接口和验收约束', roles: ['product','backend'],
+    }, 'user-1');
+    const scope = {baseCommit:'base',acceptanceIds:['a'],writePaths:['src'],requiredChecks:['lint','build']};
+    const build = () => service.changeSpec(state.threadId, 'user-1', scope);
+    const spec = await build();
+    expect(spec.sources.map(source=>source.role)).toEqual(['product','backend']);
+    expect(Object.isFrozen(spec.sources[0])).toBe(true);
+    expect((await build()).digest).toBe(spec.digest);
+    scope.writePaths[0]='lib';
+    expect(spec.writePaths).toEqual(['src']);
+    expect((await build()).digest).not.toBe(spec.digest);
+    scope.writePaths[0]='../other';
+    await expect(build()).rejects.toThrow('Invalid write scope');
+    await expect(service.changeSpec(state.threadId,'user-2',scope)).rejects.toThrow();
   });
 
   it('exports one verified handoff manifest for ZIP, page and MCP consumers', async () => {

@@ -29,6 +29,13 @@ import { ProductionProjectWorkspaceAgentService } from './production-project-wor
 import { CodingTaskService } from './coding-task.service';
 import { ProductionTestAgentService } from './production-test-agent.service';
 import { ProductionGitProviderService } from './production-git-provider.service';
+import { ProductionDeliveryController } from './delivery/production-delivery.controller';
+import { DeliveryCiController } from './delivery/delivery-ci.controller';
+import { DeliveryCiService } from './delivery/ci.service';
+import { HttpDeliveryDeploymentProvider } from './delivery/deployment.service';
+import { ProductionDeliveryService } from './delivery/delivery.service';
+import { DeliveryStateStore } from './delivery/delivery-store';
+import { WorkspaceCodingHarness } from './delivery/workspace-coding-harness';
 
 @Module({
   imports: [
@@ -53,6 +60,8 @@ import { ProductionGitProviderService } from './production-git-provider.service'
     ProjectWorkflowFollowupsController,
     ProjectSandboxController,
     ProjectArtifactVersionsController,
+    ProductionDeliveryController,
+    DeliveryCiController,
   ],
   providers: [
     ProductionWorkflowService,
@@ -66,6 +75,11 @@ import { ProductionGitProviderService } from './production-git-provider.service'
     CodingTaskService,
     ProjectArtifactVersionsService,
     ProjectWorkflowFollowupsService,
+    DeliveryStateStore,
+    DeliveryCiService,
+    HttpDeliveryDeploymentProvider,
+    WorkspaceCodingHarness,
+    ProductionDeliveryService,
   ],
   exports: [
     ProductionWorkflowService,
@@ -74,6 +88,7 @@ import { ProductionGitProviderService } from './production-git-provider.service'
     ProductionProjectWorkspaceAgentService,
     ProductionTestAgentService,
     CodingTaskService,
+    ProductionDeliveryService,
   ],
 })
 export class WorkflowModule {}

@@ -1,4 +1,5 @@
-import { ConflictException } from '@nestjs/common';
+import { buildChangeSpec, type ChangeScope } from './delivery/runtime';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
@@ -121,6 +122,17 @@ export class ProductionWorkflowQuery {
     return workflows;
   }
 
+  async changeSpec(threadId: string, userId: string, scope: ChangeScope, tenantId?: string) {
+    const handoff = await this.handoffManifest(threadId, userId, tenantId);
+    try {
+      return buildChangeSpec(handoff, scope);
+    } catch (error) {
+      throw new BadRequestException(
+        error instanceof Error ? error.message : 'Invalid change specification',
+      );
+    }
+  }
+
   async codingContext(threadId: string, userId: string, tenantId?: string) {
     const state = await this.context.state.getOwnedState(
       threadId,
@@ -148,6 +160,7 @@ export class ProductionWorkflowQuery {
     }
     return {
       threadId: state.threadId,
+      revisionNumber: state.revisionNumber,
       runId: state.runId,
       projectId: state.projectId,
       status: state.status,
@@ -157,6 +170,8 @@ export class ProductionWorkflowQuery {
       stages: stages.map((result) => ({
         role: result.role,
         revision: result.revision,
+        promptVersion: result.promptVersion,
+        instructionDigest: result.instructionDigest,
         reviewStatus: result.reviewStatus,
         summary: result.summary,
         riskLevel: result.riskLevel,

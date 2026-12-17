@@ -147,6 +147,10 @@ export class ProductionWorkflowService implements OnModuleInit {
     return this.context.query.assertOwnedThread(...args);
   }
 
+  changeSpec(...args: Parameters<ProductionWorkflowContext['query']['changeSpec']>) {
+    return this.context.query.changeSpec(...args);
+  }
+
   handoffManifest(
     ...args: Parameters<ProductionWorkflowContext['query']['handoffManifest']>
   ) {

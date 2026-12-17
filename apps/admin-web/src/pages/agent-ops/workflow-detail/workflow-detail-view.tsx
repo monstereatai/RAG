@@ -3,6 +3,7 @@ import { Button, Result, Spin } from 'antd';
 import { agentOpsNav, ModulePage } from '@/components/AdminShell';
 import { renderWorkflowArtifacts } from './workflow-detail-artifact-sections';
 import type { WorkflowDetailController } from './workflow-detail-controller';
+import { WorkflowDeliveryPanel } from './workflow-detail-delivery-sections';
 import { renderWorkflowOverview } from './workflow-detail-overview-sections';
 import { renderWorkflowPlayway } from './workflow-detail-playway-sections';
 
@@ -24,6 +25,7 @@ export function WorkflowDetailView(controller: WorkflowDetailController) {
   ) : (
     <>
       {renderWorkflowOverview({ ...controller, workflow })}
+      <WorkflowDeliveryPanel workflow={workflow} />
       {renderWorkflowArtifacts({ ...controller, workflow })}
       {renderWorkflowPlayway({ ...controller, workflow })}
     </>

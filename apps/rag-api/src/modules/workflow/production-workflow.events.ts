@@ -1,3 +1,4 @@
+import { deliveryView } from './delivery/workflow';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import {
   ProductionRole,
@@ -331,6 +332,7 @@ export class ProductionWorkflowEvents {
       currentRole: state.currentRole,
       selectedRoles: state.selectedRoles,
       executionBatches: state.executionBatches,
+      delivery: deliveryView(state),
       batchIndex: state.batchIndex,
       currentBatch: state.currentBatch,
       completedRoles: state.completedRoles,

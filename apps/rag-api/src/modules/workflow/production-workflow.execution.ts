@@ -1,3 +1,10 @@
+import {
+  artifactPublishError,
+  currentTools,
+  evidenceRefs,
+  roleInstructionDigest,
+  roleContext,
+} from './delivery/runtime';
 import type { ProductionWorkflowContext } from './production-workflow.context';
 import { StateGraph, START, END, Send } from '@langchain/langgraph';
 import type { z } from 'zod';
@@ -11,13 +18,12 @@ import {
 import { dependenciesForProductionRole } from './production-workflow.plan';
 import { getPromptVersion } from '../../rag/prompts/prompt-registry';
 import {
-  ProductionPreviousRoleContext,
   ROLE_LLM_TIMEOUT_MS,
   roleModelSchema,
   roleSchema,
   ROLE_LLM_RETRY_BACKOFF_MS,
 } from './production-workflow.shared';
-import type { ProductionRoleToolResult } from './production-workflow.tools';
+import { PRODUCTION_ROLE_TOOL_POLICIES, type ProductionRoleToolResult } from './production-workflow.tools';
 import { prepareProductionRoleInput } from './production-workflow.role-input';
 import type { ProductionWorkflowGraph } from './production-workflow.runtime';
 import { parseStructuredRoleResponse } from './production-workflow.structured-output';
@@ -228,26 +234,7 @@ export class ProductionWorkflowExecution {
       : state.currentBatch;
     const role = rolesToRun[state.batchRoleCursor];
     if (!role) throw new Error('workflow role cursor is out of range');
-    const { toolResult, promptVersion, messages } = await this.prepareRoleInput(
-      role,
-      state,
-    );
-    const { output, error } = await this.generateStructuredRole(
-      role,
-      state,
-      this.context.llmProvider.getModel(),
-      messages,
-      promptVersion,
-      toolResult,
-    );
-    const result = output
-      ? this.buildRoleResult(role, state, output, toolResult, promptVersion)
-      : this.context.roleSupport.degradedRoleResult(
-          role,
-          state,
-          toolResult,
-          error,
-        );
+    const { result, error } = await this.generateRole(role, state);
     return {
       currentRole: role,
       currentRoleModelError: error?.message ?? '',
@@ -388,10 +375,25 @@ export class ProductionWorkflowExecution {
     role: ProductionRole,
     state: ProductionWorkflowStateType,
   ): Promise<ProductionStageResult> {
+    const { result, error } = await this.generateRole(role, state);
+    await this.persistRoleResult(role, state, result, error);
+    return result;
+  }
+
+  private async generateRole(role: ProductionRole, state: ProductionWorkflowStateType) {
     const { toolResult, promptVersion, messages } = await this.prepareRoleInput(
       role,
       state,
     );
+    const unavailable = toolResult.executions.find(item =>
+      item.status === 'blocked' || item.status === 'failed');
+    if (unavailable) {
+      const error = new Error('岗位必需工具不可用，恢复后重试 ' + unavailable.tool);
+      const result = this.context.roleSupport.degradedRoleResult(role,state,toolResult,error);
+      result.summary = error.message;
+      result.deliverables = [];
+      return {result,error};
+    }
     const model = this.context.llmProvider.getModel();
     const { output, error } = await this.generateStructuredRole(
       role,
@@ -409,8 +411,7 @@ export class ProductionWorkflowExecution {
           toolResult,
           error,
         );
-    await this.persistRoleResult(role, state, result, error);
-    return result;
+    return {result,error};
   }
 
   private async loadProjectContext(
@@ -443,33 +444,19 @@ export class ProductionWorkflowExecution {
       ? await this.loadProjectContext(state, state.collaborationProjectId)
       : undefined;
     this.context.state.assertLeaseOwned(state.threadId);
+    const { dependencies, previousResults, skills } = roleContext(role, state);
     await this.context.events.emitRuntimeEvent(state, 'role.started', role, {
       role,
-      dependencies: dependenciesForProductionRole(role, state.selectedRoles),
+      dependencies,
+      skills,
     });
     await this.context.tasks?.updateForRole(state.threadId, role, {
       status: 'running',
     });
-    const dependencies = dependenciesForProductionRole(
-      role,
-      state.selectedRoles,
+    const pluginTools = await currentTools(
+      state, this.context.plugins, PRODUCTION_ROLE_TOOL_POLICIES[role].allowedTools,
     );
-    const previousResults: ProductionPreviousRoleContext[] = dependencies
-      .map((item) => state.results[item])
-      .filter((result): result is ProductionStageResult => result !== undefined)
-      .map((result) => ({
-        role: result.role,
-        summary: result.summary,
-        deliverables: result.deliverables.map((deliverable) => ({
-          type: deliverable.type,
-          title: deliverable.title,
-          markdownExcerpt: deliverable.markdown.slice(0, 2_000),
-        })),
-        claims: result.claims,
-        issues: result.issues,
-        downstreamRisks: result.downstreamRisks,
-        riskLevel: result.riskLevel,
-      }));
+    this.context.state.assertLeaseOwned(state.threadId);
     const toolResult = await this.context.roleTools.gather(role, {
       projectId: state.projectId,
       brief: this.context.events.revisionAwareBrief(state),
@@ -478,7 +465,7 @@ export class ProductionWorkflowExecution {
       threadId: state.threadId,
       runId: state.runId || undefined,
       pluginKeys: state.pluginKeys,
-      pluginTools: state.pluginTools,
+      pluginTools,
     });
     this.context.state.assertLeaseOwned(state.threadId);
     await this.context.events.emitRuntimeEvent(
@@ -500,6 +487,7 @@ export class ProductionWorkflowExecution {
         route: 'production_workflow',
         role,
         promptVersion,
+        instructionDigest: roleInstructionDigest(role),
         projectId: state.projectId,
         briefLength: state.brief.length,
         supplementalMaterialsLength: (state.supplementalMaterials ?? '').length,
@@ -668,6 +656,7 @@ export class ProductionWorkflowExecution {
       role,
       revision: state.revisionNumber ?? 1,
       promptVersion,
+      instructionDigest: roleInstructionDigest(role),
       reviewStatus: 'pending',
       ...output,
       claims,
@@ -695,8 +684,21 @@ export class ProductionWorkflowExecution {
   ): Promise<void> {
     this.context.state.assertLeaseOwned(state.threadId);
     const eventKey = `role:${state.revisionNumber ?? 1}:${state.stepCount}:${role}`;
-    result.generatedArtifact =
-      await this.context.roleSupport.publishRoleArtifact(state, result);
+    if (result.deliverables.length) {
+      result.generatedArtifact =
+        await this.context.roleSupport.publishRoleArtifact(state, result);
+      if (!result.generatedArtifact && !modelError) {
+        const failure = artifactPublishError({
+          initialPluginTools: state.pluginTools,
+          toolExecutions: result.toolExecutions,
+        });
+        if (failure) {
+          modelError = new Error(failure);
+          result.readyForApproval = false;
+          result.issues.unshift(modelError.message);
+        }
+      }
+    }
     this.context.state.assertLeaseOwned(state.threadId);
     if (modelError) {
       await this.recordRoleHandoff(state, result);
@@ -771,6 +773,8 @@ export class ProductionWorkflowExecution {
           messageType: 'artifact_handoff',
           subject: `${result.role} → ${toRole} 交接`,
           payload: {
+            revision: result.revision,
+            evidence: evidenceRefs(result),
             summary: result.summary,
             riskLevel: result.riskLevel,
             evidenceCoverage: result.evidenceCoverage,

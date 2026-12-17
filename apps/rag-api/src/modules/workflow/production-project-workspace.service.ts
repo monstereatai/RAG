@@ -102,7 +102,11 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     this.assertIdentity(threadId, userId);
     return this.withWorkspaceTaskLease(threadId, userId, tenantId, async () => {
       await this.workflow.codingContext(threadId, userId, tenantId);
-      const { record, sandbox } = await this.getActiveWorkspace(threadId, userId, tenantId);
+      const { record, sandbox } = await this.getActiveWorkspace(
+        threadId,
+        userId,
+        tenantId,
+      );
       try {
         await this.assertWorkspaceTaskLease();
         return this.toStatus(record);
@@ -168,7 +172,11 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         artifact.status !== 'ready' ||
         artifact.kind !== 'code' ||
         !artifact.filename.toLowerCase().endsWith('.zip') ||
-        !this.artifactMatchesRole(artifact.metadata, role, artifact.sourceText) ||
+        !this.artifactMatchesRole(
+          artifact.metadata,
+          role,
+          artifact.sourceText,
+        ) ||
         (strictRole &&
           !this.agentRoleMatchesScope(
             workflowContext.selectedRoles,
@@ -183,8 +191,13 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       }
     }
 
-    if (Boolean(repositorySelection?.provider) !== Boolean(repositorySelection?.repositoryId)) {
-      throw new BadRequestException('provider and repositoryId must be provided together.');
+    if (
+      Boolean(repositorySelection?.provider) !==
+      Boolean(repositorySelection?.repositoryId)
+    ) {
+      throw new BadRequestException(
+        'provider and repositoryId must be provided together.',
+      );
     }
     const key = this.workspaceKey(threadId, userId, tenantId);
     return this.withWorkspaceLock(key, 'start', async () => {
@@ -894,9 +907,27 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         reason?: string;
       }
     > = {
-      lint: { status: 'not_applicable', command: null, exitCode: null, output: '', reason: 'package.json 未声明 lint 脚本。' },
-      test: { status: 'not_applicable', command: null, exitCode: null, output: '', reason: 'package.json 未声明 test 脚本。' },
-      build: { status: 'not_applicable', command: null, exitCode: null, output: '', reason: 'package.json 未声明 build 脚本。' },
+      lint: {
+        status: 'not_applicable',
+        command: null,
+        exitCode: null,
+        output: '',
+        reason: 'package.json 未声明 lint 脚本。',
+      },
+      test: {
+        status: 'not_applicable',
+        command: null,
+        exitCode: null,
+        output: '',
+        reason: 'package.json 未声明 test 脚本。',
+      },
+      build: {
+        status: 'not_applicable',
+        command: null,
+        exitCode: null,
+        output: '',
+        reason: 'package.json 未声明 build 脚本。',
+      },
     };
 
     if (manifestError) {
@@ -948,7 +979,9 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
             exitCode: null,
             output: '',
             reason:
-              error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500),
+              error instanceof Error
+                ? error.message.slice(0, 500)
+                : String(error).slice(0, 500),
           };
         }
       }
@@ -1070,7 +1103,8 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     seed: Map<string, Buffer>,
     current: Map<string, Buffer>,
   ): WorkspaceVerificationResult['diff'] {
-    const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+    const hash = (data: Buffer) =>
+      createHash('sha256').update(data).digest('hex');
     const added = [...current.keys()]
       .filter((path) => !seed.has(path))
       .sort()
@@ -1080,7 +1114,10 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       .sort()
       .map((path) => ({ path, sha256: hash(seed.get(path)!) }));
     const modified = [...current.keys()]
-      .filter((path) => seed.has(path) && hash(current.get(path)!) !== hash(seed.get(path)!))
+      .filter(
+        (path) =>
+          seed.has(path) && hash(current.get(path)!) !== hash(seed.get(path)!),
+      )
       .sort()
       .map((path) => ({
         path,
@@ -1099,11 +1136,6 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       path: WORKSPACE_ROOT,
       depth: 32,
     });
-    if (entries.length > MAX_SEED_FILES * 2) {
-      throw new BadRequestException(
-        `Workspace contains too many files for ${purpose}.`,
-      );
-    }
     const files = new Map<string, Buffer>();
     let totalBytes = 0;
     for (const entry of entries) {
@@ -1115,6 +1147,13 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
         this.isIgnoredWorkspacePath(path, excludeGeneratedDist)
       ) {
         continue;
+      }
+      // node_modules / dist / .git 等忽略项不进入候选，也不占用验证文件配额；
+      // 否则真实 npm install 后会因目录项总数而误判工作区超限。
+      if (files.size >= MAX_SEED_FILES * 2) {
+        throw new BadRequestException(
+          `Workspace contains too many files for ${purpose}.`,
+        );
       }
       if (
         typeof entry.size === 'number' &&
@@ -1259,14 +1298,10 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
       if (!path || normalizedFiles.has(path)) return false;
       normalizedFiles.set(path, Buffer.from(file.data).toString('utf8'));
     }
-    return this.nestJsFilesManifestIsValid(
-      Object.fromEntries(normalizedFiles),
-    );
+    return this.nestJsFilesManifestIsValid(Object.fromEntries(normalizedFiles));
   }
 
-  private nestJsFilesManifestIsValid(
-    files: Record<string, unknown>,
-  ): boolean {
+  private nestJsFilesManifestIsValid(files: Record<string, unknown>): boolean {
     try {
       const packageJson = JSON.parse(String(files['package.json'])) as {
         scripts?: Record<string, unknown>;
@@ -1334,7 +1369,9 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     if (role === 'qa' && task === 'verify') {
       return (
         selectedRoles.includes('qa') &&
-        artifactRoles.some((artifactRole) => selectedRoles.includes(artifactRole))
+        artifactRoles.some((artifactRole) =>
+          selectedRoles.includes(artifactRole),
+        )
       );
     }
     return (
@@ -1382,7 +1419,8 @@ export class ProductionProjectWorkspaceService extends ProductionProjectWorkspac
     if (signal?.aborted) forwardCallerAbort();
     else signal?.addEventListener('abort', forwardCallerAbort, { once: true });
     if (leaseSignal?.aborted) forwardLeaseAbort();
-    else leaseSignal?.addEventListener('abort', forwardLeaseAbort, { once: true });
+    else
+      leaseSignal?.addEventListener('abort', forwardLeaseAbort, { once: true });
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;

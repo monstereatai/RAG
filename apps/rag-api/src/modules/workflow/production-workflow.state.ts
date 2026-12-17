@@ -29,6 +29,7 @@ export interface ProductionStageResult {
   role: ProductionRole;
   revision: number;
   promptVersion?: string;
+  instructionDigest?: string;
   reviewStatus: 'pending' | 'approved' | 'rejected' | 'stale';
   summary: string;
   deliverables: ProductionDeliverable[];

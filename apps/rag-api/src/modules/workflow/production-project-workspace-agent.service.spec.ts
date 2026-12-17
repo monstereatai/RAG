@@ -208,7 +208,13 @@ describe('ProductionProjectWorkspaceAgentService', () => {
     });
 
     expect(workspace.assertWorkspaceReady).toHaveBeenCalledWith(
-      'thread-1', 'owner-1', 'tenant-1', 'artifact-1', 'backend', 'code', true,
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+      'backend',
+      'code',
+      true,
     );
     expect(workspace.startWorkspace).not.toHaveBeenCalled();
     expect(agentLoop.resume).toHaveBeenCalledWith(
@@ -226,7 +232,9 @@ describe('ProductionProjectWorkspaceAgentService', () => {
     const workspace = {
       assertWorkspaceReady: jest.fn().mockResolvedValue(undefined),
     };
-    const agentLoop = { assertCanResume: jest.fn().mockResolvedValue(undefined) };
+    const agentLoop = {
+      assertCanResume: jest.fn().mockResolvedValue(undefined),
+    };
     const service = new ProductionProjectWorkspaceAgentService(
       llm as never,
       agentLoop as never,
@@ -248,12 +256,73 @@ describe('ProductionProjectWorkspaceAgentService', () => {
     );
 
     expect(workspace.assertWorkspaceReady).toHaveBeenCalledWith(
-      'thread-1', 'owner-1', 'tenant-1', 'artifact-1', 'backend', 'code', true,
+      'thread-1',
+      'owner-1',
+      'tenant-1',
+      'artifact-1',
+      'backend',
+      'code',
+      true,
     );
 
     expect(agentLoop.assertCanResume).toHaveBeenCalledWith(
       expect.objectContaining({ runId: 'run-stable', taskId: 'task-stable' }),
     );
     expect(llm.getAgenticModel).not.toHaveBeenCalled();
+  });
+
+  it('accepts jsonMode responses that use type and append prose around the JSON ticket', async () => {
+    const invoke = jest.fn().mockResolvedValue({
+      parsed: null,
+      raw: {
+        content:
+          '\n\n{"type":"complete","summary":"已完成健康检查修复"}\n\n检查总结：已执行依赖安装与验证。',
+      },
+    });
+    const llm = {
+      getAgenticModel: jest.fn(() => ({
+        withStructuredOutput: jest.fn(() => ({ invoke })),
+      })),
+    };
+    const workspace = {
+      isWorkspaceTaskLeaseActive: jest.fn().mockReturnValue(true),
+      startWorkspace: jest.fn().mockResolvedValue({ ready: true }),
+    };
+    const agentLoop = {
+      run: jest.fn(async (input: AgentLoopInput<unknown, unknown>) => {
+        const signal = new AbortController().signal;
+        const decision = await input.decide(input.initialState, {
+          step: 0,
+          toolCalls: 0,
+          remainingMs: 480_000,
+          signal,
+        });
+        expect(decision.type).toBe('complete');
+        return {
+          status: 'completed',
+          state: input.initialState,
+          output: decision.type === 'complete' ? decision.output : undefined,
+          steps: 1,
+          toolCalls: 0,
+          terminationReason: 'done',
+        };
+      }),
+    };
+    const service = new ProductionProjectWorkspaceAgentService(
+      llm as never,
+      agentLoop as never,
+      workspace as never,
+    );
+
+    await expect(
+      service.run(
+        'thread-1',
+        'owner-1',
+        'tenant-1',
+        'artifact-1',
+        '修复健康检查接口',
+        { role: 'backend' },
+      ),
+    ).resolves.toMatchObject({ summary: '已完成健康检查修复' });
   });
 });

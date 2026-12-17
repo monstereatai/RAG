@@ -20,6 +20,29 @@ export interface ProductionGitRepository {
   private: boolean;
 }
 
+export interface ProductionPullRequestRecord {
+  provider: ProductionGitProvider;
+  number: number;
+  url: string;
+  state: 'open' | 'closed' | 'merged';
+  merged: boolean;
+  mergeable: boolean | null;
+  conflict: boolean;
+  headBranch: string;
+  baseBranch: string;
+  headSha?: string;
+  updatedAt?: string;
+}
+
+export interface CreateProductionPullRequestInput {
+  repository: ProductionGitRepository;
+  headBranch: string;
+  baseBranch: string;
+  title: string;
+  body: string;
+  commit?: string;
+}
+
 export interface ProductionGitProviderStatus {
   provider: ProductionGitProvider;
   label: string;
@@ -164,6 +187,275 @@ export class ProductionGitProviderService {
     return environment;
   }
 
+  private pullRequestBaseUrl(
+    repository: ProductionGitRepository,
+    token: string,
+  ): string {
+    if (repository.provider === 'github') {
+      return `https://api.github.com/repos/${repository.fullName}/pulls`;
+    }
+    if (repository.provider === 'gitee') {
+      return `https://gitee.com/api/v5/repos/${repository.fullName}/pulls`;
+    }
+    const configured =
+      this.config.get<string>('GITLAB_API_URL')?.trim() ||
+      'https://gitlab.com/api/v4';
+    const base = new URL(configured);
+    if (base.protocol !== 'https:') {
+      throw new ServiceUnavailableException('GITLAB_API_URL must use HTTPS.');
+    }
+    return `${base.toString().replace(/\/$/, '')}/projects/${encodeURIComponent(
+      repository.id,
+    )}/merge_requests`;
+  }
+
+  private normalizePullRequest(
+    repository: ProductionGitRepository,
+    value: unknown,
+    fallback: { headBranch: string; baseBranch: string },
+  ): ProductionPullRequestRecord | null {
+    if (!value || typeof value !== 'object') return null;
+    const raw = value as Record<string, unknown>;
+    const numberRaw = raw.number ?? raw.iid;
+    const number =
+      typeof numberRaw === 'number'
+        ? numberRaw
+        : typeof numberRaw === 'string'
+          ? Number(numberRaw)
+          : NaN;
+    const url =
+      typeof raw.html_url === 'string'
+        ? raw.html_url
+        : typeof raw.web_url === 'string'
+          ? raw.web_url
+          : '';
+    if (!Number.isInteger(number) || number <= 0 || !url) return null;
+    let urlSafe = '';
+    try {
+      const parsed = new URL(url);
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        urlSafe = parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+    if (!urlSafe) return null;
+    const merged = Boolean(raw.merged ?? raw.merged_at);
+    const stateRaw = String(raw.state ?? 'open').toLowerCase();
+    const state: ProductionPullRequestRecord['state'] = merged
+      ? 'merged'
+      : stateRaw === 'closed'
+        ? 'closed'
+        : 'open';
+    const head = raw.head as Record<string, unknown> | undefined;
+    const baseRef = raw.base as Record<string, unknown> | undefined;
+    const headSha =
+      typeof head?.sha === 'string'
+        ? head.sha
+        : typeof raw.sha === 'string'
+          ? raw.sha
+          : typeof raw.diff_refs === 'object' && raw.diff_refs
+            ? undefined
+            : undefined;
+    const hasConflicts = raw.has_conflicts === true;
+    const mergeable =
+      typeof raw.mergeable === 'boolean'
+        ? raw.mergeable
+        : hasConflicts || raw.merge_status === 'cannot_be_merged'
+          ? false
+          : null;
+    return {
+      provider: repository.provider,
+      number,
+      url: urlSafe,
+      state,
+      merged,
+      mergeable,
+      conflict: hasConflicts || mergeable === false,
+      headBranch:
+        typeof head?.ref === 'string'
+          ? head.ref
+          : typeof raw.source_branch === 'string'
+            ? raw.source_branch
+            : fallback.headBranch,
+      baseBranch:
+        typeof baseRef?.ref === 'string'
+          ? baseRef.ref
+          : typeof raw.target_branch === 'string'
+            ? raw.target_branch
+            : fallback.baseBranch,
+      ...(headSha ? { headSha: headSha.toLowerCase() } : {}),
+      ...(typeof raw.updated_at === 'string'
+        ? { updatedAt: raw.updated_at }
+        : {}),
+    };
+  }
+
+  private async listPullRequests(
+    repository: ProductionGitRepository,
+    token: string,
+    headBranch: string,
+    baseBranch: string,
+  ): Promise<ProductionPullRequestRecord[]> {
+    const base = this.pullRequestBaseUrl(repository, token);
+    let url: URL;
+    if (repository.provider === 'github') {
+      url = new URL(base);
+      const owner = repository.fullName.split('/')[0] ?? '';
+      url.searchParams.set('head', `${owner}:${headBranch}`);
+      url.searchParams.set('base', baseBranch);
+      url.searchParams.set('state', 'all');
+      url.searchParams.set('per_page', '20');
+    } else if (repository.provider === 'gitlab') {
+      url = new URL(base);
+      url.searchParams.set('state', 'all');
+      url.searchParams.set('source_branch', headBranch);
+      url.searchParams.set('target_branch', baseBranch);
+    } else {
+      url = new URL(base);
+      url.searchParams.set('state', 'all');
+      url.searchParams.set('head', headBranch);
+      url.searchParams.set('base', baseBranch);
+      url.searchParams.set('access_token', token);
+    }
+    const response = await this.request(
+      url.toString(),
+      repository.provider,
+      token,
+    );
+    if (!response.ok) {
+      throw new BadGatewayException(
+        `${repository.provider} pull request API returned ${response.status}.`,
+      );
+    }
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) {
+      throw new BadGatewayException(
+        `${repository.provider} pull request API returned invalid data.`,
+      );
+    }
+    return payload
+      .map((item) =>
+        this.normalizePullRequest(repository, item, { headBranch, baseBranch }),
+      )
+      .filter((item): item is ProductionPullRequestRecord => Boolean(item));
+  }
+
+  /** 按 head/base 幂等创建 PR/MR；已有同分支开放请求时直接复用，不重复远端写入。 */
+  async createPullRequest(
+    input: CreateProductionPullRequestInput,
+  ): Promise<ProductionPullRequestRecord> {
+    const token = this.token(input.repository.provider);
+    if (!this.isEnabled(input.repository.provider) || !token) {
+      throw new ServiceUnavailableException(
+        `${input.repository.provider} integration is disabled or not configured.`,
+      );
+    }
+    if (
+      !input.title.trim() ||
+      input.title.length > 200 ||
+      !/^[a-zA-Z0-9._/-]{1,160}$/.test(input.headBranch) ||
+      !/^[a-zA-Z0-9._/-]{1,160}$/.test(input.baseBranch) ||
+      input.headBranch === input.baseBranch
+    ) {
+      throw new BadRequestException('Pull request branch or title is invalid.');
+    }
+    const existing = await this.listPullRequests(
+      input.repository,
+      token,
+      input.headBranch,
+      input.baseBranch,
+    );
+    const open = existing.find((item) => item.state === 'open');
+    if (open) return open;
+    const base = this.pullRequestBaseUrl(input.repository, token);
+    let body: unknown;
+    if (input.repository.provider === 'github') {
+      body = {
+        title: input.title,
+        head: input.headBranch,
+        base: input.baseBranch,
+        body: input.body,
+      };
+    } else if (input.repository.provider === 'gitlab') {
+      body = {
+        source_branch: input.headBranch,
+        target_branch: input.baseBranch,
+        title: input.title,
+        description: input.body,
+      };
+    } else {
+      body = {
+        access_token: token,
+        title: input.title,
+        head: input.headBranch,
+        base: input.baseBranch,
+        body: input.body,
+      };
+    }
+    const response = await this.request(
+      base,
+      input.repository.provider,
+      token,
+      {
+        method: 'POST',
+        body,
+      },
+    );
+    if (!response.ok) {
+      throw new BadGatewayException(
+        `${input.repository.provider} create pull request returned ${response.status}.`,
+      );
+    }
+    const payload: unknown = await response.json();
+    const created = this.normalizePullRequest(input.repository, payload, {
+      headBranch: input.headBranch,
+      baseBranch: input.baseBranch,
+    });
+    if (!created) {
+      throw new BadGatewayException(
+        `${input.repository.provider} create pull request returned invalid data.`,
+      );
+    }
+    return created;
+  }
+
+  async refreshPullRequest(
+    repository: ProductionGitRepository,
+    number: number,
+    branches: { headBranch: string; baseBranch: string },
+  ): Promise<ProductionPullRequestRecord> {
+    const token = this.token(repository.provider);
+    if (!this.isEnabled(repository.provider) || !token) {
+      throw new ServiceUnavailableException(
+        `${repository.provider} integration is disabled or not configured.`,
+      );
+    }
+    const base = this.pullRequestBaseUrl(repository, token);
+    const response = await this.request(
+      `${base}/${encodeURIComponent(String(number))}`,
+      repository.provider,
+      token,
+    );
+    if (!response.ok) {
+      throw new BadGatewayException(
+        `${repository.provider} pull request API returned ${response.status}.`,
+      );
+    }
+    const payload: unknown = await response.json();
+    const record = this.normalizePullRequest(repository, payload, branches);
+    if (!record) {
+      throw new BadGatewayException(
+        `${repository.provider} pull request API returned invalid data.`,
+      );
+    }
+    return record;
+  }
+
   private providerOrigin(provider: ProductionGitProvider): string {
     if (provider === 'github') return 'https://github.com';
     if (provider === 'gitee') return 'https://gitee.com';
@@ -227,13 +519,19 @@ export class ProductionGitProviderService {
     if (base.protocol !== 'https:') {
       throw new ServiceUnavailableException('GITLAB_API_URL must use HTTPS.');
     }
-    return `${base.toString().replace(/\/$/, '')}/projects?membership=true&simple=true&per_page=${REPOSITORIES_PER_PAGE}&page=${page}&order_by=last_activity_at&sort=desc`;
+    return `${base
+      .toString()
+      .replace(
+        /\/$/,
+        '',
+      )}/projects?membership=true&simple=true&per_page=${REPOSITORIES_PER_PAGE}&page=${page}&order_by=last_activity_at&sort=desc`;
   }
 
   private async request(
     url: string,
     provider: ProductionGitProvider,
     token: string,
+    init: { method?: string; body?: unknown } = {},
   ): Promise<Response> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
@@ -250,7 +548,15 @@ export class ProductionGitProviderService {
       if (provider === 'github') {
         headers['X-GitHub-Api-Version'] = '2022-11-28';
       }
-      return await fetch(url, { headers, signal: controller.signal });
+      if (init.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+      }
+      return await fetch(url, {
+        ...(init.method ? { method: init.method } : {}),
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        headers,
+        signal: controller.signal,
+      });
     } catch {
       throw new BadGatewayException(
         `${provider} repository API is unavailable.`,

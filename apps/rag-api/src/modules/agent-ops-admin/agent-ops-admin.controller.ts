@@ -13,6 +13,7 @@ import {
   Query,
   Req,
   Res,
+  ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
@@ -42,6 +43,19 @@ import { ProductionProjectWorkspaceService } from '../workflow/production-projec
 import type { ProductionGitProvider } from '../workflow/production-git-provider.service';
 import { ProductionProjectWorkspaceAgentService } from '../workflow/production-project-workspace-agent.service';
 import { CodingTaskService } from '../workflow/coding-task.service';
+import { ProductionDeliveryService } from '../workflow/delivery/delivery.service';
+import {
+  ApproveChangeSpecDto,
+  CancelDeliveryDto,
+  ProposeChangeSpecDto,
+  ReviewDeliveryCandidateDto,
+  ReworkDeliveryDto,
+  StartDeliveryCodingDto,
+  StartDeliveryDeploymentDto,
+  RollbackDeliveryDeploymentDto,
+  DecideBusinessAcceptanceDto,
+  CreateDeliveryPullRequestDto,
+} from '../workflow/delivery/production-delivery.dto';
 import {
   CreateProductionProjectWorkspacePreviewTicketDto,
   DestroyProductionProjectWorkspaceDto,
@@ -125,6 +139,7 @@ export class AgentOpsAdminController {
     private readonly projectWorkspaceAgent: ProductionProjectWorkspaceAgentService,
     private readonly codingTasks: CodingTaskService,
     @Optional() private readonly chat?: ChatService,
+    @Optional() private readonly delivery?: ProductionDeliveryService,
   ) {}
 
   @Get('schedules')
@@ -289,6 +304,197 @@ export class AgentOpsAdminController {
     @Query('ownerUserId') ownerUserId: string,
   ) {
     return this.workflows.handoffManifest(threadId, ownerUserId);
+  }
+
+  @Get('workflows/:threadId/delivery')
+  deliveryView(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().get(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/spec')
+  proposeDeliverySpec(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: ProposeChangeSpecDto,
+  ) {
+    return this.deliveryService().proposeSpec(threadId, body, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/spec/approve')
+  approveDeliverySpec(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: ApproveChangeSpecDto,
+  ) {
+    return this.deliveryService().approveSpec(threadId, body, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/coding/start')
+  startDeliveryCoding(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: StartDeliveryCodingDto,
+  ) {
+    return this.deliveryService().startCoding(threadId, body, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/coding/cancel')
+  cancelDelivery(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: CancelDeliveryDto | undefined,
+  ) {
+    return this.deliveryService().cancel(threadId, body ?? {}, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/coding/pause')
+  pauseDeliveryCoding(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().pause(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/coding/resume')
+  resumeDeliveryCoding(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().resume(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/ci/retry')
+  retryDeliveryCi(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().retryCi(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/review')
+  reviewDelivery(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: ReviewDeliveryCandidateDto,
+  ) {
+    return this.deliveryService().review(threadId, body, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/rework')
+  reworkDelivery(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: ReworkDeliveryDto | undefined,
+  ) {
+    return this.deliveryService().rework(threadId, body ?? {}, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/deployment')
+  deployDelivery(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: StartDeliveryDeploymentDto | undefined,
+  ) {
+    return this.deliveryService().deploy(threadId, body ?? {}, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/deployment/reconcile')
+  reconcileDeliveryDeployment(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().reconcileDeployment(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/deployment/rollback')
+  rollbackDeliveryDeployment(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: RollbackDeliveryDeploymentDto,
+  ) {
+    return this.deliveryService().rollbackDeployment(
+      threadId,
+      body,
+      ownerUserId,
+    );
+  }
+
+  @Post('workflows/:threadId/delivery/acceptance')
+  decideDeliveryAcceptance(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: DecideBusinessAcceptanceDto,
+  ) {
+    return this.deliveryService().decideAcceptance(threadId, body, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/archive')
+  archiveDelivery(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().archive(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/pull-request')
+  createDeliveryPullRequest(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: CreateDeliveryPullRequestDto,
+  ) {
+    return this.deliveryService().createPullRequest(
+      threadId,
+      body,
+      ownerUserId,
+    );
+  }
+
+  @Post('workflows/:threadId/delivery/pull-request/refresh')
+  refreshDeliveryPullRequest(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().refreshPullRequest(threadId, ownerUserId);
+  }
+
+  @Post('workflows/:threadId/delivery/supervisor/round')
+  deliverySupervisorRound(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.deliveryService().applySupervisorRound(
+      threadId,
+      body,
+      ownerUserId,
+    );
+  }
+
+  @Get('workflows/:threadId/delivery/candidate/diff')
+  deliveryCandidateDiff(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().candidateDiff(threadId, ownerUserId);
+  }
+
+  @Get('workflows/:threadId/delivery/observability')
+  deliveryObservability(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().getObservability(threadId, ownerUserId);
+  }
+
+  @Get('workflows/:threadId/delivery/merge-check')
+  deliveryMergeCheck(
+    @Param('threadId') threadId: string,
+    @Query('ownerUserId') ownerUserId: string,
+  ) {
+    return this.deliveryService().mergeCheck(threadId, ownerUserId);
   }
 
   @Get('workflows/:threadId/artifacts')
@@ -833,6 +1039,13 @@ export class AgentOpsAdminController {
     return this.workflows.status(threadId, ownerUserId);
   }
 
+  private deliveryService() {
+    if (!this.delivery) {
+      throw new ServiceUnavailableException('产研数字工程师交付服务未配置。');
+    }
+    return this.delivery;
+  }
+
   @Post('evals')
   evaluate(@Body() body: AgentEvalDto) {
     return this.evals.evaluate(body);
@@ -1006,25 +1219,35 @@ export class AgentOpsAdminController {
       throw new BadRequestException('ownerUserId is required for task listing');
     }
     if (limit !== undefined && !/^[1-9]\d*$/.test(limit)) {
-      throw new BadRequestException('limit must be an integer between 1 and 100');
+      throw new BadRequestException(
+        'limit must be an integer between 1 and 100',
+      );
     }
     const pageSize = limit === undefined ? 100 : Number(limit);
     if (pageSize > 100) {
-      throw new BadRequestException('limit must be an integer between 1 and 100');
+      throw new BadRequestException(
+        'limit must be an integer between 1 and 100',
+      );
     }
     if (query !== undefined && typeof query !== 'string') {
       throw new BadRequestException('Invalid task search query');
     }
     const normalizedQuery = query?.trim();
     if (normalizedQuery && normalizedQuery.length > 120) {
-      throw new BadRequestException('Task search query must be at most 120 characters');
+      throw new BadRequestException(
+        'Task search query must be at most 120 characters',
+      );
     }
     if (threadId) {
       if (cursor !== undefined || limit !== undefined) {
-        throw new BadRequestException('pagination is only supported for cross-workflow tasks');
+        throw new BadRequestException(
+          'pagination is only supported for cross-workflow tasks',
+        );
       }
       if (normalizedQuery) {
-        throw new BadRequestException('task search is only supported for cross-workflow tasks');
+        throw new BadRequestException(
+          'task search is only supported for cross-workflow tasks',
+        );
       }
       await this.workflows.assertOwnedThread(threadId, ownerUserId);
       return this.tasks.list(threadId);
@@ -1032,10 +1255,15 @@ export class AgentOpsAdminController {
     const workflows = await this.workflows.list(ownerUserId);
     const ownedThreadIds = workflows.flatMap((item) => {
       if (!item || typeof item !== 'object') return [];
-      const threadId = (item as Record<string, unknown>).threadId;
+      const threadId = item.threadId;
       return typeof threadId === 'string' ? [threadId] : [];
     });
-    return this.tasks.listForThreads(ownedThreadIds, cursor, pageSize, normalizedQuery);
+    return this.tasks.listForThreads(
+      ownedThreadIds,
+      cursor,
+      pageSize,
+      normalizedQuery,
+    );
   }
 
   @Post('tasks/:id/retry')
@@ -1099,8 +1327,7 @@ export class AgentOpsAdminController {
     const expectedRunId = runId ?? null;
     if (
       referencedTasks.some(
-        (task) =>
-          task.threadId !== threadId || task.runId !== expectedRunId,
+        (task) => task.threadId !== threadId || task.runId !== expectedRunId,
       )
     ) {
       throw new NotFoundException('Agent task not found.');
